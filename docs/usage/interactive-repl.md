@@ -2,14 +2,62 @@
 
 Use the zero-argument interactive terminal interface, keyboard shortcuts, `/slash` commands, and `@filename` context mentions.
 
-## Menu Structure & Shortcuts
+## Launching the Interactive REPL on Linux
 
-Running with zero arguments displays the compact boxed workspace header and supports theme-matched highlight selection (`↑`/`↓` + `Enter`), numeric options (`[0-4]`), single-key shortcuts (`[w/g/d/p/v/s/c/?/q]`), `/slash` commands, and `@filename` mentions from `backlog > `:
+* **Zero-Argument Startup:** Run `backlog` (or `dotnet run --project src/SmartBacklogAssistant`) with no arguments to open the boxed workspace header and interactive prompt (`backlog > `). When passing flags such as `--offline` or `--log-level`, include the `menu` subcommand (`backlog menu --offline`).
+* **Navigation Modes:** Use arrow keys (`↑`/`↓` + `Enter`) on interactive TTYs, numeric keys (`[0-4]`), single-key shortcuts (`[w/g/d/p/v/s/c/?/q]`), `/slash` commands, or `@filename` context mentions.
 
-* **`[1]` / `w` Backlog Assisted Orchestrator:** Unified end-to-end hub (`orchestrator > `, `/wizard`, `/orchestrator`, `/bao`) for drafting from Goals/Titles, processing `./in` files, previewing workspace artifacts, copying formats (`simple`, `clean`, `raw`, `md`, `title`, `story`, `desc`, `ac`, `alt1..alt3`), settings, and diagnostics.
-* **`[2]` / `g` Create / Generate Backlog:** Combines creation entry points into a single source selector (`/generate`): `[1]` Draft from Goal / Title (`Type01`, `Type02`, `Both`; `Minimalistic <=25w`, `Balanced <=57w`, `Detailed <=95w`, or `[d]` direct), `[2]` Process Input Files (`./in` batch, single review, or dry run, or `[p]` direct), and `[3]` Dry Run / Scan Workspace.
-* **`[3]` / `v` Preview:** General workspace previewer across active in-memory session drafts (`[session]`), saved Markdown outcomes (`./out/*.md`), JSON exports (`./out/*.json`), and raw input notes (`./in/*.txt`, `./in/*.md`) with fuzzy filtering, native/ANSI **OSC 52** clipboard copy, and `[E]` Orchestrator refinement/processing actions.
-* **`[4]` / `s` Workspace & Settings:** Colourfully highlights the active/selected option (`↑`/`↓` + `Enter` or `[0-9, K]`, matched to `agy` Cyan, `uv` Green, or `kubectl` DarkCyan themes) and setting badges (`provider • model`, `ON`/`OFF`, verbosity, theme, log level, configured key count): `[1]` **Select AI Provider** (`gemini`, `copilot-sdk`, `openai`, `azure`, `claude`, `manual`, `[M]` **AI Model Selection**, and `[G]` interactive OpenAI Gateway URL & `chat`/`responses` configuration), `[2]` Toggle Live AI API, `[3]` Default Outcome Verbosity, `[4]` Toggle JSON Export, `[5]` Select CLI Theme (`agy`, `uv`, `kubectl`), `[6]` Inspect Directories, `[7]` Runtime & AI Diagnostics, `[8]` View `settings.json`, `[9]` Select Log Level (`Trace`–`None` + `text`/`json` `stderr` format), `[K]` **Manage AI Provider API Keys** (masked key entry, format/mismatch validation, optional live verification, Azure endpoint setup, session vs OS User scope, and key clearing across all 5 API-key providers), `[0]` Back.
-* **`/slash` Commands & `@filename` Mentions:** `/wizard` (`/orchestrator`, `/bao`), `/generate`, `/process`, `/draft`, `/preview`, `/copy`, `/verbosity`, `/log-level`, `/log-format`, `/verbose`, `/settings`, `/keys` (`status|set|validate|verify|clear|endpoint`), `/status`, `/config` (including `--gateway-url` & `--wire-api`), `/provider`, `/models`, `/theme`, `/json`, `/live`, `/help`, `/clear`, `/exit`, plus `@raw-notes.txt ...`.
+```bash
+export SBA_WORKSPACE_ROOT="$HOME/workspace"
+export SBA_OSC52=1
+
+# Launch interactive REPL (zero-arg default, or with flags via 'menu')
+backlog
+backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
+# dotnet run --project src/SmartBacklogAssistant -- menu --offline
+```
+
+## Main Menu Structure & Shortcuts (`[0-4]`)
+
+* **`[1]` / `w` — Backlog Assisted Orchestrator (`/wizard`, `/orchestrator`, `/bao`):**
+  * Unified end-to-end hub (`orchestrator > `) for drafting from Goals/Titles, processing `./in` files, and previewing or refining workspace artifacts.
+  * Supports one-key clipboard copy across all formats and fields (`simple`, `clean`, `raw`, `md`, `title`, `story`, `desc`, `ac`, `alt1..alt3`).
+  * Includes direct access to workspace settings and live runtime diagnostics.
+* **`[2]` / `g` — Create / Generate Backlog (`/generate`):**
+  * **`[1]` / `d` Draft from Goal / Title:** Draft `Type01` (`complete`), `Type02` (`schedule`), or `Both` with selectable verbosity (`Minimalistic <=25w`, `Balanced <=57w`, `Detailed <=95w`).
+  * **`[2]` / `p` Process Input Files:** Run `./in` batch processing, single-file review, or dry-run preview.
+  * **`[3]` Dry Run / Scan Workspace:** Validate queued `./in` files without writing artifacts.
+* **`[3]` / `v` — Preview (`/preview`):**
+  * Browse active in-memory session drafts (`[session]`), saved Markdown outcomes (`./out/*.md`), JSON exports (`./out/*.json`), and raw input notes (`./in/*.txt`, `./in/*.md`).
+  * Filter items with live fuzzy search, copy to clipboard via native Linux utilities or ANSI **OSC 52**, or press `[E]` to open a saved item in the Assisted Orchestrator for refinement.
+* **`[4]` / `s` — Workspace & Settings (`/settings`):**
+  * Displays theme-colored highlight selection (`agy` Cyan, `uv` Green, `kubectl` DarkCyan) and live status badges (`provider • model`, `ON`/`OFF`, verbosity, theme, log level, configured key count).
+  * **`[1]` Select AI Provider:** Choose `gemini`, `copilot-sdk`, `openai`, `azure`, `claude`, or `manual`, plus `[M]` **AI Model Selection** and `[G]` OpenAI Gateway URL & `chat`/`responses` wire protocol configuration.
+  * **`[2]` Toggle Live AI API:** Switch between live provider calls and deterministic `--offline` drafting.
+  * **`[3]` Default Outcome Verbosity:** Cycle `Minimalistic (<=25w)`, `Balanced (<=57w)`, and `Detailed (<=95w)`.
+  * **`[4]` Toggle JSON Export:** Enable or disable dual `.md` + `.json` file output.
+  * **`[5]` Select CLI Theme:** Switch between `agy` (default), `uv`, and `kubectl` palettes.
+  * **`[6]` Inspect Directories:** List file counts and byte sizes in `./in` and `./out`.
+  * **`[7]` Runtime & AI Diagnostics:** Render the full workspace and 6-provider readiness table.
+  * **`[8]` View `settings.json`:** Inspect persisted secret-free configuration JSON.
+  * **`[9]` Select Log Level:** Configure `Trace`–`None` severity and `text`/`json` `stderr` formatting.
+  * **`[K]` Manage AI Provider API Keys:** Enter keys with `*` keystroke masking, run offline syntax/prefix validation and optional live endpoint verification, configure Azure endpoints, choose session vs. OS User scope, or clear keys across all 5 API-key providers.
+  * **`[0]` Back:** Return to the main menu (`b` / `back` works across all submenus; `q` / `quit` exits).
+
+## `/slash` Commands & `@filename` Context Mentions
+
+* **Core Workflow Commands:** `/wizard` (`/orchestrator`, `/bao`), `/generate`, `/process [all|<file>] [--dry-run]`, `/draft "<goal>" [-t 01|02|both] [--details "..."] [--search] [--preview]`, `/preview [file]`, `/copy [simple|clean|raw|md|title|story|desc|ac|alt1]`.
+* **Configuration & Key Commands:** `/settings`, `/keys [status|set|validate|verify|clear|endpoint]`, `/status`, `/config [--json on|off] [--in <dir>] [--out <dir>] [--gateway-url <url>] [--wire-api <chat|responses>]`, `/provider <name>`, `/models`, `/verbosity <min|bal|det>`, `/log-level <level>`, `/log-format <text|json>`, `/verbose`, `/theme <agy|uv|kubectl>`, `/json [on|off]`, `/live [on|off]`.
+* **Session & Context Mentions:** `/help`, `/clear`, `/exit`, plus `@` or `@?` to list context files and `@raw-notes.txt` to process or attach discovery notes directly.
+
+```bash
+# Example interactive REPL session commands (type at the 'backlog > ' prompt)
+/status
+/keys status
+/draft "Harden Linux Container Healthcheck" -t 02 -d "Include liveness probe intervals" --preview
+/copy simple
+@raw-notes.txt Implement Async Audit CSV Export --preview
+/exit
+```
 
 See also: [cli.md](cli.md) · [providers.md](../configuration/providers.md) · [logging-and-secrets.md](../configuration/logging-and-secrets.md) · [workspace.md](../configuration/workspace.md)

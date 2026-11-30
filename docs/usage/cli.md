@@ -1,55 +1,112 @@
 # CLI Subcommands (`uv` Style — Headless Execution)
 
-Run `SmartBacklogAssistant` non-interactively via verb-driven subcommands, piping, and per-command `--help`.
+Run `SmartBacklogAssistant` non-interactively via verb-driven subcommands, Linux `stdout`/`stderr` piping, and per-command `--help`.
 
-## Subcommand Examples
+## Binary vs. Source Invocation
+
+* **Standalone Binary (`backlog`):** All examples below use the installed `backlog` (`SmartBacklogAssistant`) release binary.
+* **Source Build Equivalent:** When running from a git checkout without installing the binary, substitute `dotnet run --project src/SmartBacklogAssistant --` for `backlog`.
+* **Native Linux Workspace:** Export `SBA_WORKSPACE_ROOT="$HOME/workspace"` (or pass `-w <path>`) on non-WSL2 Linux hosts.
 
 ```bash
-# Launch interactive REPL & Wizard TUI (default with zero arguments)
-dotnet run --project src/SmartBacklogAssistant
+export SBA_WORKSPACE_ROOT="$HOME/workspace"
 
-# Process all queued files in ./in or a single file (dry-run preview + optional JSON export)
-dotnet run --project src/SmartBacklogAssistant -- process all --dry-run --offline
-dotnet run --project src/SmartBacklogAssistant -- process raw-notes.txt -t 01 --provider copilot-sdk --json
-dotnet run --project src/SmartBacklogAssistant -- process raw-notes.txt -t 01 --provider openai --gateway-url https://api.openai.com/v1 --wire-api chat
-
-# Quick-draft Type 01 (User Story + GWT), Type 02 (Schedule Item), or both
-dotnet run --project src/SmartBacklogAssistant -- draft "Implement OAuth2 PKCE Login" --type 01 --preview
-dotnet run --project src/SmartBacklogAssistant -- draft "Implement OAuth2 PKCE Login" --type 01 --provider openai --gateway-url https://api.openai.com/v1 --wire-api responses --preview
-dotnet run --project src/SmartBacklogAssistant -- draft "Check Geocaching 2026 hiding movie theme" -t 02 -d "Include rules and dates" --search
-dotnet run --project src/SmartBacklogAssistant -- draft "Add Redis Distributed Cache" --type both --json
-
-# Persist workspace settings in smart-backlog-assistant/settings.json
-dotnet run --project src/SmartBacklogAssistant -- config --json on --in ./in --out ./out --theme uv --provider copilot-sdk --verbosity bal --log-level info --log-format text
-dotnet run --project src/SmartBacklogAssistant -- config --provider openai --gateway-url https://proxy.internal/v1 --wire-api responses -m gpt-4.1-mini
-
-# Control diagnostic stderr logging (keeps stdout clean for pipes; API keys & tokens always masked)
-dotnet run --project src/SmartBacklogAssistant -- draft "Audit OAuth2 Flows" --preview --offline --log-level debug
-dotnet run --project src/SmartBacklogAssistant -- preview --select --log-level trace --log-format json
-SBA_LOG_LEVEL=debug SBA_LOG_FORMAT=json dotnet run --project src/SmartBacklogAssistant -- status
-
-# Preview & interactively select saved outputs or copy clean plain text / Jira fields
-dotnet run --project src/SmartBacklogAssistant -- preview --select
-dotnet run --project src/SmartBacklogAssistant -- preview latest --copy simple
-dotnet run --project src/SmartBacklogAssistant -- preview latest --copy clean
-dotnet run --project src/SmartBacklogAssistant -- preview latest --copy title
-
-# Manage AI provider API keys interactively (masked '*'), validate format, verify live, or clear
-dotnet run --project src/SmartBacklogAssistant -- keys status
-dotnet run --project src/SmartBacklogAssistant -- keys status --json
-dotnet run --project src/SmartBacklogAssistant -- keys set gemini
-dotnet run --project src/SmartBacklogAssistant -- keys set openai --verify --scope user
-dotnet run --project src/SmartBacklogAssistant -- keys set azure --gateway-url https://<resource>.openai.azure.com --verify
-dotnet run --project src/SmartBacklogAssistant -- keys validate claude
-dotnet run --project src/SmartBacklogAssistant -- keys verify all
-dotnet run --project src/SmartBacklogAssistant -- keys clear openai --scope all
-
-# Workspace paths, active provider readiness, and diagnostics
+# Standalone binary vs. .NET 10 source equivalent
+backlog status
 dotnet run --project src/SmartBacklogAssistant -- status
 ```
 
-## Aliases & Help
+## 1. Draft Backlog Items (`draft` / `add`)
 
-Aliases preserved: `run` (`process`), `add` (`draft`), `doctor` (`status`), `view` (`preview`), `key` (`keys`), `menu`/`tui`. Pass `<command> --help` (e.g. `draft --help`, `keys --help`, `status --help`) for command-specific options.
+* **Format Selection (`-t, --type`):** Generate `Type01` (`01`, User Story + Given/When/Then), `Type02` (`02`, Schedule Item with Title + Description), or `both`.
+* **Goal Enrichment (`-d, --details`, `--search`):** Supply extra scope details with `-d`, enable live Google Search grounding with `--search`, or run deterministically with `--offline`.
+* **Safe Terminal Preview (`--preview` / `--dry-run`):** Render the unified outcome table in the terminal without writing files to `./out`.
+
+```bash
+# Quick-draft Type 01 (User Story + GWT), Type 02 (Schedule Item), or both
+backlog draft "Implement OAuth2 PKCE Login" --type 01 --preview --offline
+backlog draft "Check Geocaching 2026 hiding movie theme" -t 02 -d "Include rules and dates" --search
+backlog draft "Implement OAuth2 PKCE Login" -t 01 --provider openai --gateway-url https://api.openai.com/v1 --wire-api responses --preview
+backlog draft "Add Redis Distributed Cache" --type both --json --offline
+```
+
+## 2. Process Discovery Files (`process` / `run`)
+
+* **Batch or Targeted Processing:** Pass `all` (default) to process all `.txt`/`.md` files in `./in`, or specify a single filename / `@filename` context mention.
+* **Dual Export (`--json`):** Emit `.json` artifacts alongside `.md` files in `./out`.
+
+```bash
+# Preview all queued ./in discovery files without writing to disk
+backlog process all --dry-run --offline
+
+# Process a specific file with Copilot SDK or OpenAI Gateway and dual .md + .json output
+backlog process raw-notes.txt -t 01 --provider copilot-sdk --json
+backlog process raw-notes.txt -t 01 --provider openai --gateway-url https://api.openai.com/v1 --wire-api chat
+```
+
+## 3. Preview, Interactive Selection & Linux Piping (`preview` / `view`)
+
+* **Unified Table Preview:** Read and render any saved `./out/*.md` outcome (`latest` or a filename) in the 2-column colored terminal table.
+* **Clipboard & Field Copy (`--copy`):** Copy `simple` (`Title / --- / Description`), `clean` (unbordered plain text), `raw` (bordered table), `md` (Markdown), or individual Jira fields (`title`, `story`, `desc`, `ac`, `alt1..alt3`) via `wl-copy`, `xclip`, `xsel`, or ANSI `OSC 52` (`SBA_OSC52=1`).
+* **Clean `stdout` Piping (`--select`):** Interactive prompts route to `stderr` so `stdout` can be piped directly into Linux CLI tools (`jq`, `xargs`, `gh issue create`) with `2>/dev/null`.
+
+```bash
+# Preview latest saved Markdown outcome and copy formats to clipboard
+backlog preview latest
+backlog preview latest --copy simple
+backlog preview latest --copy clean
+backlog preview latest --copy title
+
+# Interactive fuzzy selector with clean stdout piping (prompts go to stderr)
+backlog preview --select
+TITLE="$(backlog preview latest --copy title 2>/dev/null)"
+```
+
+## 4. Workspace Configuration (`config`)
+
+* **Persisted Settings (`settings.json`):** Configure default JSON export, custom `./in` and `./out` directories, CLI theme (`agy`, `uv`, `kubectl`), active provider, verbosity (`min`, `bal`, `det`), and log level.
+
+```bash
+# Persist workspace settings in $SBA_WORKSPACE_ROOT/smart-backlog-assistant/settings.json
+backlog config --json on --in ./in --out ./out --theme uv --provider copilot-sdk --verbosity bal --log-level info --log-format text
+backlog config --provider openai --gateway-url https://proxy.internal/v1 --wire-api responses -m gpt-4.1-mini
+backlog config --show
+```
+
+## 5. AI Provider API Key Management (`keys` / `key`)
+
+* **Masked Key Lifecycle:** Enter keys interactively with `*` keystroke masking, validate format/prefix rules offline, verify live against provider endpoints (`--verify`), or clear session/user keys.
+
+```bash
+# Inspect masked key status across all 5 API-key providers (table or JSON)
+backlog keys status
+backlog keys status --json
+
+# Set, validate, live-verify, or clear provider keys
+backlog keys set gemini
+backlog keys set openai --verify --scope user
+backlog keys set azure --gateway-url https://<resource>.openai.azure.com --verify
+backlog keys validate claude
+backlog keys verify all
+backlog keys clear openai --scope all
+```
+
+## 6. Diagnostic `stderr` Logging & Pre-Flight Status (`status` / `doctor`)
+
+* **`stderr` Isolation:** All logs write to `stderr` (`--log-level <trace..none>`, `--log-format <text|json>`) with automatic secret redaction, keeping `stdout` clean.
+
+```bash
+# Inspect workspace paths, bundled prompts, and 6-provider AI readiness matrix
+backlog status
+
+# Capture structured NDJSON debug telemetry to a file while keeping terminal stdout clean
+backlog draft "Audit OAuth2 Flows" --preview --offline --log-level debug --log-format json 2> sba-debug.jsonl
+SBA_LOG_LEVEL=debug SBA_LOG_FORMAT=json backlog status 2>> sba-debug.jsonl
+```
+
+## Aliases & Per-Command Help
+
+* **Aliases:** `run` (`process`), `add` (`draft`), `doctor` (`status`), `view` (`preview`), `key` (`keys`), `menu`/`tui`.
+* **Command Help:** Run `backlog <command> --help` (e.g., `backlog draft --help`, `backlog keys --help`, `backlog preview --help`) for command-specific flags.
 
 See also: [interactive-repl.md](interactive-repl.md) · [providers.md](../configuration/providers.md) · [logging-and-secrets.md](../configuration/logging-and-secrets.md) · [workspace.md](../configuration/workspace.md)

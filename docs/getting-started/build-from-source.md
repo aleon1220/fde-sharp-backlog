@@ -46,15 +46,22 @@ NUGET_ENABLE_ENHANCED_HTTP_RETRY=true dotnet restore SmartBacklogAssistant.slnx 
 > [!TIP]
 > Builds skip downloading the native Copilot runtime bundle by default (`CopilotSkipCliDownload=true`). Pass `-p:CopilotSkipCliDownload=false` when building/publishing if you want MSBuild to bundle the platform FFI native library (`runtimes/<rid>/native/`) for zero-external-CLI in-process execution.
 
-## Build & Verify Locally for UAT
+## Build & Verify Locally for Linux Dogfooding & UAT
 
-Runs all unit & integration tests with zero warnings, then checks live workspace readiness:
+* **1. Configure Native Linux Workspace:** Export `SBA_WORKSPACE_ROOT` so non-WSL2 Linux hosts write to `$HOME/workspace` instead of `/mnt/c/workspace`.
+* **2. Compile & Test (`-warnaserror`):** Build in `Release` mode with warnings treated as errors and run the full unit and integration suite.
+* **3. Smoke-Test CLI Flows from Source:** Verify `status`, offline `draft`, `process`, and `preview` directly via `dotnet run`.
 
 ```bash
+export SBA_WORKSPACE_ROOT="$HOME/workspace"
+
 dotnet build SmartBacklogAssistant.slnx -c Release -p:TreatWarningsAsErrors=true --no-restore
 dotnet test SmartBacklogAssistant.slnx -c Release --no-build
 dotnet test --no-restore
+
 dotnet run --project src/SmartBacklogAssistant -- status
+dotnet run --project src/SmartBacklogAssistant -- draft "Verify Linux Source Build" -t 01 --preview --offline --non-interactive
+dotnet run --project src/SmartBacklogAssistant -- process samples/raw-notes.txt --dry-run --offline --non-interactive
 ```
 
 ## AI Provider Credentials

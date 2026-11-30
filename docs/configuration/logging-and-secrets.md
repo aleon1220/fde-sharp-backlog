@@ -4,20 +4,58 @@ Diagnostic `stderr` logging, secret redaction rules, and interactive `*`-masked 
 
 ## Configurable Logging (`stderr` & Secret Redaction)
 
-Diagnostic telemetry uses standard `Microsoft.Extensions.Logging` (`LogLevel`: `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical`, `None`/`Quiet`), routed exclusively to `stderr` so `stdout` artifacts and piped selections (`preview --select`) stay uncorrupted:
+Diagnostic telemetry uses `Microsoft.Extensions.Logging` (`LogLevel`: `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical`, `None`/`Quiet`), routed exclusively to `stderr` so `stdout` artifacts and piped selections (`preview --select`) stay uncorrupted:
 
-* **Precedence:** `--log-level` → `--verbose`/`-V` (`Debug`) or `--quiet`/`-q` (`None`) → `SBA_LOG_LEVEL` → `settings.json` (`logLevel`) → `Warning` (default).
-* **Formatting:** Timestamped `text` (default) or structured NDJSON (`--log-format json` / `SBA_LOG_FORMAT=json` / `settings.json`).
-* **Secret Redaction:** Gemini keys (`AIza...`), OpenAI Gateway keys (`OPENAI_API_KEY` / `sk-...`), GitHub/Copilot tokens (`ghp_`, `gho_`, `github_pat_`), NuGet feed tokens (`NUGET_AUTH_TOKEN`, `VSS_NUGET_ACCESSTOKEN`), Anthropic/Azure/BYOK keys, and auth headers/passwords are masked via `GeminiSecretProvider.MaskKey` before writing to `stderr`.
+* **Precedence Order:** `--log-level` → `--verbose`/`-V` (`Debug`) or `--quiet`/`-q` (`None`) → `SBA_LOG_LEVEL` → `settings.json` (`logLevel`) → `Warning` (default).
+* **Output Formats:** Timestamped `text` (default) or structured NDJSON (`--log-format json` / `SBA_LOG_FORMAT=json` / `settings.json`).
+* **Automatic Secret Redaction ([`SecretRedactor`](../../src/SmartBacklogAssistant/Services/SecretRedactor.cs)):**
+  * Masks Gemini keys (`AIza...`), OpenAI Gateway keys (`OPENAI_API_KEY` / `sk-...`), and Anthropic keys (`sk-ant-...`).
+  * Masks GitHub/Copilot tokens (`ghp_`, `gho_`, `github_pat_`) and GitHub Project tokens (`PROJECT_TOKEN`, `GH_PROJECT_TOKEN`).
+  * Masks NuGet feed tokens (`NUGET_AUTH_TOKEN`, `VSS_NUGET_ACCESSTOKEN`), Azure keys, and `Authorization: Bearer` / `api-key` headers via `GeminiSecretProvider.MaskKey` (`****<last4>`) before writing to `stderr`.
+
+```bash
+# 1. Stream Debug logs as timestamped text to stderr during a draft preview
+backlog draft "Audit OAuth2 Flows" --preview --offline --log-level debug
+
+# 2. Capture structured NDJSON trace telemetry to a file while keeping stdout clean
+SBA_LOG_LEVEL=debug SBA_LOG_FORMAT=json backlog status 2> sba-debug.jsonl
+backlog preview latest --copy title --log-level trace --log-format json 2>> sba-debug.jsonl
+
+# 3. Inspect captured NDJSON diagnostic lines
+cat sba-debug.jsonl
+```
 
 ## Interactive Secret Entry, Validation & Keystroke Masking ([Issue #64](https://github.com/aleon1220/fde-sharp-backlog/issues/64))
 
-When API credentials (`gemini`, `openai`, `azure`, `claude`, `copilot-sdk`) are entered interactively via `[K] Manage AI Provider API Keys`, `/keys`, or `backlog keys`:
+When API credentials (`gemini`, `openai`, `azure`, `claude`, `copilot-sdk`) are entered via `[K] Manage AI Provider API Keys`, `/keys`, or `backlog keys`:
 
-* **Keystroke Masking:** Typed characters are intercepted via `Console.ReadKey(intercept: true)` on interactive TTY sessions and rendered as `*`, protecting secrets against shoulder-surfing, screen-sharing, or recorded terminal sessions.
-* **Terminal Editing & Test Fallback:** Supports `Backspace` (`\b \b`) and `Escape` (clears buffer) during secret entry, while seamlessly falling back to `TextReader.ReadLine()` when standard input is redirected or invoked in automated tests.
-* **Offline Syntax & Cross-Provider Validation:** Validates non-empty keys before saving and rejects placeholders (`YOUR_API_KEY`, `****...`), `Bearer `/`ENV_VAR=` prefixes, URLs/quotes, and cross-provider key mismatches (e.g., `AIza...` pasted into `openai` or `sk-ant-...` pasted into `gemini`) with actionable portal/prefix hints.
-* **Optional Live Endpoint Verification (`--verify`):** Verifies keys live against Google Gemini, OpenAI Gateway (`/models`), Azure OpenAI / Foundry (`/models`), Anthropic Claude (`/v1/models`), or GitHub Copilot SDK / `api.github.com/user` with `SecretRedactor`-protected error reporting.
-* **Session-First Storage & Zero-Leak Confirmation:** Stores keys in `SessionEnvironmentStore` (`session` runtime overlay by default, or optional OS User environment persistence `--scope user` on Windows with POSIX `export` guidance on Linux/macOS), displays only `****<last4>` confirmations, immediately reflects changes in `/status`, `models`, `draft`, and `process`, and NEVER writes plaintext secrets to `settings.json` or `stderr`.
+* **TTY Keystroke Masking:**
+  * Intercepts characters via `Console.ReadKey(intercept: true)` on interactive TTY sessions and echoes `*` to prevent shoulder-surfing or screen-recording leaks.
+  * Supports `Backspace` (`\b \b`) and `Escape` (clears buffer) during entry, and falls back to `TextReader.ReadLine()` when `stdin` is redirected in pipes or tests.
+* **Offline Syntax & Cross-Provider Validation:**
+  * Rejects empty values, placeholders (`YOUR_API_KEY`, `****...`), `Bearer ` or `ENV_VAR=` prefixes, URLs, and surrounding quotes before saving.
+  * Detects cross-provider key mismatches (e.g., `AIza...` entered for `openai` or `sk-ant-...` entered for `gemini`) with actionable portal and prefix hints.
+* **Optional Live Endpoint Verification (`--verify`):**
+  * Tests connectivity against Google Gemini, OpenAI Gateway (`/models`), Azure OpenAI / Foundry (`/models`), Anthropic Claude (`/v1/models`), or GitHub Copilot SDK / `api.github.com/user` with `SecretRedactor`-scrubbed error messages.
+* **Session-First Storage & POSIX Persistence Guidance:**
+  * Stores keys in [`SessionEnvironmentStore`](../../src/SmartBacklogAssistant/Services/SessionEnvironmentStore.cs) (`session` runtime overlay by default) and NEVER writes plaintext secrets to `settings.json`.
+  * On Windows, `--scope user` persists to `EnvironmentVariableTarget.User`; on Linux/macOS, the CLI keeps the key in active session memory and prints the exact POSIX `export` hint for `~/.bashrc` or `~/.zshrc` if persistent shell configuration is desired.
+
+```bash
+# 1. View masked key status across all providers (table or JSON)
+backlog keys status
+backlog keys status --json
+
+# 2. Prompt for a masked key in the terminal, validate format, and optionally verify live
+backlog keys set gemini
+backlog keys set openai --verify
+
+# 3. Validate currently configured keys offline or verify live connectivity across all providers
+backlog keys validate all
+backlog keys verify all
+
+# 4. Clear a provider key from active session / environment scopes
+backlog keys clear gemini --scope all
+```
 
 See also: [providers.md](providers.md) · [environment-variables.md](environment-variables.md) · [workspace.md](workspace.md) · [engineering-principles.md](../project/engineering-principles.md)
