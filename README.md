@@ -7,7 +7,7 @@
 * when `/mnt/c/workspace` present in Windows and linux
 
 ```bash
-dotnet run --project SmartBacklogAssistant.slnx
+dotnet run --project src/SmartBacklogAssistant
 ```
 
 ## Highlights
