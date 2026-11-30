@@ -1,11 +1,24 @@
 # Environment Variables
 
-Reference for AI provider credentials, gateway overrides, diagnostic logging, NuGet proxy/fallback feeds, and GitHub Project V2 automation.
+Reference for workspace paths, Linux clipboard overrides, AI provider credentials, diagnostic logging, NuGet proxy/fallback feeds, and GitHub Project V2 automation.
 
-## Authentication, NuGet Restore & Runtime Environment Variables
+## Native Linux Quick Exports (`~/.bashrc` / `~/.zshrc`)
+
+* Export `SBA_WORKSPACE_ROOT` on native Linux hosts (where `/mnt/c/workspace` is not used) and `SBA_OSC52=1` on SSH/headless terminals:
+
+```bash
+export SBA_WORKSPACE_ROOT="$HOME/workspace"
+export SBA_OSC52=1
+export SBA_LOG_LEVEL="Warning"
+```
+
+## Authentication, Workspace, NuGet Restore & Runtime Environment Variables
 
 | Variable | Purpose | Notes |
 | --- | --- | --- |
+| `SBA_WORKSPACE_ROOT` | Workspace root directory override | Overrides default `/mnt/c/workspace` (WSL2) and `c:\workspace` (Windows); creates `<root>/smart-backlog-assistant/{in,out}`; overridden by `-w, --workspace` |
+| `SBA_OSC52` | ANSI OSC 52 terminal clipboard toggle | Set `1`/`on`/`true` to force OSC 52 clipboard output (auto-wraps for `tmux` when `TMUX` is set) or `0`/`off`/`false` to disable |
+| `GEMINI_API_KEY` | Google Gemini REST API key | Primary Gemini key (aliases: `GOOGLE_API_KEY`, `AI_API_KEY`); managed via `keys` / `[K]` or `--api-key`; never written to `settings.json` |
 | `OPENAI_API_KEY` | OpenAI Gateway / compatible proxy API key | Sent as `Authorization: Bearer` (or Azure `api-key` on Azure hosts); overridden by `--api-key`; never written to `settings.json` |
 | `OPENAI_BASE_URL` | Custom OpenAI Gateway base URL | Defaults to `https://api.openai.com/v1`; supports bare domains, custom subpaths, and Azure endpoints; overridden by `--gateway-url` (`--base-url`) |
 | `OPENAI_WIRE_API` | OpenAI Gateway wire protocol | `chat` (`/v1/chat/completions`, default) or `responses` (`/v1/responses`); alias `OPENAI_API_MODE`; overridden by `--wire-api` |
@@ -15,7 +28,6 @@ Reference for AI provider credentials, gateway overrides, diagnostic logging, Nu
 | `COPILOT_CLI_URL` | Attached remote runtime over TCP | Accepts `host:port`, `http://host:port`, or `[::1]:port` (`RuntimeConnection.ForTcp`) |
 | `COPILOT_SDK_DEFAULT_CONNECTION` | Default local transport | `inprocess` (SDK v2 default) or `stdio` |
 | `COPILOT_MODEL` / `GEMINI_MODEL` | Copilot / Gemini model ID override | Defaults: `gpt-5-mini` (`copilot-sdk`), `gemini-3.8-flash` (`gemini`) |
-| `GEMINI_API_KEY` | Google Gemini REST API key | Can also be managed via `keys` / `[K]` or overridden via `--api-key`; never written to `settings.json` |
 | `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_ENDPOINT` | Azure OpenAI / AI Foundry key & endpoint | Managed via `[K]` / `keys set azure` or env vars; supports direct HTTP & BYOK Copilot SDK modes |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` | Anthropic Claude API key & optional base URL | Managed via `[K]` / `keys set claude` or env vars; supports live verification & model listing |
 | `SBA_LOG_LEVEL` | Diagnostic `stderr` log severity | `Trace`, `Debug`, `Information`, `Warning` (default), `Error`, `Critical`, `None` (`Quiet`) |
@@ -26,4 +38,4 @@ Reference for AI provider credentials, gateway overrides, diagnostic logging, Nu
 | `NUGET_ENABLE_ENHANCED_HTTP_RETRY` | Transient NuGet HTTP retry toggle | Set to `true` (`NUGET_ENHANCED_MAX_NETWORK_TRY_COUNT=6`, `NUGET_RETRY_HTTP_429=true`, `NUGET_OBSERVE_RETRY_AFTER=true`) on pre-production runners |
 | `PROJECT_TOKEN` / `GH_PROJECT_TOKEN` | GitHub Project V2 GraphQL auto-sync secret | `project`-scoped token used by [`.github/workflows/project-sync.yml`](../../.github/workflows/project-sync.yml) & [`scripts/setup-github-project.sh`](../../scripts/setup-github-project.sh); redacted in `stderr` logs |
 
-See also: [providers.md](providers.md) · [logging-and-secrets.md](logging-and-secrets.md) · [build-from-source.md](../getting-started/build-from-source.md) · [github-project.md](../operations/github-project.md)
+See also: [workspace.md](workspace.md) · [providers.md](providers.md) · [logging-and-secrets.md](logging-and-secrets.md) · [build-from-source.md](../getting-started/build-from-source.md) · [github-project.md](../operations/github-project.md)

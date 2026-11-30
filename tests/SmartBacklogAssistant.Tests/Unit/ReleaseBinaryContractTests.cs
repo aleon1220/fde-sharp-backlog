@@ -85,6 +85,43 @@ public sealed class ReleaseBinaryContractTests
         Assert.Contains("release-binaries.yml", plan);
     }
 
+    [Theory]
+    [InlineData("docs/getting-started/install-binary.md")]
+    [InlineData("docs/getting-started/build-from-source.md")]
+    [InlineData("docs/usage/cli.md")]
+    [InlineData("docs/usage/interactive-repl.md")]
+    [InlineData("docs/configuration/workspace.md")]
+    [InlineData("docs/configuration/providers.md")]
+    [InlineData("docs/configuration/logging-and-secrets.md")]
+    [InlineData("docs/configuration/environment-variables.md")]
+    [InlineData("docs/operations/releases.md")]
+    [InlineData("docs/operations/containers.md")]
+    [InlineData("docs/operations/github-project.md")]
+    public void LinuxTestingMarkdownDocs_ContainBulletPointsAndFencedBashCodeBlocks(string relativeDocPath)
+    {
+        var fullPath = Path.Combine(RepositoryRoot, relativeDocPath.Replace('/', Path.DirectorySeparatorChar));
+        Assert.True(File.Exists(fullPath), $"Expected documentation file at '{fullPath}'.");
+
+        var content = File.ReadAllText(fullPath);
+        Assert.Contains("* ", content);
+        Assert.Contains("```bash", content);
+    }
+
+    [Fact]
+    public void LinuxTestingMarkdownDocs_DocumentNativeLinuxWorkspaceAndOsc52Clipboard()
+    {
+        var workspaceDoc = File.ReadAllText(Path.Combine(RepositoryRoot, "docs", "configuration", "workspace.md"));
+        Assert.Contains("SBA_WORKSPACE_ROOT", workspaceDoc);
+
+        var envDoc = File.ReadAllText(Path.Combine(RepositoryRoot, "docs", "configuration", "environment-variables.md"));
+        Assert.Contains("SBA_WORKSPACE_ROOT", envDoc);
+        Assert.Contains("SBA_OSC52", envDoc);
+
+        var installDoc = File.ReadAllText(Path.Combine(RepositoryRoot, "docs", "getting-started", "install-binary.md"));
+        Assert.Contains("SBA_WORKSPACE_ROOT", installDoc);
+        Assert.Contains("SBA_OSC52", installDoc);
+    }
+
     [Fact]
     public void WorkspaceDiagnosticService_WhenPromptsAbsentOnDisk_ReportsBundledInBinary()
     {

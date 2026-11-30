@@ -12,24 +12,27 @@
 
 ## Quick start
 
-**From tested GitHub binary** — see [docs/getting-started/install-binary.md](docs/getting-started/install-binary.md) to download, verify SHA-256 checksums, and install:
+* **From tested GitHub binary (Linux / WSL2 / macOS / Windows)** — see [docs/getting-started/install-binary.md](docs/getting-started/install-binary.md) to download, verify `SHA256SUMS.txt`, and configure your workspace root:
 
 ```bash
+# Native Linux hosts without /mnt/c/workspace: point workspace to $HOME/workspace
+export SBA_WORKSPACE_ROOT="$HOME/workspace"
+
 backlog --version
 backlog status
+backlog draft "Implement OAuth2 PKCE Login" --type 01 --preview --offline
 backlog
 ```
 
-**From source (.NET 10 SDK):**
+* **From source (.NET 10 SDK)** — see [docs/getting-started/build-from-source.md](docs/getting-started/build-from-source.md) for hardened NuGet restore, proxy/fallback feeds, and Linux UAT verification:
 
 ```bash
-dotnet restore SmartBacklogAssistant.slnx --locked-mode
+export SBA_WORKSPACE_ROOT="$HOME/workspace"
+./scripts/restore-nuget.sh --locked-mode
 dotnet test SmartBacklogAssistant.slnx -c Release
 dotnet run --project src/SmartBacklogAssistant -- status
 dotnet run --project src/SmartBacklogAssistant -- draft "Implement OAuth2 PKCE Login" --type 01 --preview --offline
 ```
-
-See [docs/getting-started/build-from-source.md](docs/getting-started/build-from-source.md) for hardened NuGet restore, proxy/fallback feeds, and UAT verification.
 
 ## Documentation
 
@@ -49,7 +52,7 @@ Browse the full [docs/README.md](docs/README.md) index or jump directly to a gui
 | Operations | [containers.md](docs/operations/containers.md) | Podman OCI build and Kubernetes pod deployment (`Containerfile`) |
 | Operations | [github-project.md](docs/operations/github-project.md) | GitHub Project V2 schema, saved views, bootstrap, and lifecycle sync |
 | Project | [engineering-principles.md](docs/project/engineering-principles.md) | Design philosophy, AI-First SDLC contract, formats, and build/secret rules |
-| Project | [BACKLOG.md](docs/project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 8`) and backlog (`SBA-101`–`SBA-112`) |
+| Project | [BACKLOG.md](docs/project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 9`) and backlog (`SBA-101`–`SBA-113`) |
 | Project | [PLAN.md](docs/project/PLAN.md) | Architecture blueprint, testing approach, and CLI/TUI standards |
 
 ## Project links
@@ -58,4 +61,4 @@ Browse the full [docs/README.md](docs/README.md) index or jump directly to a gui
 
 ## Findings & iteration backlog
 
-See [BACKLOG.md](docs/project/BACKLOG.md) and [PLAN.md](docs/project/PLAN.md) for architecture notes, runtime findings (`SBA-101`–`SBA-112`), and CLI/TUI UX standards.
+See [BACKLOG.md](docs/project/BACKLOG.md) and [PLAN.md](docs/project/PLAN.md) for architecture notes, runtime findings (`SBA-101`–`SBA-113`), and CLI/TUI UX standards.
