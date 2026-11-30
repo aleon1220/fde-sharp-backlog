@@ -2,6 +2,14 @@
 
 .NET 10 hybrid CLI & interactive REPL/TUI assistant for transforming unstructured engineering discovery notes into standardized Jira backlog items using an **AI-First SDLC** workflow.
 
+## Quick start
+
+* when `/mnt/c/workspace` present in Windows and linux
+
+```bash
+dotnet run --project SmartBacklogAssistant.slnx
+```
+
 ## Highlights
 
 * **Headless `uv`-Style Subcommands:** Verb-driven commands (`process`, `draft`, `preview`, `status`, `config`, `keys`, `models`) with step timers, actionable `error:`/`hint:` diagnostics, and per-command `--help`.
@@ -10,9 +18,11 @@
 * **Type01 / Type02 Parity & Zero Hallucination:** Deterministic C# handles ingestion, secret redaction, formatting, and validation while LLMs synthesize requirements without inventing owners, IDs, or dates.
 * **Green-Gated Releases:** Self-contained single-file binaries for `linux-x64`, `win-x64`, and `osx-arm64` with `SHA256SUMS.txt` and SLSA provenance attestations.
 
-## Quick start
+### Details
 
 * **From tested GitHub binary (Linux / WSL2 / macOS / Windows)** — see [docs/getting-started/install-binary.md](docs/getting-started/install-binary.md) to download, verify `SHA256SUMS.txt`, and configure your workspace root:
+
+* Linux execution
 
 ```bash
 # Native Linux hosts without /mnt/c/workspace: point workspace to $HOME/workspace
