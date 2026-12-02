@@ -114,6 +114,9 @@ public sealed class RuntimeEnvironmentService
     public const string CopilotModelEnvVar = "COPILOT_MODEL";
     public const string DefaultOpenAiModel = "gpt-4o";
     public const string OpenAiModelEnvVar = "OPENAI_MODEL";
+    public const string DefaultXaiModel = "grok-4.7";
+    public const string XaiModelEnvVar = "XAI_MODEL";
+    public const string GrokModelEnvVar = "GROK_MODEL";
 
     private static string ResolveEnabledModelDisplay(AiProviderType provider, string? customModelName)
     {
@@ -135,11 +138,20 @@ public sealed class RuntimeEnvironmentService
                 ? openAiEnvModel.Trim()
                 : DefaultOpenAiModel;
 
+        var configuredXaiModel = !string.IsNullOrWhiteSpace(customModelName)
+            ? customModelName.Trim()
+            : Environment.GetEnvironmentVariable(XaiModelEnvVar) is { Length: > 0 } xaiEnvModel
+                ? xaiEnvModel.Trim()
+                : Environment.GetEnvironmentVariable(GrokModelEnvVar) is { Length: > 0 } grokEnvModel
+                    ? grokEnvModel.Trim()
+                    : DefaultXaiModel;
+
         return provider switch
         {
             AiProviderType.GoogleGemini => $"Google Gemini ({configuredGeminiModel})",
             AiProviderType.GitHubCopilot => $"GitHub Copilot SDK ({configuredCopilotModel})",
             AiProviderType.OpenAiGateway => $"OpenAI Gateway ({configuredOpenAiModel})",
+            AiProviderType.XaiGrok => $"xAI Grok ({configuredXaiModel})",
             AiProviderType.AzureOpenAi => $"Azure OpenAI ({(!string.IsNullOrWhiteSpace(customModelName) ? customModelName.Trim() : "gpt-4o")})",
             AiProviderType.AnthropicClaude => $"Anthropic Claude ({(!string.IsNullOrWhiteSpace(customModelName) ? customModelName.Trim() : "claude-sonnet-4.5")})",
             _ => $"Manual Prompt Mode (Google Gemini {configuredGeminiModel} / Copilot Ready)"
@@ -151,6 +163,7 @@ public sealed class RuntimeEnvironmentService
         AiProviderType.GoogleGemini => "gemini",
         AiProviderType.GitHubCopilot => "copilot-sdk",
         AiProviderType.OpenAiGateway => "openai",
+        AiProviderType.XaiGrok => "grok",
         AiProviderType.AzureOpenAi => "azure",
         AiProviderType.AnthropicClaude => "claude",
         _ => "manual"

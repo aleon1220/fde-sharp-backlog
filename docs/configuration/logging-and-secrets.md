@@ -9,7 +9,7 @@ Diagnostic telemetry uses `Microsoft.Extensions.Logging` (`LogLevel`: `Trace`, `
 * **Precedence Order:** `--log-level` → `--verbose`/`-V` (`Debug`) or `--quiet`/`-q` (`None`) → `SBA_LOG_LEVEL` → `settings.json` (`logLevel`) → `Warning` (default).
 * **Output Formats:** Timestamped `text` (default) or structured NDJSON (`--log-format json` / `SBA_LOG_FORMAT=json` / `settings.json`).
 * **Automatic Secret Redaction ([`SecretRedactor`](../../src/SmartBacklogAssistant/Services/SecretRedactor.cs)):**
-  * Masks Gemini keys (`AIza...`), OpenAI Gateway keys (`OPENAI_API_KEY` / `sk-...`), and Anthropic keys (`sk-ant-...`).
+  * Masks Gemini keys (`AIza...`), OpenAI Gateway keys (`OPENAI_API_KEY` / `sk-...`), xAI Grok keys (`XAI_API_KEY` / `GROK_API_KEY` / `xai-...`), and Anthropic keys (`sk-ant-...`).
   * Masks GitHub/Copilot tokens (`ghp_`, `gho_`, `github_pat_`) and GitHub Project tokens (`PROJECT_TOKEN`, `GH_PROJECT_TOKEN`).
   * Masks NuGet feed tokens (`NUGET_AUTH_TOKEN`, `VSS_NUGET_ACCESSTOKEN`), Azure keys, and `Authorization: Bearer` / `api-key` headers via `GeminiSecretProvider.MaskKey` (`****<last4>`) before writing to `stderr`.
 
@@ -27,27 +27,28 @@ cat sba-debug.jsonl
 
 ## Interactive Secret Entry, Validation & Keystroke Masking ([Issue #64](https://github.com/aleon1220/fde-sharp-backlog/issues/64))
 
-When API credentials (`gemini`, `openai`, `azure`, `claude`, `copilot-sdk`) are entered via `[K] Manage AI Provider API Keys`, `/keys`, or `backlog keys`:
+When API credentials (`gemini`, `openai`, `grok`, `azure`, `claude`, `copilot-sdk`) are entered via `[K] Manage AI Provider API Keys`, `/keys`, or `backlog keys`:
 
 * **TTY Keystroke Masking:**
   * Intercepts characters via `Console.ReadKey(intercept: true)` on interactive TTY sessions and echoes `*` to prevent shoulder-surfing or screen-recording leaks.
   * Supports `Backspace` (`\b \b`) and `Escape` (clears buffer) during entry, and falls back to `TextReader.ReadLine()` when `stdin` is redirected in pipes or tests.
 * **Offline Syntax & Cross-Provider Validation:**
   * Rejects empty values, placeholders (`YOUR_API_KEY`, `****...`), `Bearer ` or `ENV_VAR=` prefixes, URLs, and surrounding quotes before saving.
-  * Detects cross-provider key mismatches (e.g., `AIza...` entered for `openai` or `sk-ant-...` entered for `gemini`) with actionable portal and prefix hints.
+  * Detects cross-provider key mismatches (e.g., `AIza...` entered for `openai`, `xai-...` entered for `gemini`, or `sk-ant-...` entered for `grok`) with actionable portal and prefix hints.
 * **Optional Live Endpoint Verification (`--verify`):**
-  * Tests connectivity against Google Gemini, OpenAI Gateway (`/models`), Azure OpenAI / Foundry (`/models`), Anthropic Claude (`/v1/models`), or GitHub Copilot SDK / `api.github.com/user` with `SecretRedactor`-scrubbed error messages.
+  * Tests connectivity against Google Gemini, OpenAI Gateway (`/models`), xAI Grok (`https://api.x.ai/v1/models`), Azure OpenAI / Foundry (`/models`), Anthropic Claude (`/v1/models`), or GitHub Copilot SDK / `api.github.com/user` with `SecretRedactor`-scrubbed error messages.
 * **Session-First Storage & POSIX Persistence Guidance:**
   * Stores keys in [`SessionEnvironmentStore`](../../src/SmartBacklogAssistant/Services/SessionEnvironmentStore.cs) (`session` runtime overlay by default) and NEVER writes plaintext secrets to `settings.json`.
   * On Windows, `--scope user` persists to `EnvironmentVariableTarget.User`; on Linux/macOS, the CLI keeps the key in active session memory and prints the exact POSIX `export` hint for `~/.bashrc` or `~/.zshrc` if persistent shell configuration is desired.
 
 ```bash
-# 1. View masked key status across all providers (table or JSON)
+# 1. View masked key status across all 6 API-key providers (table or JSON)
 backlog keys status
 backlog keys status --json
 
 # 2. Prompt for a masked key in the terminal, validate format, and optionally verify live
 backlog keys set gemini
+backlog keys set grok --verify
 backlog keys set openai --verify
 
 # 3. Validate currently configured keys offline or verify live connectivity across all providers
@@ -58,4 +59,4 @@ backlog keys verify all
 backlog keys clear gemini --scope all
 ```
 
-See also: [providers.md](providers.md) · [environment-variables.md](environment-variables.md) · [workspace.md](workspace.md) · [engineering-principles.md](../project/engineering-principles.md)
+See also: [providers.md](providers.md) · [environment-variables.md](environment-variables.md) · [workspace.md](workspace.md) · [engineering-principles.md](../project/engineering-principles.md) · [archive.md](../archive.md)

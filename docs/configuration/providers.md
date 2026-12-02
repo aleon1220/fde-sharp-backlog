@@ -16,11 +16,17 @@ All `--provider` targets enforce strict **Zero Hallucination** prompt rules and 
   * Native HTTP client ([`OpenAiGatewayClient`](../../src/SmartBacklogAssistant/Services/OpenAiGatewayClient.cs)) supporting `/v1/chat/completions` (`chat`, default) and `/v1/responses` (`responses`).
   * Supports custom OpenAI-compatible gateway URLs (`OPENAI_BASE_URL`, `--gateway-url`, or `openAiBaseUrl`/`openAiWireApi` in `settings.json`), `/models` catalog discovery (including `vendor/model` gateway slugs), and Bearer or Azure `api-key` auth.
   * Prompts interactively with `*` keystroke masking (`Enter` for offline fallback) and falls back deterministically when `--offline` is set.
-* **4. `azure` / `claude` (Direct HTTP / BYOK Live or Deterministic Mock):**
+* **4. `grok` (xAI Grok API — Direct HTTP):**
+  * First-class provider routing through [`OpenAiGatewayClient`](../../src/SmartBacklogAssistant/Services/OpenAiGatewayClient.cs) against `https://api.x.ai/v1` (`/v1/chat/completions`, `/v1/responses`, and `/v1/models` catalog discovery) with flagship `grok-4.7` (also supporting `grok-4.6`, `grok-4.5`, `grok-4.3`).
+  * Resolves credentials from `--api-key`, `XAI_API_KEY` (alias `GROK_API_KEY`), or masked interactive entry (`xai-` prefix validation) with custom base URL override via `XAI_BASE_URL` or `--gateway-url` persisted in `settings.json` (`xaiBaseUrl`).
+  * Multi-provider support builds on and covers the older Gemini-only defaults archived in [archive.md](../archive.md).
+* **5. `azure` / `claude` (Direct HTTP / BYOK Live or Deterministic Mock):**
   * **Azure OpenAI / AI Foundry (`azure`):** Uses direct OpenAI Gateway HTTP deployment calls when `AZURE_OPENAI_ENDPOINT` + `AZURE_OPENAI_API_KEY` are configured without a Copilot CLI runtime, or routes through `Microsoft.Copilot.SDK` `SessionInferenceOptions` (`NamedProviderConfig` with CAPI disabled) when the Copilot runtime is active.
   * **Anthropic Claude (`claude`):** Supports live key verification and model discovery (`/v1/models`) via `ANTHROPIC_API_KEY` (and optional `ANTHROPIC_BASE_URL`), routing live generation through `Microsoft.Copilot.SDK` BYOK or deterministic fallback when offline.
-* **5. `manual`:**
+* **6. `manual`:**
   * Renders the Type `01`/`02` Markdown prompt to the terminal alongside a deterministic baseline draft for manual copy/paste into any external LLM.
+* **Official SVG & CLI Provider Badges:**
+  * Official accessible SVG marks (`role="img"`, `aria-label`, `<title>`) live under `assets/badges/` with attribution in [`LICENSES.md`](../../assets/badges/LICENSES.md) and are embedded into the binary alongside ANSI-colored Unicode and plain ASCII-fallback terminal badges (`[Gemini]`, `[Grok]`, `[OpenAI]`, `[Copilot]`, `[Azure]`, `[Claude]`, `[Manual]`) displayed in `status`, `keys`, outcome headers, and interactive menus.
 
 ## Credentials
 
@@ -28,6 +34,7 @@ Pick one provider or pass `--offline` for zero-credential deterministic drafting
 
 * **Gemini (`gemini`, default):** `GEMINI_API_KEY` (or `--api-key` from [Google AI Studio](https://aistudio.google.com/api-keys)).
 * **OpenAI Gateway API (`openai`):** `OPENAI_API_KEY` (or `--api-key`) plus optional `OPENAI_BASE_URL` (`--gateway-url`, defaults to `https://api.openai.com/v1`), `OPENAI_WIRE_API` (`chat` or `responses`), and `OPENAI_MODEL` (defaults to `gpt-4o`). Compatible with OpenAI, Azure OpenAI/Foundry, LiteLLM, OpenRouter, vLLM, and Ollama `/v1` gateways.
+* **xAI Grok (`grok`):** Obtain an API key starting with `xai-` from the [xAI Console](https://console.x.ai), then set `XAI_API_KEY` (or `GROK_API_KEY`, `--api-key`, or `backlog keys set grok`). Optional overrides: `XAI_BASE_URL` (defaults to `https://api.x.ai/v1`) and `XAI_MODEL` / `GROK_MODEL` (defaults to `grok-4.7`; model docs at [docs.x.ai](https://docs.x.ai/developers/models)).
 * **Copilot SDK (`copilot-sdk`):** GitHub Copilot CLI (`copilot` on `PATH` or `COPILOT_CLI_PATH`), remote runtime (`COPILOT_CLI_URL`), or bundled runtime (`-p:CopilotSkipCliDownload=false`) + auth (`copilot login`, `COPILOT_GITHUB_TOKEN`, `GITHUB_TOKEN`, or `GH_TOKEN`).
 * **Azure (`azure`):** `AZURE_OPENAI_ENDPOINT` + `AZURE_OPENAI_API_KEY` (and optional `AZURE_OPENAI_DEPLOYMENT`, `AZURE_OPENAI_API_VERSION`).
 * **Anthropic Claude (`claude`):** `ANTHROPIC_API_KEY` (and optional `ANTHROPIC_BASE_URL`, defaults to `https://api.anthropic.com`).
@@ -58,6 +65,17 @@ backlog draft "Implement OAuth2 PKCE Login" --type 01 --provider openai --wire-a
 backlog draft "Implement OAuth2 PKCE Login" --type 01 --provider openai --preview --offline
 ```
 
+* **xAI Grok (`grok`) Setup & Verification:**
+
+```bash
+# Save and verify XAI_API_KEY (from https://console.x.ai), list Grok models, and draft
+backlog keys set grok --verify
+backlog config --provider grok --model grok-4.7
+backlog status --provider grok
+backlog models --provider grok
+backlog draft "Add API Rate Limiter" --type 01 --provider grok --preview --offline
+```
+
 * **Azure OpenAI / AI Foundry (`azure`) & Anthropic Claude (`claude`) Verification:**
 
 ```bash
@@ -75,4 +93,4 @@ backlog models --provider claude
 backlog draft "Audit Webhook Signature Verification" -t 01 --provider claude --preview --offline
 ```
 
-See also: [environment-variables.md](environment-variables.md) · [logging-and-secrets.md](logging-and-secrets.md) · [build-from-source.md](../getting-started/build-from-source.md)
+See also: [environment-variables.md](environment-variables.md) · [logging-and-secrets.md](logging-and-secrets.md) · [build-from-source.md](../getting-started/build-from-source.md) · [archive.md](../archive.md)

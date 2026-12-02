@@ -29,7 +29,7 @@ backlog config --in default --out default
 ## Seeding & Inspecting Queue Files
 
 * **Supported Input Formats:** Place `.txt` or `.md` discovery notes inside `./in` (`$SBA_WORKSPACE_ROOT/smart-backlog-assistant/in`).
-* **Generated Artifacts:** Processed and drafted backlog items are written to `./out` as `jira-backlog-item.md` plus slugged files (`type01-<slug>.md`, `type02-<slug>.md`, and optional `.json` when `--json on` is enabled).
+* **Generated Artifacts:** Processed and drafted backlog items are written to `./out` using standardized timestamped filenames `yyyy-MM-dd_HHmm-<concise-name>-goal.md` (and optional `.json` when `--json on` is enabled, automatically disambiguating `--type both` without overwrites; this new naming covers the legacy `jira-backlog-item.md` and `type01-<slug>.md` / `type02-<slug>.md` formats archived in [archive.md](../archive.md)).
 
 ```bash
 # Seed a discovery note in ./in and verify queue count in status

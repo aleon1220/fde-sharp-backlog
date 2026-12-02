@@ -23,9 +23,13 @@ public sealed class ReleaseBinaryContractTests
         Assert.NotNull(includeNative);
         Assert.Equal("true", includeNative.Value.Trim(), ignoreCase: true);
 
-        var embedded = doc.Descendants("EmbeddedResource")
+        var embeddedPrompts = doc.Descendants("EmbeddedResource")
             .FirstOrDefault(e => ((string?)e.Attribute("Include") ?? string.Empty).Contains("prompts", StringComparison.OrdinalIgnoreCase));
-        Assert.NotNull(embedded);
+        Assert.NotNull(embeddedPrompts);
+
+        var embeddedBadges = doc.Descendants("EmbeddedResource")
+            .FirstOrDefault(e => ((string?)e.Attribute("Include") ?? string.Empty).Contains("badges", StringComparison.OrdinalIgnoreCase));
+        Assert.NotNull(embeddedBadges);
     }
 
     [Fact]
@@ -97,6 +101,7 @@ public sealed class ReleaseBinaryContractTests
     [InlineData("docs/operations/releases.md")]
     [InlineData("docs/operations/containers.md")]
     [InlineData("docs/operations/github-project.md")]
+    [InlineData("docs/archive.md")]
     public void LinuxTestingMarkdownDocs_ContainBulletPointsAndFencedBashCodeBlocks(string relativeDocPath)
     {
         var fullPath = Path.Combine(RepositoryRoot, relativeDocPath.Replace('/', Path.DirectorySeparatorChar));

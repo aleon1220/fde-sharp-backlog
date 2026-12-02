@@ -178,7 +178,8 @@ public sealed class CliMenuRunner
             ProviderInput = RuntimeEnvironmentService.FormatProviderCode(resolvedProvider),
             Verbosity = resolvedVerbosity,
             PersistedOpenAiBaseUrl = currentSettings.OpenAiBaseUrl,
-            PersistedOpenAiWireApi = currentSettings.OpenAiWireApi
+            PersistedOpenAiWireApi = currentSettings.OpenAiWireApi,
+            PersistedXaiBaseUrl = currentSettings.XaiBaseUrl
         };
 
         SyncActiveLogging(sessionOptions, currentSettings);
@@ -253,7 +254,9 @@ public sealed class CliMenuRunner
         color.WriteLineColored("│", borderColor);
         color.WriteLineColored($"└{new string('─', boxInnerWidth)}┘", borderColor);
 
-        color.WriteMuted($"  Provider: {providerCode} ({modelLabel}) │ Live: {(currentSettings.GeminiLive == true ? "ON" : "OFF")} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity)} │ Theme: {themeCode}");
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
+        var providerBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
+        color.WriteMuted($"  Provider: {providerCode} ({providerBadge} | {modelLabel}) │ Live: {(currentSettings.GeminiLive == true ? "ON" : "OFF")} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity)} │ Theme: {themeCode}");
         color.WriteMuted("  Tip: ↑/↓ + Enter or [0-4] │ Shortcuts [w/g/d/p/v/s/c/?/q] │ /commands │ @filename");
         color.WriteLine();
 
@@ -372,11 +375,13 @@ public sealed class CliMenuRunner
         var providerCode = RuntimeEnvironmentService.FormatProviderCode(activeProvider);
         var modelLabel = currentSettings.ModelName ?? ResolveDefaultModelLabel(activeProvider);
 
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
+        var providerBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
         var activeLogging = ResolveActiveLogging(sessionOptions, currentSettings);
         color.WriteLine();
         color.WriteHeader("=== Backlog Assisted Orchestrator ===");
         color.WriteMuted($"  Workspace : In ./in ({inputFiles.Count} queued) │ Out ./out ({savedFiles.Count} saved) │ JSON: {(currentSettings.JsonFileOut ? "ON" : "OFF")}");
-        color.WriteMuted($"  Pipeline  : {providerCode} ({modelLabel}) │ Live: {(currentSettings.GeminiLive == true ? "ON" : "OFF")} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity)} │ Log: {CliLogLevelResolver.FormatLogLevelDisplay(activeLogging.Level)} │ Theme: {ConsoleColorWriter.GetThemeCode(currentSettings.Theme)}");
+        color.WriteMuted($"  Pipeline  : {providerBadge} ({providerCode} | {modelLabel}) │ Live: {(currentSettings.GeminiLive == true ? "ON" : "OFF")} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity)} │ Log: {CliLogLevelResolver.FormatLogLevelDisplay(activeLogging.Level)} │ Theme: {ConsoleColorWriter.GetThemeCode(currentSettings.Theme)}");
         if (_lastMarkdownDocuments.Count > 0)
         {
             var lastParsed = MarkdownOutcomeRenderer.ParseMarkdown(_lastMarkdownDocuments[0]);
@@ -1383,6 +1388,7 @@ public sealed class CliMenuRunner
             Verbosity = currentSettings.DefaultVerbosity ?? OutcomeVerbosity.Balanced,
             PersistedOpenAiBaseUrl = currentSettings.OpenAiBaseUrl,
             PersistedOpenAiWireApi = currentSettings.OpenAiWireApi,
+            PersistedXaiBaseUrl = currentSettings.XaiBaseUrl,
             LogLevelInput = resetRequested
                 ? null
                 : !string.IsNullOrWhiteSpace(updatedLogLevelArg)
@@ -2336,6 +2342,7 @@ public sealed class CliMenuRunner
         var configuredCount = statuses.Count(s => s.IsConfigured);
 
         var options = new List<HighlightedMenuOption>(statuses.Count + 4);
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
         for (var i = 0; i < statuses.Count; i++)
         {
             var status = statuses[i];
@@ -2344,9 +2351,13 @@ public sealed class CliMenuRunner
             var badgeText = status.IsConfigured
                 ? $"{status.MaskedKey} • {status.ScopeSummary}"
                 : "not set";
+            var providerGlyph = ProviderBadgeService.FormatCliBadge(
+                status.Metadata.Provider,
+                includeDisplayName: false,
+                preferUnicode: preferUnicodeBadges);
             var label = status.Metadata.Provider == activeProvider
-                ? $"{status.Metadata.DisplayName} [ACTIVE]"
-                : status.Metadata.DisplayName;
+                ? $"{providerGlyph} {status.Metadata.DisplayName} [ACTIVE]"
+                : $"{providerGlyph} {status.Metadata.DisplayName}";
             options.Add(new HighlightedMenuOption(
                 keyNum,
                 label,
@@ -2394,7 +2405,7 @@ public sealed class CliMenuRunner
         var choice = InteractiveSelector.SelectMenuOptionWithHighlight(
             options,
             0,
-            "Select provider/action (1-5, V=verify, E=azure-endpoint, C=clear, 0/b=back, q=quit): ",
+            "Select provider/action (1-6, V=verify, E=azure-endpoint, C=clear, 0/b=back, q=quit): ",
             input,
             color);
         if (choice is null)
@@ -2443,7 +2454,7 @@ public sealed class CliMenuRunner
         return WarnAndStay(
             color,
             choice,
-            "1-5, V=verify, E=azure-endpoint, C=clear, 0/b=back, or q=quit",
+            "1-6, V=verify, E=azure-endpoint, C=clear, 0/b=back, or q=quit",
             MenuState.ApiKeyManager);
     }
 
@@ -2955,6 +2966,7 @@ public sealed class CliMenuRunner
             sessionOptions.OpenAiWireApi,
             currentSettings.OpenAiWireApi);
 
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
         color.WriteLine();
         color.WriteSubHeader("--- Clear AI Provider API Key ---");
         var options = new List<HighlightedMenuOption>(statuses.Count + 2);
@@ -2962,9 +2974,10 @@ public sealed class CliMenuRunner
         {
             var status = statuses[i];
             var (fg, bg) = ConsoleColorWriter.GetToggleBadgeColors(status.IsConfigured);
+            var glyph = ProviderBadgeService.FormatCliBadge(status.Metadata.Provider, includeDisplayName: false, preferUnicode: preferUnicodeBadges);
             options.Add(new HighlightedMenuOption(
                 $"{i + 1}",
-                status.Metadata.DisplayName,
+                $"{glyph} {status.Metadata.DisplayName}",
                 status.IsConfigured ? status.MaskedKey : "not set",
                 fg,
                 bg,
@@ -2978,7 +2991,7 @@ public sealed class CliMenuRunner
         var choice = InteractiveSelector.SelectMenuOptionWithHighlight(
             options,
             0,
-            "Select key to clear (1-5, A=all, 0/b=cancel): ",
+            "Select key to clear (1-6, A=all, 0/b=cancel): ",
             input,
             color);
         if (choice is null)
@@ -3052,7 +3065,7 @@ public sealed class CliMenuRunner
             return MenuState.ApiKeyManager;
         }
 
-        return WarnAndStay(color, choice, "1-5, A=all, or 0/b=cancel", MenuState.ApiKeyManager);
+        return WarnAndStay(color, choice, "1-6, A=all, or 0/b=cancel", MenuState.ApiKeyManager);
     }
 
     private MenuState PromptScopedAzureEndpointInteractive(TextReader input, ConsoleColorWriter color)
@@ -3703,25 +3716,41 @@ public sealed class CliMenuRunner
             persistedBaseUrl: currentSettings.OpenAiBaseUrl,
             explicitWireApi: sessionOptions.OpenAiWireApi,
             persistedWireApi: currentSettings.OpenAiWireApi);
+        var xaiConfig = _workflow.ProviderOrchestrator.ResolveXaiGrokConfig(
+            explicitApiKey: activeProvider == AiProviderType.XaiGrok ? sessionOptions.ApiKey : null,
+            explicitBaseUrl: activeProvider == AiProviderType.XaiGrok ? sessionOptions.OpenAiBaseUrl : null,
+            persistedXaiBaseUrl: currentSettings.XaiBaseUrl,
+            explicitWireApi: activeProvider == AiProviderType.XaiGrok ? sessionOptions.OpenAiWireApi : null,
+            persistedWireApi: currentSettings.OpenAiWireApi);
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
+        var activeBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
         color.WriteLine();
         color.WriteHeader("=== AI Provider Orchestrator ===");
-        color.WriteMuted($"  Active Provider : {activeProviderCode} │ Model: {currentSettings.ModelName ?? ResolveDefaultModelLabel(activeProvider)}");
+        color.WriteMuted($"  Active Provider : {activeBadge} ({activeProviderCode}) │ Model: {currentSettings.ModelName ?? ResolveDefaultModelLabel(activeProvider)}");
         if (activeProvider == AiProviderType.OpenAiGateway || currentSettings.OpenAiBaseUrl is not null)
         {
             color.WriteMuted($"  OpenAI Gateway  : {openAiConfig.BaseUrl} ({openAiConfig.WireApiCode}) │ Key: {(openAiConfig.HasApiKey ? openAiConfig.MaskedApiKey : "not set")}");
         }
+        if (activeProvider == AiProviderType.XaiGrok || currentSettings.XaiBaseUrl is not null)
+        {
+            color.WriteMuted($"  xAI Grok API    : {xaiConfig.BaseUrl} ({xaiConfig.WireApiCode}) │ Key: {(xaiConfig.HasApiKey ? xaiConfig.MaskedApiKey : $"not set ({ApiKeyManagementService.XaiApiKeysUrl})")}");
+        }
 
-        color.WriteMuted("  Recommendation  : 'gemini' (AI Studio), 'copilot-sdk' (Copilot), or 'openai' (OpenAI Gateway API).");
+        color.WriteMuted("  Recommendation  : 'gemini' (AI Studio), 'copilot-sdk' (Copilot), 'openai' (Gateway), or 'grok' (xAI Grok).");
         color.WriteLine();
+
+        string BadgeDesc(AiProviderType p, string desc) =>
+            $"{ProviderBadgeService.FormatCliBadge(p, includeDisplayName: false, preferUnicode: preferUnicodeBadges)} {desc}";
 
         var options = new List<HighlightedMenuOption>
         {
-            BuildProviderOption("1", "Google Gemini (gemini)", "Live REST generateContent or offline deterministic mode", activeProvider == AiProviderType.GoogleGemini, isRecommended: true),
-            BuildProviderOption("2", "GitHub Copilot SDK (copilot-sdk)", "Official Microsoft.Copilot.SDK agent runtime & BYOK", activeProvider == AiProviderType.GitHubCopilot, isRecommended: true),
-            BuildProviderOption("3", "OpenAI Gateway API (openai)", "Direct HTTP /v1/chat/completions or /v1/responses + custom URL", activeProvider == AiProviderType.OpenAiGateway, isRecommended: true),
-            BuildProviderOption("4", "Azure OpenAI / Foundry (azure)", "Direct HTTP or Copilot SDK BYOK when configured, else mock fallback", activeProvider == AiProviderType.AzureOpenAi, isRecommended: false),
-            BuildProviderOption("5", "Anthropic Claude (claude)", "Copilot SDK BYOK when configured, else mock fallback", activeProvider == AiProviderType.AnthropicClaude, isRecommended: false),
-            BuildProviderOption("6", "Manual Prompt (manual)", "Render Markdown prompt for copy/paste into Copilot or any AI", activeProvider == AiProviderType.ManualPrompt, isRecommended: false),
+            BuildProviderOption("1", "Google Gemini (gemini)", BadgeDesc(AiProviderType.GoogleGemini, "Live REST generateContent or offline deterministic mode"), activeProvider == AiProviderType.GoogleGemini, isRecommended: true),
+            BuildProviderOption("2", "GitHub Copilot SDK (copilot-sdk)", BadgeDesc(AiProviderType.GitHubCopilot, "Official Microsoft.Copilot.SDK agent runtime & BYOK"), activeProvider == AiProviderType.GitHubCopilot, isRecommended: true),
+            BuildProviderOption("3", "OpenAI Gateway API (openai)", BadgeDesc(AiProviderType.OpenAiGateway, "Direct HTTP /v1/chat/completions or /v1/responses + custom URL"), activeProvider == AiProviderType.OpenAiGateway, isRecommended: true),
+            BuildProviderOption("4", "Azure OpenAI / Foundry (azure)", BadgeDesc(AiProviderType.AzureOpenAi, "Direct HTTP or Copilot SDK BYOK when configured, else mock fallback"), activeProvider == AiProviderType.AzureOpenAi, isRecommended: false),
+            BuildProviderOption("5", "Anthropic Claude (claude)", BadgeDesc(AiProviderType.AnthropicClaude, "Copilot SDK BYOK when configured, else mock fallback"), activeProvider == AiProviderType.AnthropicClaude, isRecommended: false),
+            BuildProviderOption("6", "xAI Grok API (grok)", BadgeDesc(AiProviderType.XaiGrok, "Direct HTTP https://api.x.ai/v1 with XAI_API_KEY (grok-4.7)"), activeProvider == AiProviderType.XaiGrok, isRecommended: true),
+            BuildProviderOption("7", "Manual Prompt (manual)", BadgeDesc(AiProviderType.ManualPrompt, "Render Markdown prompt for copy/paste into Copilot or any AI"), activeProvider == AiProviderType.ManualPrompt, isRecommended: false),
             new("M", $"Select Model for '{activeProviderCode}'", null, null, null, "Configure model, view recommendations & official docs"),
             new("G", "Configure OpenAI Gateway URL / API", currentSettings.OpenAiBaseUrl ?? "default", ConsoleColor.Black, ConsoleColor.Cyan, "Set custom gateway base URL & chat/responses wire API"),
             new("0", "Back to Workspace & Settings")
@@ -3733,14 +3762,15 @@ public sealed class CliMenuRunner
             AiProviderType.OpenAiGateway => 2,
             AiProviderType.AzureOpenAi => 3,
             AiProviderType.AnthropicClaude => 4,
-            AiProviderType.ManualPrompt => 5,
+            AiProviderType.XaiGrok => 5,
+            AiProviderType.ManualPrompt => 6,
             _ => 0
         };
 
         var choice = InteractiveSelector.SelectMenuOptionWithHighlight(
             options,
             activeProviderIndex,
-            "Select AI provider (0-6, M=model, G=gateway, ↑/↓, b=back, q=quit): ",
+            "Select AI provider (0-7, M=model, G=gateway, ↑/↓, b=back, q=quit): ",
             input,
             color);
         if (choice is null)
@@ -3776,13 +3806,14 @@ public sealed class CliMenuRunner
             "3" or "openai" or "openai-gateway" or "gateway" => AiProviderType.OpenAiGateway,
             "4" or "azure" => AiProviderType.AzureOpenAi,
             "5" or "claude" or "anthropic" => AiProviderType.AnthropicClaude,
-            "6" or "manual" => AiProviderType.ManualPrompt,
+            "6" or "grok" or "xai" or "x.ai" => AiProviderType.XaiGrok,
+            "7" or "manual" => AiProviderType.ManualPrompt,
             _ => null
         };
 
         if (selected is null)
         {
-            return WarnAndStay(color, choice, "0-6, M=model, G=gateway", MenuState.ProviderSelector);
+            return WarnAndStay(color, choice, "0-7, M=model, G=gateway", MenuState.ProviderSelector);
         }
 
         var providerCode = RuntimeEnvironmentService.FormatProviderCode(selected.Value);
@@ -3817,9 +3848,13 @@ public sealed class CliMenuRunner
         TextReader input,
         ConsoleColorWriter color)
     {
+        var activeProvider = _diagnosticService.ResolveEffectiveProvider(sessionOptions, currentSettings);
+        var isXaiGrok = activeProvider == AiProviderType.XaiGrok;
         color.WriteLine();
-        color.WriteSubHeader("--- OpenAI Gateway Configuration ---");
-        color.WriteMuted($"  Current URL     : {currentSettings.OpenAiBaseUrl ?? "(env OPENAI_BASE_URL or https://api.openai.com/v1)"}");
+        color.WriteSubHeader(isXaiGrok ? "--- xAI Grok Gateway Configuration ---" : "--- OpenAI Gateway Configuration ---");
+        color.WriteMuted(isXaiGrok
+            ? $"  Current URL     : {currentSettings.XaiBaseUrl ?? $"(env XAI_BASE_URL or {OpenAiGatewayClient.DefaultXaiBaseUrl})"}"
+            : $"  Current URL     : {currentSettings.OpenAiBaseUrl ?? "(env OPENAI_BASE_URL or https://api.openai.com/v1)"}");
         color.WriteMuted($"  Current Wire API: {currentSettings.OpenAiWireApi ?? "chat (default: /v1/chat/completions)"}");
         color.WriteColored("Enter Gateway Base URL (or 'default' to clear, Enter to keep current): ", ConsoleColor.Yellow);
         var urlInput = input.ReadLine();
@@ -3835,11 +3870,15 @@ public sealed class CliMenuRunner
             if (trimmedUrl.Equals("default", StringComparison.OrdinalIgnoreCase) ||
                 trimmedUrl.Equals("reset", StringComparison.OrdinalIgnoreCase))
             {
-                updated = updated with { OpenAiBaseUrl = null };
+                updated = isXaiGrok
+                    ? updated with { XaiBaseUrl = null }
+                    : updated with { OpenAiBaseUrl = null };
             }
             else if (OpenAiGatewayClient.TryNormalizeBaseUrl(trimmedUrl, out var normalizedUrl, out var urlError))
             {
-                updated = updated with { OpenAiBaseUrl = normalizedUrl };
+                updated = isXaiGrok
+                    ? updated with { XaiBaseUrl = normalizedUrl }
+                    : updated with { OpenAiBaseUrl = normalizedUrl };
             }
             else
             {
@@ -3885,10 +3924,14 @@ public sealed class CliMenuRunner
         sessionOptions = sessionOptions with
         {
             PersistedOpenAiBaseUrl = currentSettings.OpenAiBaseUrl,
-            PersistedOpenAiWireApi = currentSettings.OpenAiWireApi
+            PersistedOpenAiWireApi = currentSettings.OpenAiWireApi,
+            PersistedXaiBaseUrl = currentSettings.XaiBaseUrl
         };
         var savedPath = _settingsService.Save(baseWorkspace, currentSettings);
-        color.WriteSuccess($"OpenAI Gateway settings updated (URL: {currentSettings.OpenAiBaseUrl ?? "default"}, API: {currentSettings.OpenAiWireApi ?? "chat"}). Saved to '{savedPath}'.");
+        var activeGatewayUrlDisplay = isXaiGrok
+            ? (currentSettings.XaiBaseUrl ?? "default")
+            : (currentSettings.OpenAiBaseUrl ?? "default");
+        color.WriteSuccess($"{(isXaiGrok ? "xAI Grok" : "OpenAI Gateway")} settings updated (URL: {activeGatewayUrlDisplay}, API: {currentSettings.OpenAiWireApi ?? "chat"}). Saved to '{savedPath}'.");
         return MenuState.ProviderSelector;
     }
 
@@ -4029,6 +4072,55 @@ public sealed class CliMenuRunner
                 discoveryNote = $"OPENAI_API_KEY not configured; showing recommended OpenAI models ({ModelCatalogService.OpenAiModelsDocsUrl}).";
             }
         }
+        else if (activeProvider == AiProviderType.XaiGrok)
+        {
+            var xaiConfig = _workflow.ProviderOrchestrator.ResolveXaiGrokConfig(
+                explicitApiKey: sessionOptions.ApiKey,
+                explicitBaseUrl: sessionOptions.OpenAiBaseUrl,
+                persistedXaiBaseUrl: currentSettings.XaiBaseUrl,
+                explicitWireApi: sessionOptions.OpenAiWireApi,
+                persistedWireApi: currentSettings.OpenAiWireApi);
+
+            if (!xaiConfig.IsValidBaseUrl)
+            {
+                discoveryNote = $"{xaiConfig.ValidationError} Showing curated xAI Grok recommendations.";
+            }
+            else if (xaiConfig.HasApiKey)
+            {
+                try
+                {
+                    var explicitApiKey = sessionOptions.ApiKey;
+                    var explicitBaseUrl = sessionOptions.OpenAiBaseUrl;
+                    var persistedXaiUrl = currentSettings.XaiBaseUrl;
+                    var catalog = TerminalUx.RunWithSpinner(
+                        $"Discovering xAI Grok models ({xaiConfig.BaseUrl})...",
+                        () => _workflow.ListXaiModelCatalog(
+                            explicitApiKey,
+                            explicitBaseUrl,
+                            persistedXaiUrl),
+                        color);
+                    unsupportedHints = catalog.UnsupportedModelCapabilities;
+                    (liveModelIds, discoveryNote) = MergeLiveDiscoveryEntries(
+                        catalogEntries,
+                        catalog.SupportedModels.Select(m => new ModelRecommendation(
+                            m.ModelId,
+                            m.ModelId,
+                            "live",
+                            string.IsNullOrWhiteSpace(m.OwnedBy)
+                                ? "Available on xAI Grok API"
+                                : $"Available via xAI ({m.OwnedBy})")),
+                        providerCode);
+                }
+                catch (Exception ex)
+                {
+                    discoveryNote = $"Could not query live xAI Grok models ({ex.Message}); showing curated recommendations.";
+                }
+            }
+            else
+            {
+                discoveryNote = $"XAI_API_KEY not configured; showing recommended xAI Grok models ({ModelCatalogService.XaiModelsDocsUrl}).";
+            }
+        }
 
         // When live catalog discovery succeeded, filter out curated entries that are absent on this key/account
         // unless they are currently pinned, so users see actionable choices and clear reasons.
@@ -4047,6 +4139,7 @@ public sealed class CliMenuRunner
             {
                 AiProviderType.GitHubCopilot => RuntimeEnvironmentService.DefaultCopilotModel,
                 AiProviderType.OpenAiGateway => RuntimeEnvironmentService.DefaultOpenAiModel,
+                AiProviderType.XaiGrok => RuntimeEnvironmentService.DefaultXaiModel,
                 _ => RuntimeEnvironmentService.DefaultGeminiModel
             });
 
@@ -4337,7 +4430,10 @@ public sealed class CliMenuRunner
         color.WriteHeader("=== Workspace & Settings ===");
         color.WriteMuted($"  Paths  : In: {workspace.InputDirectory} │ Out: {sessionOptions.OutputDirectory}");
 
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
         color.WriteColored("  Active : Provider: ", ConsoleColor.DarkGray);
+        ProviderBadgeService.WriteBadge(color, activeProvider, includeDisplayName: false, preferUnicode: preferUnicodeBadges);
+        color.WriteColored(" ", ConsoleColor.DarkGray);
         color.WriteColored(providerCode, ConsoleColor.Cyan);
         color.WriteColored(" (", ConsoleColor.DarkGray);
         color.WriteColored(modelLabel, ConsoleColor.White);
@@ -4558,6 +4654,64 @@ public sealed class CliMenuRunner
             }
 
             color.WriteHeader("Recommended Models (openai):");
+            WriteModelRecommendations(color, ModelCatalogService.GetRecommendations(provider));
+            color.WriteMuted($"  Official Docs: {ModelCatalogService.GetOfficialDocsUrl(provider)}");
+            return;
+        }
+
+        if (provider == AiProviderType.XaiGrok)
+        {
+            var xaiConfig = _workflow.ProviderOrchestrator.ResolveXaiGrokConfig(
+                explicitApiKey: sessionOptions.ApiKey,
+                explicitBaseUrl: sessionOptions.OpenAiBaseUrl,
+                persistedXaiBaseUrl: currentSettings.XaiBaseUrl,
+                explicitWireApi: sessionOptions.OpenAiWireApi,
+                persistedWireApi: currentSettings.OpenAiWireApi);
+
+            if (!xaiConfig.IsValidBaseUrl)
+            {
+                color.WriteWarning($"  [!] {xaiConfig.ValidationError}");
+            }
+            else if (xaiConfig.HasApiKey && sessionOptions.GeminiLive != false)
+            {
+                try
+                {
+                    var catalog = TerminalUx.RunWithSpinner(
+                        $"Discovering xAI Grok models ({xaiConfig.BaseUrl})...",
+                        () => _workflow.ListXaiModelCatalog(
+                            sessionOptions.ApiKey,
+                            sessionOptions.OpenAiBaseUrl,
+                            currentSettings.XaiBaseUrl),
+                        color);
+                    if (catalog.SupportedModels.Count > 0)
+                    {
+                        color.WriteHeader($"Available xAI Grok Models ({xaiConfig.BaseUrl}):");
+                        foreach (var model in catalog.SupportedModels)
+                        {
+                            var ownerSuffix = string.IsNullOrWhiteSpace(model.OwnedBy) ? string.Empty : $" ({model.OwnedBy})";
+                            color.WriteLine($"  • {model.ModelId,-28} {model.ModelId}{ownerSuffix}");
+                        }
+
+                        return;
+                    }
+
+                    color.WriteWarning("  [i] xAI API returned no compatible chat/responses models; showing curated recommendations.");
+                }
+                catch (Exception ex)
+                {
+                    color.WriteWarning($"  [!] Could not query live xAI Grok models ({ex.Message}); showing curated recommendations.");
+                }
+            }
+            else if (sessionOptions.GeminiLive == false)
+            {
+                color.WriteMuted("  Offline mode (--offline) active; showing curated xAI Grok recommendations.");
+            }
+            else
+            {
+                color.WriteWarning($"  [i] {OpenAiGatewayClient.XaiApiKeyEnvVar} not configured; showing curated xAI Grok recommendations.");
+            }
+
+            color.WriteHeader("Recommended Models (grok):");
             WriteModelRecommendations(color, ModelCatalogService.GetRecommendations(provider));
             color.WriteMuted($"  Official Docs: {ModelCatalogService.GetOfficialDocsUrl(provider)}");
             return;
@@ -5790,6 +5944,7 @@ public sealed class CliMenuRunner
     {
         AiProviderType.GitHubCopilot => RuntimeEnvironmentService.DefaultCopilotModel,
         AiProviderType.OpenAiGateway => RuntimeEnvironmentService.DefaultOpenAiModel,
+        AiProviderType.XaiGrok => RuntimeEnvironmentService.DefaultXaiModel,
         _ => "auto"
     };
 

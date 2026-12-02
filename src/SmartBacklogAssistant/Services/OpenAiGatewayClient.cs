@@ -64,6 +64,11 @@ public sealed class OpenAiGatewayClient
     public const string BaseUrlEnvVar = "OPENAI_BASE_URL";
     public const string WireApiEnvVar = "OPENAI_WIRE_API";
     public const string ApiModeEnvVar = "OPENAI_API_MODE";
+    public const string DefaultXaiBaseUrl = "https://api.x.ai/v1";
+    public const string XaiApiKeyEnvVar = "XAI_API_KEY";
+    public const string GrokApiKeyEnvVar = "GROK_API_KEY";
+    public const string XaiBaseUrlEnvVar = "XAI_BASE_URL";
+    public const string XaiWireApiEnvVar = "XAI_WIRE_API";
     public const string AzureEndpointEnvVar = "AZURE_OPENAI_ENDPOINT";
     public const string AzureApiKeyEnvVar = "AZURE_OPENAI_API_KEY";
     public const string AzureDeploymentEnvVar = "AZURE_OPENAI_DEPLOYMENT";
@@ -81,6 +86,7 @@ public sealed class OpenAiGatewayClient
         "embedding",
         "whisper",
         "dall-e",
+        "grok-imagine",
         "tts-",
         "moderation",
         "realtime",
@@ -285,6 +291,125 @@ public sealed class OpenAiGatewayClient
             ValidationError: validationError,
             UseAzureApiKeyHeader: useAzureApiKeyHeader,
             AzureApiVersion: azureApiVersion);
+    }
+
+    public static OpenAiGatewayConfiguration ResolveXaiGrokConfiguration(
+        Func<string, string?>? environmentReader = null,
+        string? explicitApiKey = null,
+        string? explicitBaseUrl = null,
+        string? persistedXaiBaseUrl = null,
+        string? explicitWireApi = null,
+        string? persistedWireApi = null)
+    {
+        var readEnv = environmentReader ?? Environment.GetEnvironmentVariable;
+
+        string? rawBaseUrl = null;
+        var baseUrlSource = "default";
+        if (!string.IsNullOrWhiteSpace(explicitBaseUrl))
+        {
+            rawBaseUrl = explicitBaseUrl.Trim();
+            baseUrlSource = "CLI --gateway-url";
+        }
+        else if (!string.IsNullOrWhiteSpace(readEnv(XaiBaseUrlEnvVar)))
+        {
+            rawBaseUrl = readEnv(XaiBaseUrlEnvVar)!.Trim();
+            baseUrlSource = $"Env {XaiBaseUrlEnvVar}";
+        }
+        else if (!string.IsNullOrWhiteSpace(persistedXaiBaseUrl))
+        {
+            rawBaseUrl = persistedXaiBaseUrl.Trim();
+            baseUrlSource = "settings.json";
+        }
+
+        var isCustomBaseUrl = !string.IsNullOrWhiteSpace(rawBaseUrl);
+        var candidateBaseUrl = isCustomBaseUrl ? rawBaseUrl! : DefaultXaiBaseUrl;
+        var isValidBaseUrl = TryNormalizeBaseUrl(candidateBaseUrl, out var normalizedBaseUrl, out var urlError);
+        var effectiveBaseUrl = isValidBaseUrl ? normalizedBaseUrl : candidateBaseUrl;
+
+        string? apiKey = null;
+        var apiKeySource = SecretSource.None;
+        var apiKeySourceDetail = "Not registered in OS or CLI";
+
+        if (!string.IsNullOrWhiteSpace(explicitApiKey))
+        {
+            apiKey = explicitApiKey.Trim();
+            apiKeySource = SecretSource.CliArgument;
+            apiKeySourceDetail = "CLI Argument (--api-key)";
+        }
+        else if (!string.IsNullOrWhiteSpace(readEnv(XaiApiKeyEnvVar)))
+        {
+            apiKey = readEnv(XaiApiKeyEnvVar)!.Trim();
+            apiKeySource = SecretSource.EnvironmentVariable;
+            apiKeySourceDetail = $"OS Environment Variable ({XaiApiKeyEnvVar})";
+        }
+        else if (!string.IsNullOrWhiteSpace(readEnv(GrokApiKeyEnvVar)))
+        {
+            apiKey = readEnv(GrokApiKeyEnvVar)!.Trim();
+            apiKeySource = SecretSource.EnvironmentVariable;
+            apiKeySourceDetail = $"OS Environment Variable ({GrokApiKeyEnvVar})";
+        }
+
+        var wireApi = OpenAiWireApi.ChatCompletions;
+        var wireApiSource = "default";
+        string? wireApiError = null;
+
+        if (!string.IsNullOrWhiteSpace(explicitWireApi))
+        {
+            wireApiSource = "CLI --wire-api";
+            if (!TryParseWireApi(explicitWireApi, out wireApi))
+            {
+                wireApiError = $"Invalid xAI Grok wire API '{explicitWireApi}'. Valid values: {ValidWireApisDisplay}.";
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(readEnv(XaiWireApiEnvVar)))
+        {
+            var envWire = readEnv(XaiWireApiEnvVar)!;
+            wireApiSource = $"Env {XaiWireApiEnvVar}";
+            if (!TryParseWireApi(envWire, out wireApi))
+            {
+                wireApiError = $"Invalid {XaiWireApiEnvVar} '{envWire}'. Valid values: {ValidWireApisDisplay}.";
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(readEnv(WireApiEnvVar)))
+        {
+            var envWire = readEnv(WireApiEnvVar)!;
+            wireApiSource = $"Env {WireApiEnvVar}";
+            if (!TryParseWireApi(envWire, out wireApi))
+            {
+                wireApiError = $"Invalid {WireApiEnvVar} '{envWire}'. Valid values: {ValidWireApisDisplay}.";
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(persistedWireApi))
+        {
+            wireApiSource = "settings.json";
+            if (!TryParseWireApi(persistedWireApi, out wireApi))
+            {
+                wireApiError = $"Invalid persisted openAiWireApi '{persistedWireApi}'. Valid values: {ValidWireApisDisplay}.";
+            }
+        }
+        else if (isValidBaseUrl && IsResponsesEndpointUrl(effectiveBaseUrl))
+        {
+            wireApi = OpenAiWireApi.Responses;
+            wireApiSource = "endpoint path";
+        }
+
+        var validationError = urlError ?? wireApiError;
+        var isOverallValid = isValidBaseUrl && wireApiError is null;
+
+        return new OpenAiGatewayConfiguration(
+            BaseUrl: effectiveBaseUrl,
+            BaseUrlSource: baseUrlSource,
+            ApiKey: apiKey,
+            MaskedApiKey: GeminiSecretProvider.MaskKey(apiKey),
+            ApiKeySource: apiKeySource,
+            ApiKeySourceDetail: apiKeySourceDetail,
+            WireApi: wireApi,
+            WireApiSource: wireApiSource,
+            IsCustomBaseUrl: isCustomBaseUrl,
+            IsValidBaseUrl: isOverallValid,
+            ValidationError: validationError,
+            UseAzureApiKeyHeader: false,
+            AzureApiVersion: null);
     }
 
     public static bool TryNormalizeBaseUrl(string? rawBaseUrl, out string normalizedBaseUrl, out string? validationError)

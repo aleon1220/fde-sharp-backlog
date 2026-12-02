@@ -58,6 +58,8 @@ public sealed class ConsoleColorWriter
 
     public bool IsColorEnabled => _useConsoleColor;
 
+    public bool UseColor => _useConsoleColor;
+
     public CliThemeStyle Theme { get; set; }
 
     public static CliThemeStyle ResolveTheme(string? themeInput, CliThemeStyle fallback = CliThemeStyle.Agy)

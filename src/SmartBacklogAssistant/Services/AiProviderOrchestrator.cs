@@ -76,6 +76,20 @@ public sealed class AiProviderOrchestrator
             persistedWireApi,
             preferAzureEnvironment);
 
+    public OpenAiGatewayConfiguration ResolveXaiGrokConfig(
+        string? explicitApiKey = null,
+        string? explicitBaseUrl = null,
+        string? persistedXaiBaseUrl = null,
+        string? explicitWireApi = null,
+        string? persistedWireApi = null) =>
+        OpenAiGatewayClient.ResolveXaiGrokConfiguration(
+            _environmentReader,
+            explicitApiKey,
+            explicitBaseUrl,
+            persistedXaiBaseUrl,
+            explicitWireApi,
+            persistedWireApi);
+
     public static string BuildStructuredJsonPrompt(string renderedPrompt, BacklogType backlogType)
     {
         var responseContract = backlogType == BacklogType.Type02
@@ -249,6 +263,62 @@ public sealed class AiProviderOrchestrator
                     GeneratedContent: content,
                     ResolvedModel: modelId,
                     ResolvedApiKey: gatewayConfig.ApiKey,
+                    UsedLiveProvider: true);
+            }
+
+            case AiProviderType.XaiGrok:
+            {
+                var xaiConfig = ResolveXaiGrokConfig(
+                    explicitApiKey: request.ApiKey,
+                    explicitBaseUrl: request.GatewayBaseUrl,
+                    persistedXaiBaseUrl: request.PersistedGatewayBaseUrl,
+                    explicitWireApi: request.GatewayWireApi,
+                    persistedWireApi: request.PersistedGatewayWireApi);
+
+                var modelId = ResolveXaiModelId(request.ModelName);
+
+                if (!request.LiveEnabled)
+                {
+                    LogEvents.OpenAiGatewayFallback(_logger, "Offline mode active for xAI Grok (--offline / --live off).");
+                    return new MultiProviderGenerationResult(
+                        ProviderUsed: AiProviderType.XaiGrok,
+                        GeneratedContent: null,
+                        ResolvedModel: modelId,
+                        ResolvedApiKey: xaiConfig.ApiKey,
+                        UsedLiveProvider: false);
+                }
+
+                if (!xaiConfig.IsValidBaseUrl)
+                {
+                    throw new InvalidOperationException(xaiConfig.ValidationError ?? "Invalid xAI Grok URL.");
+                }
+
+                if (!xaiConfig.HasApiKey)
+                {
+                    LogEvents.OpenAiGatewayFallback(_logger, "No XAI_API_KEY configured; falling back to deterministic synthesis.");
+                    return new MultiProviderGenerationResult(
+                        ProviderUsed: AiProviderType.XaiGrok,
+                        GeneratedContent: null,
+                        ResolvedModel: modelId,
+                        ResolvedApiKey: null,
+                        UsedLiveProvider: false);
+                }
+
+                var content = _openAiGatewayClient.GenerateContent(
+                    new OpenAiGatewayGenerationRequest(
+                        ModelId: modelId,
+                        Prompt: promptText,
+                        SystemPrompt: systemPrompt,
+                        ApiKey: xaiConfig.ApiKey,
+                        BaseUrl: xaiConfig.BaseUrl,
+                        WireApi: xaiConfig.WireApi),
+                    xaiConfig);
+
+                return new MultiProviderGenerationResult(
+                    ProviderUsed: AiProviderType.XaiGrok,
+                    GeneratedContent: content,
+                    ResolvedModel: modelId,
+                    ResolvedApiKey: xaiConfig.ApiKey,
                     UsedLiveProvider: true);
             }
 
@@ -439,7 +509,8 @@ public sealed class AiProviderOrchestrator
         string? explicitOpenAiBaseUrl = null,
         string? persistedOpenAiBaseUrl = null,
         string? explicitOpenAiWireApi = null,
-        string? persistedOpenAiWireApi = null)
+        string? persistedOpenAiWireApi = null,
+        string? persistedXaiBaseUrl = null)
     {
         ArgumentNullException.ThrowIfNull(geminiSecret);
 
@@ -450,6 +521,15 @@ public sealed class AiProviderOrchestrator
             explicitBaseUrl: explicitOpenAiBaseUrl,
             persistedBaseUrl: persistedOpenAiBaseUrl,
             explicitWireApi: explicitOpenAiWireApi,
+            persistedWireApi: persistedOpenAiWireApi);
+
+        var xaiKeyOverride = activeProvider == AiProviderType.XaiGrok ? explicitApiKey : null;
+        var xaiUrlOverride = activeProvider == AiProviderType.XaiGrok ? explicitOpenAiBaseUrl : null;
+        var xaiDiag = ResolveXaiGrokConfig(
+            explicitApiKey: xaiKeyOverride,
+            explicitBaseUrl: xaiUrlOverride,
+            persistedXaiBaseUrl: persistedXaiBaseUrl,
+            explicitWireApi: activeProvider == AiProviderType.XaiGrok ? explicitOpenAiWireApi : null,
             persistedWireApi: persistedOpenAiWireApi);
 
         var azureEndpoint = _environmentReader(OpenAiGatewayClient.AzureEndpointEnvVar)?.Trim();
@@ -479,6 +559,20 @@ public sealed class AiProviderOrchestrator
                 : openAiDiag.IsCustomBaseUrl
                     ? $"Gateway {openAiDiag.BaseUrl} ({openAiDiag.WireApiCode}) ready; set OPENAI_API_KEY (or --offline)"
                     : "Set OPENAI_API_KEY (+ optional OPENAI_BASE_URL, or --offline)";
+
+        var xaiIsReady = !liveEnabled || xaiDiag.IsConfiguredForLive;
+        var xaiMode = !liveEnabled
+            ? "Offline"
+            : !xaiDiag.IsValidBaseUrl
+                ? "Invalid URL"
+                : xaiDiag.HasApiKey
+                    ? "Live API"
+                    : "Needs Key";
+        var xaiDetail = !xaiDiag.IsValidBaseUrl
+            ? xaiDiag.ValidationError!
+            : xaiDiag.HasApiKey
+                ? $"{xaiDiag.ApiKeySourceDetail} [{xaiDiag.MaskedApiKey}] -> {xaiDiag.BaseUrl} ({xaiDiag.WireApiCode})"
+                : $"Set XAI_API_KEY from {ApiKeyManagementService.XaiApiKeysUrl} (or pass --offline)";
 
         var azureLiveByok = azureEndpointConfigured && azureKeyConfigured && copilotDiag.RuntimeAvailable;
         var azureLiveDirect = azureEndpointConfigured && azureKeyConfigured && !copilotDiag.RuntimeAvailable;
@@ -535,6 +629,14 @@ public sealed class AiProviderOrchestrator
                 IsReady: openAiIsReady,
                 Mode: openAiMode,
                 Detail: openAiDetail),
+
+            new ProviderAvailability(
+                Provider: AiProviderType.XaiGrok,
+                Code: "grok",
+                DisplayName: "xAI Grok API",
+                IsReady: xaiIsReady,
+                Mode: xaiMode,
+                Detail: xaiDetail),
 
             new ProviderAvailability(
                 Provider: AiProviderType.AzureOpenAi,
@@ -604,5 +706,27 @@ public sealed class AiProviderOrchestrator
         }
 
         return RuntimeEnvironmentService.DefaultOpenAiModel;
+    }
+
+    private string ResolveXaiModelId(string? requestModelName)
+    {
+        if (!string.IsNullOrWhiteSpace(requestModelName))
+        {
+            return requestModelName.Trim();
+        }
+
+        var envModel = _environmentReader(RuntimeEnvironmentService.XaiModelEnvVar)?.Trim();
+        if (!string.IsNullOrWhiteSpace(envModel))
+        {
+            return envModel;
+        }
+
+        var grokEnvModel = _environmentReader(RuntimeEnvironmentService.GrokModelEnvVar)?.Trim();
+        if (!string.IsNullOrWhiteSpace(grokEnvModel))
+        {
+            return grokEnvModel;
+        }
+
+        return RuntimeEnvironmentService.DefaultXaiModel;
     }
 }

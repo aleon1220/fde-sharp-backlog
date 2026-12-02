@@ -118,6 +118,7 @@ try {
 
     Copy-Item -Path $publishedExe -Destination (Join-Path $stageDir $exeName)
     Copy-Item -Path (Join-Path $RepoRoot "prompts") -Destination (Join-Path $stageDir "prompts") -Recurse
+    Copy-Item -Path (Join-Path $RepoRoot "assets") -Destination (Join-Path $stageDir "assets") -Recurse
     New-Item -ItemType Directory -Force -Path (Join-Path $stageDir "samples") | Out-Null
     Copy-Item -Path (Join-Path $RepoRoot "samples\raw-notes.txt") -Destination (Join-Path $stageDir "samples\raw-notes.txt")
     Copy-Item -Path (Join-Path $RepoRoot "README.md") -Destination (Join-Path $stageDir "README.md")

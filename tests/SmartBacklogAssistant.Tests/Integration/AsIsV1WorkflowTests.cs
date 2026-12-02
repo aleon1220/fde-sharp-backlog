@@ -95,8 +95,12 @@ public sealed class AsIsV1WorkflowTests : IDisposable
         Assert.Contains("****5566", consoleOutput);
         Assert.DoesNotContain("AIzaSyCliEnteredKey5566", consoleOutput);
 
-        Assert.True(File.Exists(Path.Combine(_outputDir, "jira-backlog-item.md")));
-        Assert.False(File.Exists(Path.Combine(_outputDir, "jira-backlog-item.json")));
+        var mdFiles = Directory.GetFiles(_outputDir, "*.md");
+        var jsonFiles = Directory.GetFiles(_outputDir, "*.json");
+        Assert.Single(mdFiles);
+        Assert.Empty(jsonFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-webhook-retry-policy-goal\.md$", Path.GetFileName(mdFiles[0]));
+        Assert.False(File.Exists(Path.Combine(_outputDir, "jira-backlog-item.md")));
     }
 
     [Fact]
@@ -118,10 +122,14 @@ public sealed class AsIsV1WorkflowTests : IDisposable
 
         workflow.Execute(options, input, output);
 
-        Assert.True(File.Exists(Path.Combine(_outputDir, "jira-backlog-item.md")));
-        Assert.True(File.Exists(Path.Combine(_outputDir, "jira-backlog-item.json")));
-        Assert.True(File.Exists(Path.Combine(_outputDir, "type01-webhook-retry-policy.md")));
-        Assert.True(File.Exists(Path.Combine(_outputDir, "type01-webhook-retry-policy.json")));
+        var mdFiles = Directory.GetFiles(_outputDir, "*.md");
+        var jsonFiles = Directory.GetFiles(_outputDir, "*.json");
+        Assert.Single(mdFiles);
+        Assert.Single(jsonFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-webhook-retry-policy-goal\.md$", Path.GetFileName(mdFiles[0]));
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-webhook-retry-policy-goal\.json$", Path.GetFileName(jsonFiles[0]));
+        Assert.Equal(Path.GetFileNameWithoutExtension(mdFiles[0]), Path.GetFileNameWithoutExtension(jsonFiles[0]));
+        Assert.False(File.Exists(Path.Combine(_outputDir, "jira-backlog-item.md")));
     }
 
     [Fact]
@@ -273,8 +281,10 @@ public sealed class AsIsV1WorkflowTests : IDisposable
         Assert.Equal(BacklogType.Type01, ticket.BacklogType);
         Assert.Contains("complete (Type01) + schedule (Type02)", output.ToString());
         Assert.DoesNotContain("# [Jira -", output.ToString());
-        Assert.True(File.Exists(Path.Combine(_outputDir, "type01-webhook-retry-policy.md")));
-        Assert.True(File.Exists(Path.Combine(_outputDir, "type02-webhook-retry-policy.md")));
+        var mdFiles = Directory.GetFiles(_outputDir, "*.md");
+        Assert.Equal(2, mdFiles.Length);
+        Assert.Contains(mdFiles, f => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(f), @"^\d{4}-\d{2}-\d{2}_\d{4}-webhook-retry-policy-goal\.md$"));
+        Assert.Contains(mdFiles, f => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(f), @"^\d{4}-\d{2}-\d{2}_\d{4}-webhook-retry-policy-type02-goal\.md$"));
     }
 
     [Fact]

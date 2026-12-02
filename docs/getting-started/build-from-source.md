@@ -49,14 +49,14 @@ NUGET_ENABLE_ENHANCED_HTTP_RETRY=true dotnet restore SmartBacklogAssistant.slnx 
 ## Build & Verify Locally for Linux Dogfooding & UAT
 
 * **1. Configure Native Linux Workspace:** Export `SBA_WORKSPACE_ROOT` so non-WSL2 Linux hosts write to `$HOME/workspace` instead of `/mnt/c/workspace`.
-* **2. Compile & Test (`-warnaserror`):** Build in `Release` mode with warnings treated as errors and run the full unit and integration suite.
+* **2. Compile & Test (`-warnaserror` + Per-Test Output):** Build in `Release` mode with warnings treated as errors and run `./scripts/test.sh` (or `.\scripts\test.ps1` on Windows) to print every test title and `[PASS]`/`[FAIL]` status cleanly alongside `dotnet test`.
 * **3. Smoke-Test CLI Flows from Source:** Verify `status`, offline `draft`, `process`, and `preview` directly via `dotnet run`.
 
 ```bash
 export SBA_WORKSPACE_ROOT="$HOME/workspace"
 
 dotnet build SmartBacklogAssistant.slnx -c Release -p:TreatWarningsAsErrors=true --no-restore
-dotnet test SmartBacklogAssistant.slnx -c Release --no-build
+./scripts/test.sh
 dotnet test --no-restore
 
 dotnet run --project src/SmartBacklogAssistant -- status

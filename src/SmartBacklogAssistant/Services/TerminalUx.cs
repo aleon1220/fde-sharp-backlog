@@ -222,7 +222,7 @@ public static class TerminalUx
         if (msg.Contains("backlog keys", StringComparison.OrdinalIgnoreCase) ||
             msg.Contains("--scope", StringComparison.OrdinalIgnoreCase))
         {
-            return "Run 'backlog keys --help' or 'backlog keys status' to inspect provider API keys (providers: gemini, openai, azure, claude, copilot-sdk).";
+            return "Run 'backlog keys --help' or 'backlog keys status' to inspect provider API keys (providers: gemini, openai, grok, azure, claude, copilot-sdk).";
         }
 
         if (msg.Contains("API key", StringComparison.OrdinalIgnoreCase) ||
@@ -249,6 +249,14 @@ public static class TerminalUx
                 msg.Contains("COPILOT_GITHUB_TOKEN", StringComparison.OrdinalIgnoreCase))
             {
                 return $"Set COPILOT_GITHUB_TOKEN / GITHUB_TOKEN (from {ApiKeyManagementService.GitHubTokensUrl}) via 'backlog keys set copilot-sdk' or run 'copilot login'.";
+            }
+
+            if (msg.Contains("xAI", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("Grok", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("XAI_API_KEY", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("GROK_API_KEY", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"Set {OpenAiGatewayClient.XaiApiKeyEnvVar} (from {ApiKeyManagementService.XaiApiKeysUrl}) via 'backlog keys set grok', pass '--api-key <key>', or rerun with '--offline'.";
             }
 
             if (msg.Contains("OpenAI", StringComparison.OrdinalIgnoreCase) ||
@@ -288,11 +296,13 @@ public static class TerminalUx
                 ? ModelCatalogService.CopilotSupportedModelsDocsUrl
                 : msg.Contains("Azure", StringComparison.OrdinalIgnoreCase)
                     ? ModelCatalogService.AzureOpenAiModelsDocsUrl
-                    : msg.Contains("OpenAI", StringComparison.OrdinalIgnoreCase)
-                        ? ModelCatalogService.OpenAiModelsDocsUrl
-                        : msg.Contains("Claude", StringComparison.OrdinalIgnoreCase) || msg.Contains("Anthropic", StringComparison.OrdinalIgnoreCase)
-                            ? ModelCatalogService.AnthropicModelsDocsUrl
-                            : ModelCatalogService.GeminiModelsDocsUrl;
+                    : msg.Contains("xAI", StringComparison.OrdinalIgnoreCase) || msg.Contains("Grok", StringComparison.OrdinalIgnoreCase)
+                        ? ModelCatalogService.XaiModelsDocsUrl
+                        : msg.Contains("OpenAI", StringComparison.OrdinalIgnoreCase)
+                            ? ModelCatalogService.OpenAiModelsDocsUrl
+                            : msg.Contains("Claude", StringComparison.OrdinalIgnoreCase) || msg.Contains("Anthropic", StringComparison.OrdinalIgnoreCase)
+                                ? ModelCatalogService.AnthropicModelsDocsUrl
+                                : ModelCatalogService.GeminiModelsDocsUrl;
 
             return $"Selected model may be retired, embedding/media-only, or restricted by your plan/region/policy. Official docs: {docs} — or run 'backlog models' / Workspace & Settings -> [1] Select AI Provider.";
         }

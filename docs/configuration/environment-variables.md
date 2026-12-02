@@ -23,6 +23,10 @@ export SBA_LOG_LEVEL="Warning"
 | `OPENAI_BASE_URL` | Custom OpenAI Gateway base URL | Defaults to `https://api.openai.com/v1`; supports bare domains, custom subpaths, and Azure endpoints; overridden by `--gateway-url` (`--base-url`) |
 | `OPENAI_WIRE_API` | OpenAI Gateway wire protocol | `chat` (`/v1/chat/completions`, default) or `responses` (`/v1/responses`); alias `OPENAI_API_MODE`; overridden by `--wire-api` |
 | `OPENAI_MODEL` | Default OpenAI Gateway model ID | Defaults to `gpt-4o`; supports standard IDs (`gpt-4.1-mini`) and `vendor/model` gateway slugs |
+| `XAI_API_KEY` / `GROK_API_KEY` | xAI Grok REST API key | Sent as `Authorization: Bearer` against `https://api.x.ai/v1`; managed via `keys set grok` or `--api-key`; obtain from `https://console.x.ai`; never written to `settings.json` |
+| `XAI_BASE_URL` | Custom xAI Grok base URL | Defaults to `https://api.x.ai/v1`; overridden by `--gateway-url` or persisted `xaiBaseUrl` in `settings.json` |
+| `XAI_WIRE_API` | xAI Grok wire protocol | `chat` (`/v1/chat/completions`, default) or `responses` (`/v1/responses`); falls back to `OPENAI_WIRE_API`; overridden by `--wire-api` |
+| `XAI_MODEL` / `GROK_MODEL` | Default xAI Grok model ID | Defaults to `grok-4.7`; supports recommended IDs (`grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`) |
 | `COPILOT_GITHUB_TOKEN` / `GITHUB_TOKEN` / `GH_TOKEN` | GitHub auth for Copilot SDK | Evaluated in listed order; falls back to `copilot login` keychain auth when unset (`GITHUB_TOKEN` also authenticates GitHub Packages NuGet proxies) |
 | `COPILOT_CLI_PATH` | Explicit Copilot CLI / runtime path | Uses in-process FFI when native runtime (`libcopilot_runtime.*` / `runtime.node`) is adjacent; otherwise spawns `--stdio` |
 | `COPILOT_CLI_URL` | Attached remote runtime over TCP | Accepts `host:port`, `http://host:port`, or `[::1]:port` (`RuntimeConnection.ForTcp`) |
@@ -38,4 +42,4 @@ export SBA_LOG_LEVEL="Warning"
 | `NUGET_ENABLE_ENHANCED_HTTP_RETRY` | Transient NuGet HTTP retry toggle | Set to `true` (`NUGET_ENHANCED_MAX_NETWORK_TRY_COUNT=6`, `NUGET_RETRY_HTTP_429=true`, `NUGET_OBSERVE_RETRY_AFTER=true`) on pre-production runners |
 | `PROJECT_TOKEN` / `GH_PROJECT_TOKEN` | GitHub Project V2 GraphQL auto-sync secret | `project`-scoped token used by [`.github/workflows/project-sync.yml`](../../.github/workflows/project-sync.yml) & [`scripts/setup-github-project.sh`](../../scripts/setup-github-project.sh); redacted in `stderr` logs |
 
-See also: [workspace.md](workspace.md) · [providers.md](providers.md) · [logging-and-secrets.md](logging-and-secrets.md) · [build-from-source.md](../getting-started/build-from-source.md) · [github-project.md](../operations/github-project.md)
+See also: [workspace.md](workspace.md) · [providers.md](providers.md) · [logging-and-secrets.md](logging-and-secrets.md) · [build-from-source.md](../getting-started/build-from-source.md) · [github-project.md](../operations/github-project.md) · [archive.md](../archive.md)

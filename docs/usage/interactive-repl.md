@@ -31,17 +31,17 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
   * Browse active in-memory session drafts (`[session]`), saved Markdown outcomes (`./out/*.md`), JSON exports (`./out/*.json`), and raw input notes (`./in/*.txt`, `./in/*.md`).
   * Filter items with live fuzzy search, copy to clipboard via native Linux utilities or ANSI **OSC 52**, or press `[E]` to open a saved item in the Assisted Orchestrator for refinement.
 * **`[4]` / `s` — Workspace & Settings (`/settings`):**
-  * Displays theme-colored highlight selection (`agy` Cyan, `uv` Green, `kubectl` DarkCyan) and live status badges (`provider • model`, `ON`/`OFF`, verbosity, theme, log level, configured key count).
-  * **`[1]` Select AI Provider:** Choose `gemini`, `copilot-sdk`, `openai`, `azure`, `claude`, or `manual`, plus `[M]` **AI Model Selection** and `[G]` OpenAI Gateway URL & `chat`/`responses` wire protocol configuration.
+  * Displays theme-colored highlight selection (`agy` Cyan, `uv` Green, `kubectl` DarkCyan), provider badges (`[Gemini]`, `[Grok]`, `[OpenAI]`, `[Copilot]`, `[Azure]`, `[Claude]`, `[Manual]`), and live status badges (`provider • model`, `ON`/`OFF`, verbosity, theme, log level, configured key count).
+  * **`[1]` Select AI Provider:** Choose `[1]` `gemini`, `[2]` `copilot-sdk`, `[3]` `openai`, `[4]` `azure`, `[5]` `claude`, `[6]` `grok` (xAI Grok API, new in Tweaks 1.5), or `[7]` `manual` (shifted from `[6]` as noted in [archive.md](../archive.md)), plus `[M]` **AI Model Selection** and `[G]` Gateway URL & `chat`/`responses` wire protocol configuration.
   * **`[2]` Toggle Live AI API:** Switch between live provider calls and deterministic `--offline` drafting.
   * **`[3]` Default Outcome Verbosity:** Cycle `Minimalistic (<=25w)`, `Balanced (<=57w)`, and `Detailed (<=95w)`.
   * **`[4]` Toggle JSON Export:** Enable or disable dual `.md` + `.json` file output.
   * **`[5]` Select CLI Theme:** Switch between `agy` (default), `uv`, and `kubectl` palettes.
   * **`[6]` Inspect Directories:** List file counts and byte sizes in `./in` and `./out`.
-  * **`[7]` Runtime & AI Diagnostics:** Render the full workspace and 6-provider readiness table.
+  * **`[7]` Runtime & AI Diagnostics:** Render the full workspace and 7-provider readiness table.
   * **`[8]` View `settings.json`:** Inspect persisted secret-free configuration JSON.
   * **`[9]` Select Log Level:** Configure `Trace`–`None` severity and `text`/`json` `stderr` formatting.
-  * **`[K]` Manage AI Provider API Keys:** Enter keys with `*` keystroke masking, run offline syntax/prefix validation and optional live endpoint verification, configure Azure endpoints, choose session vs. OS User scope, or clear keys across all 5 API-key providers.
+  * **`[K]` Manage AI Provider API Keys:** Enter keys with `*` keystroke masking, run offline syntax/prefix validation and optional live endpoint verification, configure Azure endpoints, choose session vs. OS User scope, or clear keys across all 6 API-key providers (`1-6`).
   * **`[0]` Back:** Return to the main menu (`b` / `back` works across all submenus; `q` / `quit` exits).
 
 ## `/slash` Commands & `@filename` Context Mentions
@@ -54,10 +54,11 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
 # Example interactive REPL session commands (type at the 'backlog > ' prompt)
 /status
 /keys status
+/provider grok
 /draft "Harden Linux Container Healthcheck" -t 02 -d "Include liveness probe intervals" --preview
 /copy simple
 @raw-notes.txt Implement Async Audit CSV Export --preview
 /exit
 ```
 
-See also: [cli.md](cli.md) · [providers.md](../configuration/providers.md) · [logging-and-secrets.md](../configuration/logging-and-secrets.md) · [workspace.md](../configuration/workspace.md)
+See also: [cli.md](cli.md) · [providers.md](../configuration/providers.md) · [logging-and-secrets.md](../configuration/logging-and-secrets.md) · [workspace.md](../configuration/workspace.md) · [archive.md](../archive.md)

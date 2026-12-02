@@ -344,7 +344,8 @@ public static class MarkdownOutcomeRenderer
         string? supplementalUserStory = null,
         string? supplementalDescription = null,
         string tableTitle = "Smart Backlog Assistant — Markdown Outcome",
-        bool includeAlternatives = true)
+        bool includeAlternatives = true,
+        AiProviderType? provider = null)
     {
         ArgumentNullException.ThrowIfNull(color);
         ArgumentNullException.ThrowIfNull(markdownDocuments);
@@ -387,6 +388,12 @@ public static class MarkdownOutcomeRenderer
 
         color.WriteLine();
         color.WriteHeader(tableTitle);
+        if (provider is { } activeProvider)
+        {
+            color.WriteColored("  Provider Badge: ", ConsoleColor.DarkGray);
+            ProviderBadgeService.WriteBadge(color, activeProvider, includeDisplayName: true);
+            color.WriteLine();
+        }
         color.WriteLineColored(topBorder, borderColor);
 
         color.WriteColored("│ ", borderColor);

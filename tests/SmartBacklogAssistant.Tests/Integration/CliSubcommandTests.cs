@@ -188,9 +188,13 @@ public sealed class CliSubcommandTests : IDisposable
             err);
 
         Assert.Equal(0, singleExit);
-        Assert.True(File.Exists(Path.Combine(customOut, "type01-beta-telemetry.md")));
-        Assert.True(File.Exists(Path.Combine(customOut, "type01-beta-telemetry.json")));
-        Assert.False(File.Exists(Path.Combine(customOut, "type01-alpha-feature.md")));
+        var singleMdFiles = Directory.GetFiles(customOut, "*.md");
+        var singleJsonFiles = Directory.GetFiles(customOut, "*.json");
+        Assert.Single(singleMdFiles);
+        Assert.Single(singleJsonFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-beta-telemetry-goal\.md$", Path.GetFileName(singleMdFiles[0]));
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-beta-telemetry-goal\.json$", Path.GetFileName(singleJsonFiles[0]));
+        Assert.Empty(Directory.GetFiles(customOut, "*-alpha-feature*"));
         Assert.Empty(err.ToString());
     }
 
@@ -270,8 +274,10 @@ public sealed class CliSubcommandTests : IDisposable
         Assert.Equal(0, exitCode);
         Assert.Empty(error.ToString());
 
-        var expectedFile = Path.Combine(dirs.OutputDirectory, "type02-check-geocaching-2026-hiding-movie-theme.md");
-        Assert.True(File.Exists(expectedFile));
+        var mdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        Assert.Single(mdFiles);
+        var expectedFile = mdFiles[0];
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-check-geocaching-2026-hiding-movie-goal\.md$", Path.GetFileName(expectedFile));
         var markdown = File.ReadAllText(expectedFile);
         Assert.Contains("# [Jira - schedule (Type02)] Check Geocaching 2026 hiding movie theme", markdown);
         Assert.Contains("Verify official HQ rules, launch dates, and promotional requirements", markdown);
@@ -892,7 +898,9 @@ public sealed class CliSubcommandTests : IDisposable
             openAiGatewayClient: stubClient);
         Assert.Equal(0, draft1Exit);
         Assert.Contains("Ship OAuth Gateway", draft1Out.ToString());
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.json")));
+        var gatewayJsonFiles = Directory.GetFiles(dirs.OutputDirectory, "*.json");
+        Assert.Single(gatewayJsonFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-.*-goal\.json$", Path.GetFileName(gatewayJsonFiles[0]));
         Assert.Contains("OpenAI", draft1Err.ToString());
         Assert.DoesNotContain(secretKey, draft1Err.ToString());
         Assert.DoesNotContain(secretKey, draft1Out.ToString());

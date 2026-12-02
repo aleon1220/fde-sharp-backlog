@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using SmartBacklogAssistant.Domain;
 
 namespace SmartBacklogAssistant.Services;
 
@@ -394,6 +395,115 @@ public sealed partial class WorkspacePathService
 
         var slug = NonAlphanumericRegex().Replace(title.Trim().ToLowerInvariant(), "-").Trim('-');
         return string.IsNullOrWhiteSpace(slug) ? "backlog-item" : slug;
+    }
+
+    /// <summary>
+    /// Produces a concise kebab-case name (max 5 words / 40 chars) suitable for timestamped output artifacts.
+    /// </summary>
+    public static string CreateConciseArtifactSlug(string title, int maxWords = 5, int maxLength = 40)
+    {
+        var fullSlug = CreateSlug(title);
+        if (fullSlug.EndsWith("-goal", StringComparison.Ordinal) && fullSlug.Length > "-goal".Length)
+        {
+            fullSlug = fullSlug[..^"-goal".Length].TrimEnd('-');
+        }
+
+        var words = fullSlug.Split('-', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0)
+        {
+            return "backlog-item";
+        }
+
+        var picked = new List<string>(Math.Min(maxWords, words.Length));
+        var currentLength = 0;
+
+        foreach (var word in words.Take(Math.Max(1, maxWords)))
+        {
+            var nextLength = picked.Count == 0 ? word.Length : currentLength + 1 + word.Length;
+            if (picked.Count > 0 && nextLength > maxLength)
+            {
+                break;
+            }
+
+            if (picked.Count == 0 && word.Length > maxLength)
+            {
+                picked.Add(word[..maxLength].TrimEnd('-'));
+                break;
+            }
+
+            picked.Add(word);
+            currentLength = nextLength;
+        }
+
+        var concise = string.Join('-', picked).Trim('-');
+        return string.IsNullOrWhiteSpace(concise) ? "backlog-item" : concise;
+    }
+
+    /// <summary>
+    /// Formats the standardized output artifact base filename:
+    /// <c>yyyy-MM-dd_HHmm-&lt;concise-name&gt;-goal</c> (without extension).
+    /// </summary>
+    public static string FormatArtifactBaseName(
+        string title,
+        DateTimeOffset timestamp,
+        string? disambiguator = null)
+    {
+        var concise = CreateConciseArtifactSlug(title);
+        var datePrefix = timestamp.ToString("yyyy-MM-dd_HHmm", System.Globalization.CultureInfo.InvariantCulture);
+        if (string.IsNullOrWhiteSpace(disambiguator))
+        {
+            return $"{datePrefix}-{concise}-goal";
+        }
+
+        var cleanSuffix = CreateSlug(disambiguator);
+        return $"{datePrefix}-{concise}-{cleanSuffix}-goal";
+    }
+
+    /// <summary>
+    /// Resolves non-colliding <c>.md</c> and <c>.json</c> paths inside <paramref name="outputDirectory"/>
+    /// conforming to <c>yyyy-MM-dd_HHmm-&lt;concise-name&gt;-goal.md</c>.
+    /// </summary>
+    public static (string MarkdownPath, string JsonPath) ResolveUniqueArtifactPaths(
+        string outputDirectory,
+        string title,
+        DateTimeOffset timestamp,
+        BacklogType? backlogType = null,
+        bool checkJsonCollision = false)
+    {
+        var primaryBase = FormatArtifactBaseName(title, timestamp);
+        var primaryMd = Path.Combine(outputDirectory, $"{primaryBase}.md");
+        var primaryJson = Path.Combine(outputDirectory, $"{primaryBase}.json");
+        if (!File.Exists(primaryMd) && (!checkJsonCollision || !File.Exists(primaryJson)))
+        {
+            return (primaryMd, primaryJson);
+        }
+
+        if (backlogType is { } typeValue)
+        {
+            var typedBase = FormatArtifactBaseName(title, timestamp, typeValue.ToString().ToLowerInvariant());
+            var typedMd = Path.Combine(outputDirectory, $"{typedBase}.md");
+            var typedJson = Path.Combine(outputDirectory, $"{typedBase}.json");
+            if (!File.Exists(typedMd) && (!checkJsonCollision || !File.Exists(typedJson)))
+            {
+                return (typedMd, typedJson);
+            }
+        }
+
+        for (var index = 2; index < 1000; index++)
+        {
+            var indexedBase = FormatArtifactBaseName(title, timestamp, index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var indexedMd = Path.Combine(outputDirectory, $"{indexedBase}.md");
+            var indexedJson = Path.Combine(outputDirectory, $"{indexedBase}.json");
+            if (!File.Exists(indexedMd) && (!checkJsonCollision || !File.Exists(indexedJson)))
+            {
+                return (indexedMd, indexedJson);
+            }
+        }
+
+        var fallbackBase = FormatArtifactBaseName(title, timestamp, Guid.NewGuid().ToString("N")[..6]);
+        return (
+            Path.Combine(outputDirectory, $"{fallbackBase}.md"),
+            Path.Combine(outputDirectory, $"{fallbackBase}.json"));
     }
 
     private static string JoinPath(string basePath, string segment, char separator)

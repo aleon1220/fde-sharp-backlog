@@ -57,10 +57,11 @@ public sealed class CliMenuRunnerTests : IDisposable
         var exitCode = menu.Run(options, input, output);
 
         Assert.Equal(0, exitCode);
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.md")));
-        Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.json")));
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "type01-automated-failover-check.md")));
-        Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "type01-automated-failover-check.json")));
+        var processMdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        Assert.Single(processMdFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-automated-failover-check-goal\.md$", Path.GetFileName(processMdFiles[0]));
+        Assert.Empty(Directory.GetFiles(dirs.OutputDirectory, "*.json"));
+        Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.md")));
 
         var consoleText = output.ToString();
         Assert.Contains("Smart Backlog Assistant", consoleText);
@@ -130,10 +131,13 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.True(persistedSettings.JsonFileOut);
         Assert.True(File.Exists(settingsService.GetSettingsFilePath(dirs)));
 
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.md")));
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.json")));
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "type01-enable-json-export-setting.md")));
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "type01-enable-json-export-setting.json")));
+        var settingsMdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var settingsJsonFiles = Directory.GetFiles(dirs.OutputDirectory, "*.json");
+        Assert.Single(settingsMdFiles);
+        Assert.Single(settingsJsonFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-enable-json-export-setting-goal\.md$", Path.GetFileName(settingsMdFiles[0]));
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-enable-json-export-setting-goal\.json$", Path.GetFileName(settingsJsonFiles[0]));
+        Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.md")));
 
         var consoleText = output.ToString();
         Assert.Contains("Workspace & Settings", consoleText);
@@ -173,13 +177,16 @@ public sealed class CliMenuRunnerTests : IDisposable
 
         Assert.Equal(0, exitCode);
 
-        var type01MdPath = Path.Combine(dirs.OutputDirectory, "type01-implement-oauth2-pkce-login.md");
-        var type02MdPath = Path.Combine(dirs.OutputDirectory, "type02-migrate-telemetry-to-opentelemetry.md");
-        var combinedType01Path = Path.Combine(dirs.OutputDirectory, "type01-generate-both-oauth2-formats.md");
-        var combinedType02Path = Path.Combine(dirs.OutputDirectory, "type02-generate-both-oauth2-formats.md");
+        var mdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        Assert.Equal(4, mdFiles.Length);
 
-        Assert.True(File.Exists(type01MdPath));
-        Assert.True(File.Exists(type02MdPath));
+        var type01MdPath = Assert.Single(mdFiles, f => Path.GetFileName(f).EndsWith("-implement-oauth2-pkce-login-goal.md", StringComparison.Ordinal));
+        var type02MdPath = Assert.Single(mdFiles, f => Path.GetFileName(f).EndsWith("-migrate-telemetry-to-opentelemetry-goal.md", StringComparison.Ordinal));
+        var combinedType01Path = Assert.Single(mdFiles, f => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(f), @"^\d{4}-\d{2}-\d{2}_\d{4}-generate-both-oauth2-formats-goal\.md$"));
+        var combinedType02Path = Assert.Single(mdFiles, f => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(f), @"^\d{4}-\d{2}-\d{2}_\d{4}-generate-both-oauth2-formats-type02-goal\.md$"));
+
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-implement-oauth2-pkce-login-goal\.md$", Path.GetFileName(type01MdPath));
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-migrate-telemetry-to-opentelemetry-goal\.md$", Path.GetFileName(type02MdPath));
         Assert.True(File.Exists(combinedType01Path));
         Assert.True(File.Exists(combinedType02Path));
 
@@ -251,7 +258,10 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("Goal: Implement account recovery", generationRequest);
         Assert.DoesNotContain("Context: Backlog goal added", generationRequest);
         Assert.Contains("✓ Generated structured Type01 draft via Google Gemini", output.ToString());
-        Assert.Contains("Account recovery", File.ReadAllText(Path.Combine(dirs.OutputDirectory, "type01-account-recovery.md")));
+        var accountFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var accountFile = Assert.Single(accountFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-account-recovery-goal\.md$", Path.GetFileName(accountFile));
+        Assert.Contains("Account recovery", File.ReadAllText(accountFile));
     }
 
     [Fact]
@@ -328,7 +338,9 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.False(settingsService.Load(dirs).GeminiLive);
         Assert.Equal(0, apiRequestCount);
         Assert.Contains("✓ Generated deterministic Type01 draft", output.ToString());
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "type01-implement-account-recovery.md")));
+        var mdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var mdFile = Assert.Single(mdFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-implement-account-recovery-goal\.md$", Path.GetFileName(mdFile));
     }
 
     [Fact]
@@ -556,8 +568,9 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("Web Research Findings:", postBodies[1]);
         Assert.Contains("blockbuster genres", postBodies[1]);
 
-        var savedPath = Path.Combine(dirs.OutputDirectory, "type02-verify-geocaching-2026-hiding-movie-theme-rules.md");
-        Assert.True(File.Exists(savedPath));
+        var mdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var savedPath = Assert.Single(mdFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-verify-geocaching-2026-hiding-movie-goal\.md$", Path.GetFileName(savedPath));
         Assert.Contains("Confirm 2026 hiding movie theme guidelines", File.ReadAllText(savedPath));
     }
 
@@ -665,11 +678,11 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("[4/5 Review Decision]", consoleText);
         Assert.Contains("Ready-to-add Type02 item 'Refined 2026 Geocaching Movie Theme Check' saved", consoleText);
 
-        var finalFile = Path.Combine(dirs.OutputDirectory, "type02-refined-2026-geocaching-movie-theme-check.md");
-        Assert.True(File.Exists(finalFile));
+        var refinedFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var finalFile = Assert.Single(refinedFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-refined-2026-geocaching-movie-theme-goal\.md$", Path.GetFileName(finalFile));
         Assert.Contains("Refined scope with souvenir deadline and HQ blog link.", File.ReadAllText(finalFile));
-        Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "type01-draft-v1-theme-check.md")));
-        Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "type02-draft-v1-theme-check.md")));
+        Assert.Empty(Directory.GetFiles(dirs.OutputDirectory, "*-draft-v1-theme-check*"));
     }
 
     [Fact]
@@ -732,8 +745,9 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("❯ [A] Accept & Save", consoleText);
         Assert.Contains("✓ Adopted Alternative #2 (User Value / Story): 'Align Stakeholder Criteria for Geocaching 2026 Hiding Movie Theme'", consoleText);
 
-        var savedFile = Path.Combine(dirs.OutputDirectory, "type02-align-stakeholder-criteria-for-geocaching-2026-hiding-movie-theme.md");
-        Assert.True(File.Exists(savedFile));
+        var adoptedFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var savedFile = Assert.Single(adoptedFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-align-stakeholder-criteria-for-goal\.md$", Path.GetFileName(savedFile));
         var content = File.ReadAllText(savedFile);
         Assert.Contains("# [Jira - schedule (Type02)] Align Stakeholder Criteria for Geocaching 2026 Hiding Movie Theme", content);
         Assert.Contains("**Objective (User Value / Story):**", content);
@@ -764,7 +778,7 @@ public sealed class CliMenuRunnerTests : IDisposable
             "1\n" +
             "2\n" +
             "0\n" +
-            "/preview type02-check-geocaching-2026-hiding-movie-theme\n" +
+            "/preview geocaching\n" +
             "/copy raw\n" +
             "/exit\n");
         using var output = new StringWriter();
@@ -836,7 +850,9 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("=== Preview Workspace & Outcomes ===", text);
         Assert.Contains("✓ Copied Raw Text outcome to clipboard", text);
         Assert.Single(clipboard.CopiedPayloads);
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "type02-simplify-cli-menu.md")));
+        var shortcutFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var shortcutFile = Assert.Single(shortcutFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-simplify-cli-menu-goal\.md$", Path.GetFileName(shortcutFile));
     }
 
     [Fact]
@@ -909,7 +925,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Equal(0, exitCode);
         var text = output.ToString();
         Assert.Contains("Selectable Output Formats & Jira Fields:", text);
-        Assert.Contains("✓ Matched 'type02-build-osc52-clipboard.md'", text);
+        Assert.Matches(@"✓ Matched '\d{4}-\d{2}-\d{2}_\d{4}-build-osc52-clipboard-goal\.md'", text);
         Assert.Contains("✓ Copied Clean Plain Text outcome to clipboard", text);
         Assert.Contains("✓ Copied Title to clipboard", text);
         Assert.Contains("✓ Copied Description to clipboard", text);
@@ -991,8 +1007,9 @@ public sealed class CliMenuRunnerTests : IDisposable
             Assert.DoesNotContain("**", copied);
         }
 
-        Assert.NotEmpty(Directory.GetFiles(dirs.OutputDirectory, "type02-*.md"));
-        Assert.NotEmpty(Directory.GetFiles(dirs.OutputDirectory, "type01-*.md"));
+        var outMdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        Assert.True(outMdFiles.Length >= 2);
+        Assert.All(outMdFiles, file => Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-.*-goal\.md$", Path.GetFileName(file)));
     }
 
     [Fact]

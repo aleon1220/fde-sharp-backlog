@@ -33,6 +33,7 @@ public sealed class AiModelOrchestrator
             "3" or "claude" or "anthropic" or "anthropic-claude" or "anthropicclaude" => AiProviderType.AnthropicClaude,
             "4" or "copilot-sdk" or "github-copilot" or "gh-copilot" or "ghcp" or "copilot_sdk" => AiProviderType.GitHubCopilot,
             "5" or "openai" or "openai-gateway" or "openaigateway" or "openai_gateway" or "gateway" or "openai-api" => AiProviderType.OpenAiGateway,
+            "6" or "grok" or "xai" or "x.ai" or "xai-grok" or "xai_grok" or "grok-api" => AiProviderType.XaiGrok,
             _ => AiProviderType.ManualPrompt
         };
     }
@@ -191,9 +192,11 @@ public sealed class AiModelOrchestrator
                 ? "API key not required (offline mode)"
                 : provider == AiProviderType.OpenAiGateway && !liveGenerated
                     ? "gateway key not configured / offline mode"
-                    : provider == AiProviderType.GitHubCopilot
-                        ? "Copilot CLI auth / BYOK"
-                        : "no API key provided";
+                    : provider == AiProviderType.XaiGrok && !liveGenerated
+                        ? "xAI key not configured / offline mode"
+                        : provider == AiProviderType.GitHubCopilot
+                            ? "Copilot CLI auth / BYOK"
+                            : "no API key provided";
 
         return provider switch
         {
@@ -205,6 +208,10 @@ public sealed class AiModelOrchestrator
                 liveGenerated
                     ? $"[OpenAI Gateway API ({modelName ?? RuntimeEnvironmentService.DefaultOpenAiModel}) | {keyStatus}] Generated backlog draft via OpenAI-compatible gateway."
                     : $"[Offline OpenAI Gateway Draft ({modelName ?? RuntimeEnvironmentService.DefaultOpenAiModel}) | {keyStatus}] Processed prompt using local deterministic fallback.",
+            AiProviderType.XaiGrok =>
+                liveGenerated
+                    ? $"[Live xAI Grok API ({modelName ?? RuntimeEnvironmentService.DefaultXaiModel}) | {keyStatus}] Generated backlog draft via xAI Grok API."
+                    : $"[Offline xAI Grok Draft ({modelName ?? RuntimeEnvironmentService.DefaultXaiModel}) | {keyStatus} | Keys: {ApiKeyManagementService.XaiApiKeysUrl}] Processed prompt using local deterministic fallback.",
             AiProviderType.AzureOpenAi =>
                 liveGenerated
                     ? $"[Azure OpenAI / Gateway ({modelName ?? "gpt-4o"}) | {keyStatus}] Generated backlog draft via live endpoint."
@@ -218,7 +225,7 @@ public sealed class AiModelOrchestrator
                     ? $"[Anthropic Claude / Copilot BYOK ({modelName ?? "claude-sonnet-4.5"}) | {keyStatus}] Generated backlog draft via live endpoint."
                     : $"[Mock Orchestrator -> Anthropic Claude ({keyStatus})] Processed prompt using mocked Claude model.",
             _ =>
-                "[Default Mode -> Prompt from Markdown] Copy the rendered prompt above and run it in your desired AI model (e.g., Microsoft Copilot, OpenAI Gateway, Azure OpenAI, Gemini, or Claude). Using baseline draft outcome for review."
+                "[Default Mode -> Prompt from Markdown] Copy the rendered prompt above and run it in your desired AI model (e.g., Microsoft Copilot, OpenAI Gateway, xAI Grok, Azure OpenAI, Gemini, or Claude). Using baseline draft outcome for review."
         };
     }
 

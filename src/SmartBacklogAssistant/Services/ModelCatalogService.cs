@@ -26,6 +26,7 @@ public static class ModelCatalogService
     public const string GeminiModelsDocsUrl = "https://ai.google.dev/gemini-api/docs/models";
     public const string CopilotSupportedModelsDocsUrl = "https://docs.github.com/en/copilot/reference/ai-models/supported-models";
     public const string OpenAiModelsDocsUrl = "https://platform.openai.com/docs/models";
+    public const string XaiModelsDocsUrl = "https://docs.x.ai/developers/models";
     public const string AzureOpenAiModelsDocsUrl = "https://learn.microsoft.com/azure/ai-services/openai/concepts/models";
     public const string AnthropicModelsDocsUrl = "https://docs.anthropic.com/en/docs/about-claude/models/overview";
     public const string ProjectProviderDocsUrl = "https://github.com/aleon1220/fde-sharp-backlog#multi-provider-ai-orchestration-gemini--microsoftcopilotsdk";
@@ -34,6 +35,7 @@ public static class ModelCatalogService
     [
         "embedding",
         "imagen",
+        "grok-imagine",
         "veo",
         "lyria",
         "whisper",
@@ -73,6 +75,7 @@ public static class ModelCatalogService
         AiProviderType.GoogleGemini => GeminiModelsDocsUrl,
         AiProviderType.GitHubCopilot => CopilotSupportedModelsDocsUrl,
         AiProviderType.OpenAiGateway => OpenAiModelsDocsUrl,
+        AiProviderType.XaiGrok => XaiModelsDocsUrl,
         AiProviderType.AzureOpenAi => AzureOpenAiModelsDocsUrl,
         AiProviderType.AnthropicClaude => AnthropicModelsDocsUrl,
         _ => ProjectProviderDocsUrl
@@ -101,6 +104,13 @@ public static class ModelCatalogService
             new("gpt-4.1", "GPT-4.1", "reasoning", "High-precision extraction for complex specs and multi-file discovery notes"),
             new("gpt-4o-mini", "GPT-4o mini", "fast", "Lightweight fallback supported by most OpenAI-compatible gateways")
         ],
+        AiProviderType.XaiGrok =>
+        [
+            new("grok-4.7", "Grok 4.7", "recommended", "Flagship xAI Grok model with strong reasoning and structured JSON adherence", IsRecommended: true),
+            new("grok-4.6", "Grok 4.6", "recommended", "High-throughput general reasoning model for backlog extraction", IsRecommended: true),
+            new("grok-4.5", "Grok 4.5", "fast", "Fast xAI Grok model for low-latency ticket refinement"),
+            new("grok-4.3", "Grok 4.3", "fast", "Compact coding/structured extraction tier for rapid drafts")
+        ],
         AiProviderType.AzureOpenAi =>
         [
             new("gpt-4o", "GPT-4o (Deployment)", "recommended", "Broad Azure region availability and dependable JSON schema output", IsRecommended: true),
@@ -121,7 +131,7 @@ public static class ModelCatalogService
         var recs = GetRecommendations(provider);
         if (recs.Count == 0)
         {
-            return "Manual mode renders Markdown prompts locally; switch to 'gemini', 'copilot-sdk', or 'openai' for live AI drafting.";
+            return "Manual mode renders Markdown prompts locally; switch to 'gemini', 'copilot-sdk', 'openai', or 'grok' for live AI drafting.";
         }
 
         var top = recs.Where(r => r.IsRecommended).ToArray();
@@ -143,7 +153,7 @@ public static class ModelCatalogService
             return new ModelSupportCheckResult(
                 IsSupported: false,
                 IsKnownWarning: false,
-                Reason: "Manual Prompt mode renders Markdown prompts for copy/paste and does not invoke an AI model API directly. Switch to 'gemini', 'copilot-sdk', 'openai', 'azure', or 'claude' to select a model.",
+                Reason: "Manual Prompt mode renders Markdown prompts for copy/paste and does not invoke an AI model API directly. Switch to 'gemini', 'copilot-sdk', 'openai', 'grok', 'azure', or 'claude' to select a model.",
                 OfficialDocsUrl: docsUrl,
                 Recommendations: GetRecommendations(AiProviderType.GoogleGemini));
         }
@@ -269,6 +279,7 @@ public static class ModelCatalogService
         var lower = modelId.ToLowerInvariant();
         var isGeminiId = lower.StartsWith("gemini-", StringComparison.Ordinal);
         var isClaudeId = lower.StartsWith("claude-", StringComparison.Ordinal);
+        var isGrokId = lower.StartsWith("grok-", StringComparison.Ordinal);
         var isOpenAiId = lower.StartsWith("gpt-", StringComparison.Ordinal) ||
                          lower.StartsWith("o1", StringComparison.Ordinal) ||
                          lower.StartsWith("o3", StringComparison.Ordinal) ||
@@ -276,12 +287,14 @@ public static class ModelCatalogService
 
         return provider switch
         {
-            AiProviderType.GoogleGemini when isClaudeId || isOpenAiId =>
-                $"Model '{modelId}' belongs to OpenAI/Anthropic and is not served by the Google Gemini API.",
-            AiProviderType.AnthropicClaude when isGeminiId || isOpenAiId =>
-                $"Model '{modelId}' belongs to Google/OpenAI and is not served by the Anthropic Claude API.",
-            AiProviderType.AzureOpenAi when isGeminiId || isClaudeId =>
-                $"Model '{modelId}' belongs to Google/Anthropic rather than an Azure OpenAI / Foundry deployment.",
+            AiProviderType.GoogleGemini when isClaudeId || isOpenAiId || isGrokId =>
+                $"Model '{modelId}' belongs to OpenAI/Anthropic/xAI and is not served by the Google Gemini API.",
+            AiProviderType.XaiGrok when isGeminiId || isClaudeId || isOpenAiId =>
+                $"Model '{modelId}' belongs to Google/OpenAI/Anthropic and is not served by the xAI Grok API.",
+            AiProviderType.AnthropicClaude when isGeminiId || isOpenAiId || isGrokId =>
+                $"Model '{modelId}' belongs to Google/OpenAI/xAI and is not served by the Anthropic Claude API.",
+            AiProviderType.AzureOpenAi when isGeminiId || isClaudeId || isGrokId =>
+                $"Model '{modelId}' belongs to Google/Anthropic/xAI rather than an Azure OpenAI / Foundry deployment.",
             AiProviderType.GitHubCopilot when liveAvailableModelIds is null or { Count: 0 } && isGeminiId &&
                 !lower.Contains("pro", StringComparison.Ordinal) && !lower.Contains("flash", StringComparison.Ordinal) =>
                 $"Model '{modelId}' may not be enabled in GitHub Copilot without BYOK or an eligible Copilot plan.",

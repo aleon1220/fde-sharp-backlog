@@ -14,8 +14,8 @@ dotnet run --project src/SmartBacklogAssistant
 
 * **Headless `uv`-Style Subcommands:** Verb-driven commands (`process`, `draft`, `preview`, `status`, `config`, `keys`, `models`) with step timers, actionable `error:`/`hint:` diagnostics, and per-command `--help`.
 * **Interactive REPL & Unified Orchestrator:** Zero-arg execution opens a boxed workspace header (`[0-4]`), shortcuts (`[w/g/d/p/v/s/c/?/q]`), `/slash` commands, `@filename` mentions, and fuzzy OSC 52 copy.
-* **Multi-Provider AI & Key Lifecycle:** Orchestrates Google Gemini REST, OpenAI Gateway (`/v1/chat/completions` & `/v1/responses`), `Microsoft.Copilot.SDK` `2.0.1`, Azure/Claude BYOK, and `manual` (`--offline`) with `*`-masked API key management (`backlog keys`, `[K]`, `/keys`).
-* **Type01 / Type02 Parity & Zero Hallucination:** Deterministic C# handles ingestion, secret redaction, formatting, and validation while LLMs synthesize requirements without inventing owners, IDs, or dates.
+* **Multi-Provider AI & Key Lifecycle:** Orchestrates Google Gemini REST, OpenAI Gateway (`/v1/chat/completions` & `/v1/responses`), xAI Grok (`https://api.x.ai/v1`, `grok-4.7`), `Microsoft.Copilot.SDK` `2.0.1`, Azure/Claude BYOK, and `manual` (`--offline`) with `*`-masked API key management (`backlog keys`, `[K]`, `/keys`) and ANSI/ASCII + embedded official SVG provider badges (`assets/badges/`).
+* **Type01 / Type02 Parity & Zero Hallucination:** Deterministic C# handles ingestion, secret redaction, standardized `yyyy-MM-dd_HHmm-<concise-name>-goal.md` output naming, formatting, and validation while LLMs synthesize requirements without inventing owners, IDs, or dates.
 * **Green-Gated Releases:** Self-contained single-file binaries for `linux-x64`, `win-x64`, and `osx-arm64` with `SHA256SUMS.txt` and SLSA provenance attestations.
 
 ### Details
@@ -34,12 +34,12 @@ backlog draft "Implement OAuth2 PKCE Login" --type 01 --preview --offline
 backlog
 ```
 
-* **From source (.NET 10 SDK)** — see [docs/getting-started/build-from-source.md](docs/getting-started/build-from-source.md) for hardened NuGet restore, proxy/fallback feeds, and Linux UAT verification:
+* **From source (.NET 10 SDK)** — see [docs/getting-started/build-from-source.md](docs/getting-started/build-from-source.md) for hardened NuGet restore, proxy/fallback feeds, and Linux UAT verification (`./scripts/test.sh` / `./scripts/test.ps1` list each test title with `[PASS]`/`[FAIL]`):
 
 ```bash
 export SBA_WORKSPACE_ROOT="$HOME/workspace"
 ./scripts/restore-nuget.sh --locked-mode
-dotnet test SmartBacklogAssistant.slnx -c Release
+./scripts/test.sh
 dotnet run --project src/SmartBacklogAssistant -- status
 dotnet run --project src/SmartBacklogAssistant -- draft "Implement OAuth2 PKCE Login" --type 01 --preview --offline
 ```
@@ -54,7 +54,7 @@ Browse the full [docs/README.md](docs/README.md) index or jump directly to a gui
 | Getting Started | [build-from-source.md](docs/getting-started/build-from-source.md) | .NET 10 SDK, hardened NuGet restore, lockfiles, and UAT checks |
 | Usage | [cli.md](docs/usage/cli.md) | Headless subcommands, aliases, piping, and `--log-level` flags |
 | Usage | [interactive-repl.md](docs/usage/interactive-repl.md) | Interactive menu (`[0-4]`), Orchestrator, `/slash` commands, and `@filename` |
-| Configuration | [providers.md](docs/configuration/providers.md) | Gemini, Copilot SDK, OpenAI Gateway, Azure/Claude, and verification commands |
+| Configuration | [providers.md](docs/configuration/providers.md) | Gemini, Copilot SDK, OpenAI Gateway, xAI Grok, Azure/Claude, badges, and verification commands |
 | Configuration | [environment-variables.md](docs/configuration/environment-variables.md) | Runtime, provider, logging, NuGet, and Project V2 environment variables |
 | Configuration | [logging-and-secrets.md](docs/configuration/logging-and-secrets.md) | `stderr` telemetry, secret redaction, and `*`-masked API key management |
 | Configuration | [workspace.md](docs/configuration/workspace.md) | Windows/WSL2 `./in` & `./out` paths and secret-free `settings.json` |
@@ -64,6 +64,7 @@ Browse the full [docs/README.md](docs/README.md) index or jump directly to a gui
 | Project | [engineering-principles.md](docs/project/engineering-principles.md) | Design philosophy, AI-First SDLC contract, formats, and build/secret rules |
 | Project | [BACKLOG.md](docs/project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 9`) and backlog (`SBA-101`–`SBA-113`) |
 | Project | [PLAN.md](docs/project/PLAN.md) | Architecture blueprint, testing approach, and CLI/TUI standards |
+| Reference | [archive.md](docs/archive.md) | Historical archive of Tweaks 1.5 deprecated functionality (legacy filenames and Gemini-only defaults) |
 
 ## Project links
 
