@@ -516,6 +516,9 @@ public static class InteractiveSelector
                     {
                         Console.SetCursorPosition(0, promptRow);
                         var staleTailRows = Math.Max(0, allocatedPromptRows - neededPromptRows);
+                        var tailClearSpaces = currentTotalLen > 0 && currentTotalLen % wrapWidth == 0
+                            ? 0
+                            : Math.Max(0, (wrapWidth - 1) - (currentTotalLen % wrapWidth));
                         using (color.BeginBatch())
                         {
                             color.WriteColored(promptText, color.GetOptionKeyColor());
@@ -523,6 +526,10 @@ public static class InteractiveSelector
                             if (currentTotalLen > 0 && currentTotalLen % wrapWidth == 0)
                             {
                                 color.Write(" ");
+                            }
+                            else if (tailClearSpaces > 0)
+                            {
+                                color.Write(new string(' ', tailClearSpaces));
                             }
 
                             color.WriteLine();
@@ -632,78 +639,88 @@ public static class InteractiveSelector
                 promptColor.Write("\u001b[2J\u001b[H");
             }
 
-            promptColor.WriteEmphasizedSection(
-                heading,
-                () => promptColor.WriteMuted($"  Filter: {(string.IsNullOrEmpty(query) ? "(type to fuzzy filter)" : query)}   │   ↑/↓ Move  Enter Select  Esc Cancel"));
-            promptColor.WriteLine();
+            using (promptColor.BeginBatch())
+            {
+                promptColor.WriteEmphasizedSection(
+                    heading,
+                    () => promptColor.WriteMuted($"  Filter: {(string.IsNullOrEmpty(query) ? "(type to fuzzy filter)" : query)}   │   ↑/↓ Move  Enter Select  Esc Cancel"));
+                promptColor.WriteLine();
 
-            if (filtered.Count == 0)
-            {
-                promptColor.WriteWarning("  [!] No matching items.");
-            }
-            else
-            {
-                for (var i = 0; i < filtered.Count; i++)
+                if (filtered.Count == 0)
                 {
-                    var (keyHint, label, detail) = formatRow(filtered[i]);
-                    var displayKey = string.IsNullOrEmpty(keyHint) ? (i + 1).ToString() : keyHint;
-                    promptColor.WriteSelectableMenuRow(
-                        new HighlightedMenuOption(
-                            displayKey,
-                            label,
-                            Description: string.IsNullOrWhiteSpace(detail) ? null : detail,
-                            IsSelectedValue: i == selectedIndex),
-                        isCursorHighlighted: i == selectedIndex,
-                        minRowWidth: 64);
+                    promptColor.WriteWarning("  [!] No matching items.");
+                }
+                else
+                {
+                    for (var i = 0; i < filtered.Count; i++)
+                    {
+                        var (keyHint, label, detail) = formatRow(filtered[i]);
+                        var displayKey = string.IsNullOrEmpty(keyHint) ? (i + 1).ToString() : keyHint;
+                        promptColor.WriteSelectableMenuRow(
+                            new HighlightedMenuOption(
+                                displayKey,
+                                label,
+                                Description: string.IsNullOrWhiteSpace(detail) ? null : detail,
+                                IsSelectedValue: i == selectedIndex),
+                            isCursorHighlighted: i == selectedIndex,
+                            minRowWidth: 64);
+                    }
                 }
             }
 
-            var key = Console.ReadKey(intercept: true);
-            if (key.Key == ConsoleKey.Escape)
+            while (true)
             {
-                return null;
-            }
-
-            if (key.Key == ConsoleKey.Enter)
-            {
-                return filtered.Count > 0 ? filtered[selectedIndex] : null;
-            }
-
-            if (key.Key == ConsoleKey.UpArrow)
-            {
-                if (filtered.Count > 0)
+                var key = Console.ReadKey(intercept: true);
+                if (key.Key == ConsoleKey.Escape)
                 {
-                    selectedIndex = (selectedIndex - 1 + filtered.Count) % filtered.Count;
+                    return null;
                 }
 
-                continue;
-            }
-
-            if (key.Key == ConsoleKey.DownArrow)
-            {
-                if (filtered.Count > 0)
+                if (key.Key == ConsoleKey.Enter)
                 {
-                    selectedIndex = (selectedIndex + 1) % filtered.Count;
+                    return filtered.Count > 0 ? filtered[selectedIndex] : null;
                 }
 
-                continue;
-            }
-
-            if (key.Key == ConsoleKey.Backspace)
-            {
-                if (query.Length > 0)
+                if (key.Key == ConsoleKey.UpArrow)
                 {
-                    query = query[..^1];
+                    if (filtered.Count > 0)
+                    {
+                        selectedIndex = (selectedIndex - 1 + filtered.Count) % filtered.Count;
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (key.Key == ConsoleKey.DownArrow)
+                {
+                    if (filtered.Count > 0)
+                    {
+                        selectedIndex = (selectedIndex + 1) % filtered.Count;
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (key.Key == ConsoleKey.Backspace)
+                {
+                    if (query.Length > 0)
+                    {
+                        query = query[..^1];
+                        selectedIndex = 0;
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (!char.IsControl(key.KeyChar))
+                {
+                    query += key.KeyChar;
                     selectedIndex = 0;
+                    break;
                 }
-
-                continue;
-            }
-
-            if (!char.IsControl(key.KeyChar))
-            {
-                query += key.KeyChar;
-                selectedIndex = 0;
             }
         }
     }

@@ -57,6 +57,10 @@ backlog keys verify all
 
 # 4. Clear a provider key from active session / environment scopes
 backlog keys clear gemini --scope all
+
+# 5. Operational Secret Injection via Google Cloud Secret Manager (Linux/WSL2 & PowerShell)
+export XAI_API_KEY="$(gcloud secrets versions access latest --secret=xai-api-key)"
+# Windows PowerShell: $env:XAI_API_KEY = gcloud secrets versions access latest --secret=xai-api-key
 ```
 
 See also: [providers.md](providers.md) · [environment-variables.md](environment-variables.md) · [workspace.md](workspace.md) · [engineering-principles.md](../project/engineering-principles.md) · [archive.md](../archive.md)

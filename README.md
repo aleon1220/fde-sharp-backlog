@@ -53,10 +53,10 @@ Browse the full [docs/README.md](docs/README.md) index or jump directly to a gui
 | Getting Started | [install-binary.md](docs/getting-started/install-binary.md) | Download, verify, install, and upgrade standalone GitHub binaries |
 | Getting Started | [build-from-source.md](docs/getting-started/build-from-source.md) | .NET 10 SDK, hardened NuGet restore, lockfiles, and UAT checks |
 | Usage | [cli.md](docs/usage/cli.md) | Headless subcommands, aliases, piping, and `--log-level` flags |
-| Usage | [interactive-repl.md](docs/usage/interactive-repl.md) | Interactive menu (`[0-4]`), Orchestrator, `/slash` commands, and `@filename` |
+| Usage | [interactive-repl.md](docs/usage/interactive-repl.md) | Interactive menu (`[0-4]`), Orchestrator, simplified Outcome & `[4/5 Review Decision]` (`[1-3]` + More options), `/slash` commands, and `@filename` |
 | Configuration | [providers.md](docs/configuration/providers.md) | Gemini, Copilot SDK, OpenAI Gateway, xAI Grok, Azure/Claude, badges, and verification commands |
 | Configuration | [environment-variables.md](docs/configuration/environment-variables.md) | Runtime, provider, logging, NuGet, and Project V2 environment variables |
-| Configuration | [logging-and-secrets.md](docs/configuration/logging-and-secrets.md) | `stderr` telemetry, secret redaction, and `*`-masked API key management |
+| Configuration | [logging-and-secrets.md](docs/configuration/logging-and-secrets.md) | `stderr` telemetry, secret redaction, GCP/CLI secret injection, and `*`-masked API key management |
 | Configuration | [workspace.md](docs/configuration/workspace.md) | Windows/WSL2 `./in` & `./out` paths and secret-free `settings.json` |
 | Operations | [releases.md](docs/operations/releases.md) | Tag-driven release pipeline, local packaging, checksums, and attestation |
 | Operations | [containers.md](docs/operations/containers.md) | Podman OCI build and Kubernetes pod deployment (`Containerfile`) |
@@ -64,7 +64,7 @@ Browse the full [docs/README.md](docs/README.md) index or jump directly to a gui
 | Project | [engineering-principles.md](docs/project/engineering-principles.md) | Design philosophy, AI-First SDLC contract, formats, and build/secret rules |
 | Project | [BACKLOG.md](docs/project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 9`) and backlog (`SBA-101`–`SBA-113`) |
 | Project | [PLAN.md](docs/project/PLAN.md) | Architecture blueprint, testing approach, and CLI/TUI standards |
-| Reference | [archive.md](docs/archive.md) | Historical archive of Tweaks 1.5 deprecated functionality (legacy filenames and Gemini-only defaults) |
+| Reference | [archive.md](docs/archive.md) | Historical archive of Tweaks 1.5 deprecated functionality (legacy filenames, Gemini-only defaults, flat `[4/5 Review Decision]`, and legacy redraws) |
 
 ## Project links
 
