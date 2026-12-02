@@ -44,6 +44,15 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
   * **`[K]` Manage AI Provider API Keys:** Enter keys with `*` keystroke masking, run offline syntax/prefix validation and optional live endpoint verification, configure Azure endpoints, choose session vs. OS User scope, or clear keys across all 6 API-key providers (`1-6`).
   * **`[0]` Back:** Return to the main menu (`b` / `back` works across all submenus; `q` / `quit` exits).
 
+## Simplified Outcome View & `[4/5 Review Decision]`
+
+* **Simplified Outcome Table Header:** After drafting or previewing an item in the interactive REPL, the terminal renders a concise `Outcome (<stage/type>)` header and focused content rows (streamlining the legacy `"Smart Backlog Assistant — Markdown Outcome"` review header and extra stage chrome covered in [archive.md](../archive.md)).
+* **Primary `[4/5 Review Decision]` Options (`[1-3]`):**
+  * **`[1]` Copy full outcome from table (Simple Text):** Default action (`Enter`) that copies unformatted `Title / --- / Description` straight to clipboard.
+  * **`[2]` Select & Copy a field:** Opens the interactive field and format picker highlighting `Title (Clean)` alongside `User Story`, `Description`, `Acceptance Criteria`, Markdown, and Raw Text.
+  * **`[3]` More options:** Opens `[4/5 Review Decision — More Options]` containing `[A]` Accept & Save to `./out`, `[1-3]` Adopt Alternatives, `[M]` Copy Markdown, `[W]` Copy Raw Text table, `[V]` Outcome Verbosity, `[R]` Refine Title/Description, `[T]` Switch format (`Type01`/`Type02`/`Both`), `[P]` Preview only, `[C]` Cancel, and `[0]` Back (replacing the legacy flat `[4/5 Review Decision]` menu in [archive.md](../archive.md) while keeping direct letter shortcuts working).
+* **Responsive Differential Rendering & Offline `/models`:** Interactive selection uses single-write frame batching, differential keystroke updates (with `Left`/`Right`/`Home`/`End`/`Delete`/`Ctrl+U`/`Ctrl+K` inline editing), and non-blocking curated `/models` output when `--offline` is active or API keys are unset.
+
 ## `/slash` Commands & `@filename` Context Mentions
 
 * **Core Workflow Commands:** `/wizard` (`/orchestrator`, `/bao`), `/generate`, `/process [all|<file>] [--dry-run]`, `/draft "<goal>" [-t 01|02|both] [--details "..."] [--search] [--preview]`, `/preview [file]`, `/copy [simple|clean|raw|md|title|story|desc|ac|alt1]`.
@@ -55,6 +64,7 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
 /status
 /keys status
 /provider grok
+/models
 /draft "Harden Linux Container Healthcheck" -t 02 -d "Include liveness probe intervals" --preview
 /copy simple
 @raw-notes.txt Implement Async Audit CSV Export --preview

@@ -21,7 +21,7 @@ backlog draft "Verify Linux Dogfood Setup" -t 02 --preview --offline
 | Getting Started | [install-binary.md](getting-started/install-binary.md) | Download, verify checksums/attestation, configure Linux clipboard/workspace, and run dogfood checks |
 | Getting Started | [build-from-source.md](getting-started/build-from-source.md) | .NET 10 prerequisites, hardened NuGet restore, lockfile troubleshooting, and UAT build checks |
 | Usage | [cli.md](usage/cli.md) | Headless `uv`-style CLI subcommands (`process`, `draft`, `config`, `preview`, `keys`, `status`), piping, and logging |
-| Usage | [interactive-repl.md](usage/interactive-repl.md) | Zero-arg REPL/TUI menu (`[0-4]`), Backlog Assisted Orchestrator, `/slash` commands, and `@filename` mentions |
+| Usage | [interactive-repl.md](usage/interactive-repl.md) | Zero-arg REPL/TUI menu (`[0-4]`), Backlog Assisted Orchestrator, simplified Outcome & `[4/5 Review Decision]` (`[1-3]` + More options), `/slash` commands, and `@filename` mentions |
 | Configuration | [providers.md](configuration/providers.md) | Multi-provider AI orchestration (`gemini`, `copilot-sdk`, `openai`, `grok`, `azure`, `claude`, `manual`), SVG/CLI badges, credentials, and verification |
 | Configuration | [environment-variables.md](configuration/environment-variables.md) | Complete runtime, workspace, clipboard, AI provider, logging, NuGet, and Project V2 environment variables |
 | Configuration | [logging-and-secrets.md](configuration/logging-and-secrets.md) | `stderr` diagnostic logging, secret redaction, and interactive `*`-masked API key management |
@@ -32,6 +32,6 @@ backlog draft "Verify Linux Dogfood Setup" -t 02 --preview --offline
 | Project | [engineering-principles.md](project/engineering-principles.md) | Design philosophy, AI-First SDLC contract, Type01/Type02 output parity, and build/lockfile/security discipline |
 | Project | [BACKLOG.md](project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 9`) and prioritized backlog (`SBA-101`–`SBA-113`) |
 | Project | [PLAN.md](project/PLAN.md) | Problem definition, AI-First SDLC architecture, testing approach, and CLI/TUI standards |
-| Reference | [archive.md](archive.md) | Historical archive of deprecated Tweaks 1.5 functionality (legacy filenames and Gemini-only defaults) |
+| Reference | [archive.md](archive.md) | Historical archive of deprecated Tweaks 1.5 functionality (legacy filenames, Gemini-only defaults, flat `[4/5 Review Decision]` menu, and legacy REPL redraws) |
 
 See also: [Root README](../README.md) · [`LICENSES.md`](../assets/badges/LICENSES.md)

@@ -1,6 +1,6 @@
 # Archive — Deprecated Functionality
 
-Historical reference for Smart Backlog Assistant features superseded by the **Tweaks 1.5** milestone (Issues #71, #72, #73). Existing workflows and discovery inputs remain compatible; use the replacement features linked below for active development.
+Historical reference for Smart Backlog Assistant features superseded by the **Tweaks 1.5** milestone (Issues #71–#77). Existing workflows and discovery inputs remain compatible; use the replacement features linked below for active development.
 
 ---
 
@@ -47,4 +47,35 @@ backlog status
 
 ---
 
-See also: [docs/README.md](README.md) · [workspace.md](configuration/workspace.md) · [providers.md](configuration/providers.md) · [cli.md](usage/cli.md) · [logging-and-secrets.md](configuration/logging-and-secrets.md)
+## Legacy Flat `[4/5 Review Decision]` Menu & Verbose REPL Outcome Header
+
+Superseded by the simplified `Outcome (<stage/type>)` interactive table header and 3-option `[4/5 Review Decision]` flow with **More options** sub-menu (Issue #77) documented in [interactive-repl.md](usage/interactive-repl.md).
+
+* **Legacy Flat 10+ Option `[4/5 Review Decision]` List:** Earlier wizard builds listed `[1-3]` alternatives, `[A]` Accept & Save, `[N]` Copy Simple Text, `[M]` Copy Markdown, `[W]` Copy Raw Text, `[S]` Select & Copy field, `[V]` Verbosity, `[R]` Refine, `[T]` Switch format, `[P]` Preview only, and `[C]` Cancel in one flat list.
+* **Legacy Interactive Table Chrome:** Earlier REPL previews always printed `"Smart Backlog Assistant — Markdown Outcome"`, the provider badge subtitle, `"Section | Markdown Content"`, an extra `Stage / Type` row, and a premature `[Preview / Dry Run]` footer right before `[4/5 Review Decision]`.
+* **Current Replacement:** `[4/5 Review Decision]` highlights `[1]` Copy full outcome from table (Simple Text), `[2]` Select & Copy a field, and `[3]` More options (housing Save, Alternatives, Markdown/Raw copy, Verbosity, Refine, Format Switch, Preview only, and Cancel while preserving direct power-user letter shortcuts).
+
+```bash
+# Interactive REPL: simplified outcome + streamlined [4/5 Review Decision]
+backlog menu --offline
+# Inside REPL: [1] Orchestrator -> [1] Draft -> review simplified Outcome -> [1]/[2]/[3]
+```
+
+---
+
+## Legacy Full-Redraw REPL Loop & Blocking `/models` Prompt
+
+Superseded by single-write batched frame output and zero-DSR differential prompt/selection updates plus non-blocking `/models` fallback (Issue #76) documented in [interactive-repl.md](usage/interactive-repl.md).
+
+* **Legacy Unbatched Full-Menu Keystroke Redraw:** Prior interactive menu prompts queried `Console.GetCursorPosition()` (`\x1b[6n` DSR) twice per keypress and rewrote all menu rows and rules token-by-token on every typed character.
+* **Legacy Blocking Gemini `/models` Prompt:** Running `/models` with Gemini selected while `--offline` or unconfigured previously prompted stdin interactively for an API key instead of showing curated recommendations.
+* **Current Replacement:** Differential row/prompt updates skip per-keystroke DSRs, fit horizontal rules to terminal width (`<= 78–104` cols), support `Left`/`Right`/`Home`/`End`/`Delete`/`Ctrl+U`/`Ctrl+K` inline editing, and print curated Gemini recommendations cleanly when offline or unconfigured.
+
+```bash
+# Non-blocking offline model discovery inside headless CLI or REPL (/models):
+backlog models --provider gemini --offline
+```
+
+---
+
+See also: [docs/README.md](README.md) · [workspace.md](configuration/workspace.md) · [providers.md](configuration/providers.md) · [cli.md](usage/cli.md) · [interactive-repl.md](usage/interactive-repl.md) · [logging-and-secrets.md](configuration/logging-and-secrets.md)

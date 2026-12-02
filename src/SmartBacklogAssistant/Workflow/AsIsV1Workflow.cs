@@ -170,7 +170,8 @@ public sealed class AsIsV1Workflow
             options with { DryRun = true, OutputDirectory = null, ShowAlternatives = true },
             input,
             output,
-            out outcome);
+            out outcome,
+            simplifiedInteractivePreview: true);
     }
 
     public IReadOnlyList<JiraBacklogTicket> ReformatOutcome(
@@ -254,7 +255,8 @@ public sealed class AsIsV1Workflow
         WorkflowOptions options,
         TextReader input,
         TextWriter output,
-        out ProcessedOutcome outcome)
+        out ProcessedOutcome outcome,
+        bool simplifiedInteractivePreview = false)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(input);
@@ -1029,12 +1031,14 @@ public sealed class AsIsV1Workflow
 
         var supplementalUserStory = ResolveSupplementalUserStory(outcome, backlogType, isCombinedType);
         var supplementalDescription = ResolveSupplementalDescription(outcome, backlogType, isCombinedType);
-        var effectiveShowAlternatives = options.Verbosity switch
-        {
-            OutcomeVerbosity.Minimalistic => false,
-            OutcomeVerbosity.Detailed => true,
-            _ => options.ShowAlternatives
-        };
+        var effectiveShowAlternatives = simplifiedInteractivePreview
+            ? options.Verbosity == OutcomeVerbosity.Detailed
+            : options.Verbosity switch
+            {
+                OutcomeVerbosity.Minimalistic => false,
+                OutcomeVerbosity.Detailed => true,
+                _ => options.ShowAlternatives
+            };
 
         MarkdownOutcomeRenderer.WriteOutcomeTable(
             colorWriter,
@@ -1042,9 +1046,10 @@ public sealed class AsIsV1Workflow
             supplementalUserStory,
             supplementalDescription,
             includeAlternatives: effectiveShowAlternatives,
-            provider: provider);
+            provider: provider,
+            simplified: simplifiedInteractivePreview);
 
-        if (options.DryRun)
+        if (options.DryRun && !simplifiedInteractivePreview)
         {
             output.WriteLine();
             colorWriter.WriteSuccess($"[Preview / Dry Run] Validated '{tickets[0].Title}' ({tickets[0].BacklogType} -> {tickets[0].JiraStage}). No files written.");
@@ -1058,15 +1063,18 @@ public sealed class AsIsV1Workflow
 
         executionStopwatch.Stop();
         LogEvents.WorkflowCompleted(_logger, tickets.Count, tickets[0].Title, options.DryRun, executionStopwatch.ElapsedMilliseconds);
-        TerminalUx.WriteStepDone(
-            colorWriter,
-            options.DryRun ? "Previewed" : "Completed",
-            $"{tickets.Count} Jira item(s) ('{tickets[0].Title}')",
-            executionStopwatch.Elapsed);
-        MarkdownOutcomeRenderer.WriteQuickCopyHint(
-            colorWriter,
-            markdownDocuments,
-            includeAlternatives: effectiveShowAlternatives);
+        if (!simplifiedInteractivePreview)
+        {
+            TerminalUx.WriteStepDone(
+                colorWriter,
+                options.DryRun ? "Previewed" : "Completed",
+                $"{tickets.Count} Jira item(s) ('{tickets[0].Title}')",
+                executionStopwatch.Elapsed);
+            MarkdownOutcomeRenderer.WriteQuickCopyHint(
+                colorWriter,
+                markdownDocuments,
+                includeAlternatives: effectiveShowAlternatives);
+        }
 
         return tickets;
     }

@@ -727,6 +727,7 @@ public sealed class CliMenuRunnerTests : IDisposable
             "2\n" +
             "check Geocaching 2026 hiding movie theme\n" +
             "\n" +
+            "3\n" +
             "2\n" +
             "a\n" +
             "0\n0\n");
@@ -741,8 +742,12 @@ public sealed class CliMenuRunnerTests : IDisposable
 
         Assert.Equal(0, exitCode);
         var consoleText = output.ToString();
-        Assert.Contains("[1] Adopt Alternative #1", consoleText);
+        Assert.Contains("❯ [1] Copy full outcome from table (Simple Text)", consoleText);
+        Assert.Contains("[2] Select & Copy a field", consoleText);
+        Assert.Contains("[3] More options", consoleText);
+        Assert.Contains("[4/5 Review Decision — More Options]", consoleText);
         Assert.Contains("❯ [A] Accept & Save", consoleText);
+        Assert.Contains("[1] Adopt Alternative #1", consoleText);
         Assert.Contains("✓ Adopted Alternative #2 (User Value / Story): 'Align Stakeholder Criteria for Geocaching 2026 Hiding Movie Theme'", consoleText);
 
         var adoptedFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
@@ -1812,6 +1817,53 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("GEMINI_API_KEY not configured; showing curated Google Gemini recommendations.", liveMissingText);
         Assert.Contains("Recommended Models (gemini):", liveMissingText);
         Assert.DoesNotContain("Enter your Gemini API key to proceed", liveMissingText);
+    }
+
+    [Fact]
+    public void Run_ReviewDecision_SimplifiedMainMenuAndMoreOptionsFlow_CopiesOutcomeFieldAndSavesCleanly()
+    {
+        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        var clipboard = new FakeClipboardService();
+        var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
+
+        // [1] Orchestrator -> [1] Draft -> [2] Type02 -> goal -> skip details
+        // -> [1] Copy full outcome (Simple Text) -> [2] Select & Copy field -> title -> [0] back to Review Decision
+        // -> [3] More options -> [0] back to Review Decision -> [3] More options -> [A] Accept & Save -> [0] -> [0] Exit
+        using var input = new StringReader(
+            "1\n1\n" +
+            "2\n" +
+            "Streamline Post Outcome UX\n" +
+            "\n" +
+            "1\n" +
+            "2\ntitle\n0\n" +
+            "3\n0\n" +
+            "3\na\n" +
+            "0\n0\n");
+        using var output = new StringWriter();
+        var options = new WorkflowOptions(
+            InputFilePath: dirs.InputDirectory,
+            PromptFilePath: _promptFilePath,
+            WorkspaceRoot: _tempWorkspaceRoot,
+            GeminiLive: false);
+
+        var exitCode = menu.Run(options, input, output);
+
+        Assert.Equal(0, exitCode);
+        var text = output.ToString();
+        Assert.Contains("Outcome (schedule (Type02))", text);
+        Assert.DoesNotContain("Smart Backlog Assistant — Markdown Outcome", text);
+        Assert.DoesNotContain("[Preview / Dry Run]", text);
+        Assert.Contains("[4/5 Review Decision]", text);
+        Assert.Contains("❯ [1] Copy full outcome from table (Simple Text)", text);
+        Assert.Contains("[2] Select & Copy a field", text);
+        Assert.Contains("[3] More options", text);
+        Assert.Contains("Select & Copy a Field or Output Format:", text);
+        Assert.Contains("[4/5 Review Decision — More Options]", text);
+        Assert.Equal(2, clipboard.CopiedPayloads.Count);
+        Assert.StartsWith("Streamline Post Outcome UX\n---\n", clipboard.CopiedPayloads[0]);
+        Assert.Equal("Streamline Post Outcome UX", clipboard.CopiedPayloads[1]);
+        Assert.Single(Directory.GetFiles(dirs.OutputDirectory, "*.md"));
     }
 
     private sealed class StubCopilotSdkGateway(

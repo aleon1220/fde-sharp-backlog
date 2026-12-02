@@ -1875,49 +1875,39 @@ public sealed class CliMenuRunner
                 runWebSearchThisPass = false;
             }
 
-            var lastDecisionKey = "A";
-            while (true)
+            var lastDecisionKey = "1";
+            var lastMoreOptionKey = "A";
+            var regenerateDraft = false;
+            while (!regenerateDraft)
             {
                 color.WriteLine();
-                color.WriteHeader($"[4/5 Review Decision] (Verbosity: {DescriptionFormatter.FormatVerbosityLabel(verbosity)})");
-                var hasAlternatives = latestOutcome?.Alternatives is { Count: > 0 };
-                var (valBadgeFg, valBadgeBg) = color.GetValueBadgeColors();
-                var decisionOptions = new List<HighlightedMenuOption>();
-                if (hasAlternatives)
+                color.WriteHeader("[4/5 Review Decision]");
+                var decisionOptions = new List<HighlightedMenuOption>
                 {
-                    for (var altIdx = 0; altIdx < latestOutcome!.Alternatives!.Count; altIdx++)
-                    {
-                        var alt = latestOutcome.Alternatives[altIdx];
-                        decisionOptions.Add(new HighlightedMenuOption(
-                            (altIdx + 1).ToString(),
-                            $"Adopt Alternative #{altIdx + 1} ({alt.Angle})",
-                            Description: alt.Title));
-                    }
-                }
-
-                decisionOptions.Add(new("A", $"Accept & Save to '{sessionOptions.OutputDirectory}'", "default", ConsoleColor.Black, ConsoleColor.Green, "Save artifacts to workspace", IsSelectedValue: true));
-                decisionOptions.Add(new("N", "Copy Simple Text", null, null, null, "No format: Title / --- / Description"));
-                decisionOptions.Add(new("M", "Copy Markdown to clipboard"));
-                decisionOptions.Add(new("W", "Copy Raw Text (table) to clipboard"));
-                decisionOptions.Add(new("S", "Select & Copy field / Clean Text", null, null, null, "Title, Story, Desc, AC"));
-                decisionOptions.Add(new("V", "Outcome Verbosity", DescriptionFormatter.FormatVerbosityLabel(verbosity), valBadgeFg, valBadgeBg, "Minimalistic / Balanced / Detailed", IsSelectedValue: true));
-                decisionOptions.Add(new("R", "Refine Title / Description with feedback"));
-                decisionOptions.Add(new("T", "Switch format (Type01 / Type02 / Both)", combinedOutput ? "Both" : backlogType, valBadgeFg, valBadgeBg, IsSelectedValue: true));
-                decisionOptions.Add(new("P", "Preview only", null, null, null, "Finish without writing files"));
-                decisionOptions.Add(new("C", "Cancel / Back"));
+                    new(
+                        "1",
+                        "Copy full outcome from table (Simple Text)",
+                        Description: "No format: Title / --- / Description",
+                        IsSelectedValue: true),
+                    new(
+                        "2",
+                        "Select & Copy a field",
+                        Description: "Title, User Story, Description, Acceptance Criteria"),
+                    new(
+                        "3",
+                        "More options",
+                        Description: $"Save to '{sessionOptions.OutputDirectory}', alternatives, refine, verbosity, markdown/raw")
+                };
 
                 var initialDecisionIndex = InteractiveSelector.FindOptionIndexByKey(
                     decisionOptions,
                     lastDecisionKey,
-                    fallbackIndex: hasAlternatives ? latestOutcome!.Alternatives!.Count : 0);
-                var actionPrompt = hasAlternatives
-                    ? $"Choose action (1-{latestOutcome!.Alternatives!.Count}/A/N/M/W/S/V/R/T/P/C, ↑/↓) [A]: "
-                    : "Choose action (A/N/M/W/S/V/R/T/P/C, ↑/↓) [A]: ";
+                    fallbackIndex: 0);
 
                 var action = InteractiveSelector.SelectMenuOptionWithHighlight(
                     decisionOptions,
                     initialDecisionIndex,
-                    actionPrompt,
+                    "Choose action (1-3, ↑/↓, b=back, q=quit) [1]: ",
                     input,
                     color);
                 if (action is null)
@@ -1931,25 +1921,9 @@ public sealed class CliMenuRunner
                     return MenuState.Exit;
                 }
 
-                if (int.TryParse(normalizedAction, out var altChoice) &&
-                    latestOutcome?.Alternatives is { Count: > 0 } availableAlternatives &&
-                    altChoice >= 1 &&
-                    altChoice <= availableAlternatives.Count)
+                if (normalizedAction is "" or "1" or "n" or "simple" or "noformat" or "no-format")
                 {
-                    lastDecisionKey = altChoice.ToString();
-                    var chosenAlt = availableAlternatives[altChoice - 1];
-                    latestOutcome = ApplyAlternativeToOutcome(latestOutcome, chosenAlt, verbosity);
-                    baseFullDescription = latestOutcome.Description;
-                    latestTickets = _workflow.ReformatOutcome(latestOutcome, backlogType, combinedOutput, verbosity);
-                    color.WriteSuccess($"  ✓ Adopted Alternative #{altChoice} ({chosenAlt.Angle}): '{chosenAlt.Title}'");
-                    RenderAndCacheWizardTickets(latestOutcome, latestTickets, combinedOutput, color, verbosity != OutcomeVerbosity.Minimalistic);
-
-                    continue;
-                }
-
-                if (normalizedAction is "n" or "simple" or "noformat" or "no-format")
-                {
-                    lastDecisionKey = "N";
+                    lastDecisionKey = "1";
                     CacheWizardTickets(latestOutcome!, latestTickets!, combinedOutput);
                     MarkdownOutcomeRenderer.CopySimpleUnformattedToClipboard(
                         _clipboardService,
@@ -1960,25 +1934,17 @@ public sealed class CliMenuRunner
                     continue;
                 }
 
-                if (normalizedAction is "m" or "md" or "markdown")
+                if (normalizedAction is "2" or "s" or "select" or "field" or "fields")
                 {
-                    lastDecisionKey = "M";
-                    CopyCurrentOutcomeToClipboard(asMarkdown: true, color);
-                    continue;
-                }
-
-                if (normalizedAction is "w" or "raw" or "text")
-                {
-                    lastDecisionKey = "W";
-                    CopyCurrentOutcomeToClipboard(asMarkdown: false, color);
-                    continue;
-                }
-
-                if (normalizedAction is "s" or "select")
-                {
-                    lastDecisionKey = "S";
+                    lastDecisionKey = "2";
                     CacheWizardTickets(latestOutcome!, latestTickets!, combinedOutput);
-                    var selectResult = PromptCopyFormatLoop(input, color, returnState: MenuState.Main, allowWizardPromotion: false);
+                    var selectResult = PromptCopyFormatLoop(
+                        input,
+                        color,
+                        returnState: MenuState.Main,
+                        allowWizardPromotion: false,
+                        initialHighlightId: "title",
+                        headerTitle: "Select & Copy a Field or Output Format:");
                     if (selectResult == MenuState.Exit)
                     {
                         return MenuState.Exit;
@@ -1987,148 +1953,365 @@ public sealed class CliMenuRunner
                     continue;
                 }
 
-                if (normalizedAction is "v" or "verbosity" or "min" or "minimal" or "minimalistic" or "bal" or "balanced" or "det" or "detailed")
+                if (normalizedAction is "3" or "o" or "more" or "options")
                 {
-                    lastDecisionKey = "V";
-                    OutcomeVerbosity nextVerbosity;
-                    if (normalizedAction is "v" or "verbosity")
+                    lastDecisionKey = "3";
+                    while (true)
                     {
                         color.WriteLine();
-                        color.WriteSubHeader("Select Outcome Verbosity:");
-                        var vChoice = InteractiveSelector.SelectMenuOptionWithHighlight(
-                            BuildVerbosityOptions(verbosity),
-                            ResolveVerbosityCursorIndex(verbosity),
-                            "Choose verbosity (1-3, ↑/↓): ",
+                        color.WriteSubHeader($"[4/5 Review Decision — More Options] (Verbosity: {DescriptionFormatter.FormatVerbosityLabel(verbosity)})");
+                        var hasAlternatives = latestOutcome?.Alternatives is { Count: > 0 };
+                        var (valBadgeFg, valBadgeBg) = color.GetValueBadgeColors();
+                        var moreOptions = new List<HighlightedMenuOption>
+                        {
+                            new("A", $"Accept & Save to '{sessionOptions.OutputDirectory}'", "default", ConsoleColor.Black, ConsoleColor.Green, "Save artifacts to workspace", IsSelectedValue: true)
+                        };
+                        if (hasAlternatives)
+                        {
+                            for (var altIdx = 0; altIdx < latestOutcome!.Alternatives!.Count; altIdx++)
+                            {
+                                var alt = latestOutcome.Alternatives[altIdx];
+                                moreOptions.Add(new HighlightedMenuOption(
+                                    (altIdx + 1).ToString(),
+                                    $"Adopt Alternative #{altIdx + 1} ({alt.Angle})",
+                                    Description: alt.Title));
+                            }
+                        }
+
+                        moreOptions.Add(new("M", "Copy Markdown to clipboard"));
+                        moreOptions.Add(new("W", "Copy Raw Text (table) to clipboard"));
+                        moreOptions.Add(new("V", "Outcome Verbosity", DescriptionFormatter.FormatVerbosityLabel(verbosity), valBadgeFg, valBadgeBg, "Minimalistic / Balanced / Detailed", IsSelectedValue: true));
+                        moreOptions.Add(new("R", "Refine Title / Description with feedback"));
+                        moreOptions.Add(new("T", "Switch format (Type01 / Type02 / Both)", combinedOutput ? "Both" : backlogType, valBadgeFg, valBadgeBg, IsSelectedValue: true));
+                        moreOptions.Add(new("P", "Preview only", null, null, null, "Finish without writing files"));
+                        moreOptions.Add(new("C", "Cancel / Discard draft"));
+                        moreOptions.Add(new("0", "Back to [4/5 Review Decision]"));
+
+                        var initialMoreIndex = InteractiveSelector.FindOptionIndexByKey(
+                            moreOptions,
+                            lastMoreOptionKey,
+                            fallbackIndex: 0);
+                        var morePrompt = hasAlternatives
+                            ? $"More options (A, 1-{latestOutcome!.Alternatives!.Count}, M/W/V/R/T/P/C, 0=back, ↑/↓) [A]: "
+                            : "More options (A/M/W/V/R/T/P/C, 0=back, ↑/↓) [A]: ";
+
+                        var moreAction = InteractiveSelector.SelectMenuOptionWithHighlight(
+                            moreOptions,
+                            initialMoreIndex,
+                            morePrompt,
                             input,
                             color);
-                        if (vChoice is null)
+                        if (moreAction is null)
                         {
                             return MenuState.Exit;
                         }
 
-                        nextVerbosity = DescriptionFormatter.ResolveVerbosity(vChoice, verbosity);
-                    }
-                    else
-                    {
-                        nextVerbosity = DescriptionFormatter.ResolveVerbosity(normalizedAction, verbosity);
-                    }
-
-                    verbosity = nextVerbosity;
-                    sessionOptions = sessionOptions with { Verbosity = verbosity };
-                    var sourceDesc = baseFullDescription ?? latestOutcome!.Description;
-                    latestOutcome = latestOutcome! with
-                    {
-                        Description = DescriptionFormatter.FormatWithVerbosity(sourceDesc, verbosity)
-                    };
-                    latestTickets = _workflow.ReformatOutcome(latestOutcome, backlogType, combinedOutput, verbosity);
-                    color.WriteSuccess($"  ✓ Outcome verbosity set to {DescriptionFormatter.FormatVerbosityLabel(verbosity)}.");
-                    RenderAndCacheWizardTickets(
-                        latestOutcome,
-                        latestTickets,
-                        combinedOutput,
-                        color,
-                        includeAlternatives: verbosity != OutcomeVerbosity.Minimalistic);
-                    continue;
-                }
-
-                if (normalizedAction is "" or "a" or "accept" or "save")
-                {
-                    if (!string.IsNullOrWhiteSpace(sessionOptions.OutputDirectory))
-                    {
-                        var savedPaths = _workflow.PersistTickets(
-                            latestTickets!,
-                            sessionOptions.OutputDirectory,
-                            currentSettings.JsonFileOut,
-                            output,
-                            sessionOptions.CliTheme);
-                        if (savedPaths.Count > 0)
+                        var normalizedMore = moreAction.Trim().ToLowerInvariant();
+                        if (normalizedMore is "q" or "quit" or "/exit" or "/quit")
                         {
-                            _lastMarkdownDocuments = savedPaths.Select(File.ReadAllText).ToArray();
+                            return MenuState.Exit;
+                        }
+
+                        if (normalizedMore is "0" or "b" or "back" or "/back")
+                        {
+                            break;
+                        }
+
+                        if (int.TryParse(normalizedMore, out var altChoice) &&
+                            latestOutcome?.Alternatives is { Count: > 0 } availableAlternatives &&
+                            altChoice >= 1 &&
+                            altChoice <= availableAlternatives.Count)
+                        {
+                            lastMoreOptionKey = altChoice.ToString();
+                            var chosenAlt = availableAlternatives[altChoice - 1];
+                            latestOutcome = ApplyAlternativeToOutcome(latestOutcome, chosenAlt, verbosity);
+                            baseFullDescription = latestOutcome.Description;
+                            latestTickets = _workflow.ReformatOutcome(latestOutcome, backlogType, combinedOutput, verbosity);
+                            color.WriteSuccess($"  ✓ Adopted Alternative #{altChoice} ({chosenAlt.Angle}): '{chosenAlt.Title}'");
+                            RenderAndCacheWizardTickets(latestOutcome, latestTickets, combinedOutput, color, verbosity == OutcomeVerbosity.Detailed);
+                            continue;
+                        }
+
+                        var handledMore = HandleSecondaryReviewAction(
+                            normalizedMore,
+                            moreAction,
+                            allowEmptyAccept: true,
+                            allowVerbosityInline: true,
+                            ref lastMoreOptionKey,
+                            ref backlogType,
+                            ref combinedOutput,
+                            ref verbosity,
+                            ref baseFullDescription,
+                            ref latestOutcome,
+                            ref latestTickets,
+                            ref previousDraft,
+                            ref refinementFeedback,
+                            preservedWebFindings,
+                            ref sessionOptions,
+                            currentSettings,
+                            input,
+                            output,
+                            color,
+                            returnState,
+                            out var moreNextState,
+                            out var shouldRegenerateFromMore);
+                        if (moreNextState.HasValue)
+                        {
+                            return moreNextState.Value;
+                        }
+
+                        if (shouldRegenerateFromMore)
+                        {
+                            regenerateDraft = true;
+                            break;
+                        }
+
+                        if (!handledMore)
+                        {
+                            color.WriteWarning($"  [!] Unknown option '{moreAction.Trim()}'. Choose A, 1-3, M, W, V, R, T, P, C, or 0.");
                         }
                     }
 
-                    var savedSummary = combinedOutput ? "Type01 and Type02 items" : $"{latestTickets![0].BacklogType} item";
-                    color.WriteSuccess($"[✓] Ready-to-add {savedSummary} '{latestTickets![0].Title}' saved to '{sessionOptions.OutputDirectory}'.");
-                    return returnState;
+                    continue;
                 }
 
-                if (normalizedAction is "p" or "preview")
-                {
-                    var previewSummary = combinedOutput ? "Type01 and Type02 items" : $"{latestTickets![0].BacklogType} item";
-                    color.WriteSuccess($"[Preview] {previewSummary} '{latestTickets![0].Title}' generated. No files written.");
-                    return returnState;
-                }
-
-                if (normalizedAction is "0" or "c" or "cancel" or "b" or "back" or "/back")
+                if (normalizedAction is "0" or "b" or "back" or "/back" or "c" or "cancel")
                 {
                     color.WriteMuted("  Draft cancelled. No files written.");
                     return returnState;
                 }
 
-                if (normalizedAction is "r" or "refine")
+                var handledDirect = HandleSecondaryReviewAction(
+                    normalizedAction,
+                    action,
+                    allowEmptyAccept: false,
+                    allowVerbosityInline: true,
+                    ref lastMoreOptionKey,
+                    ref backlogType,
+                    ref combinedOutput,
+                    ref verbosity,
+                    ref baseFullDescription,
+                    ref latestOutcome,
+                    ref latestTickets,
+                    ref previousDraft,
+                    ref refinementFeedback,
+                    preservedWebFindings,
+                    ref sessionOptions,
+                    currentSettings,
+                    input,
+                    output,
+                    color,
+                    returnState,
+                    out var directNextState,
+                    out var shouldRegenerateDirect);
+                if (directNextState.HasValue)
                 {
-                    lastDecisionKey = "R";
-                    color.WriteColored("What info should be added, changed, or emphasized? ", ConsoleColor.Yellow);
-                    var feedback = input.ReadLine();
-                    if (feedback is null)
-                    {
-                        return MenuState.Exit;
-                    }
+                    return directNextState.Value;
+                }
 
-                    if (string.IsNullOrWhiteSpace(feedback))
-                    {
-                        color.WriteWarning("  [!] Refinement instructions cannot be empty.");
-                        continue;
-                    }
-
-                    previousDraft = AsIsV1Workflow.FormatOutcomeContext(latestOutcome!, preservedWebFindings);
-                    refinementFeedback = feedback.Trim();
+                if (shouldRegenerateDirect)
+                {
+                    regenerateDraft = true;
                     break;
                 }
 
-                if (normalizedAction is "t" or "type")
+                if (!handledDirect)
                 {
-                    lastDecisionKey = "T";
-                    color.WriteLine();
-                    color.WriteSubHeader("Switch Backlog Format:");
-                    var formatOptions = new List<HighlightedMenuOption>
-                    {
-                        BuildSelectableValueOption("1", "Type01 Complete User Story", "User story + Given/When/Then scenarios", !combinedOutput && !backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase)),
-                        BuildSelectableValueOption("2", "Type02 Schedule Item", "Concise Title + Objective/Checklist description", !combinedOutput && backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase)),
-                        BuildSelectableValueOption("3", "Both (Type01 + Type02)", "Generate both story and schedule outputs", combinedOutput)
-                    };
-                    var currentFmtIdx = combinedOutput ? 2 : backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-                    var switchChoice = InteractiveSelector.SelectMenuOptionWithHighlight(
-                        formatOptions,
-                        currentFmtIdx,
-                        "Switch format (1-3, ↑/↓): ",
-                        input,
-                        color);
-                    if (switchChoice is null)
-                    {
-                        return MenuState.Exit;
-                    }
-
-                    (backlogType, combinedOutput) = ParseGuidedFormatChoice(switchChoice);
-                    var needsScenarioGeneration = !backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase) &&
-                                                  latestOutcome!.Scenarios.Count == 0;
-
-                    if (needsScenarioGeneration)
-                    {
-                        previousDraft = AsIsV1Workflow.FormatOutcomeContext(latestOutcome!, preservedWebFindings);
-                        refinementFeedback = "Convert this draft into Type 01 format with a clear User Story and observable Given/When/Then scenarios while keeping the verified Title and Description.";
-                        break;
-                    }
-
-                    latestTickets = _workflow.ReformatOutcome(latestOutcome!, backlogType, combinedOutput, verbosity);
-                    RenderAndCacheWizardTickets(latestOutcome!, latestTickets, combinedOutput, color, verbosity != OutcomeVerbosity.Minimalistic);
-
-                    continue;
+                    color.WriteWarning($"  [!] Unknown decision '{action.Trim()}'. Choose 1-3, b=back, or q=quit.");
                 }
-
-                color.WriteWarning($"  [!] Unknown decision '{action.Trim()}'. Choose 1-3, A, N, M, W, S, V, R, T, P, or C.");
             }
         }
+    }
+
+    private bool HandleSecondaryReviewAction(
+        string normalizedAction,
+        string rawAction,
+        bool allowEmptyAccept,
+        bool allowVerbosityInline,
+        ref string lastOptionKey,
+        ref string backlogType,
+        ref bool combinedOutput,
+        ref OutcomeVerbosity verbosity,
+        ref string? baseFullDescription,
+        ref ProcessedOutcome? latestOutcome,
+        ref IReadOnlyList<JiraBacklogTicket>? latestTickets,
+        ref string? previousDraft,
+        ref string? refinementFeedback,
+        string? preservedWebFindings,
+        ref WorkflowOptions sessionOptions,
+        CliSettings currentSettings,
+        TextReader input,
+        TextWriter output,
+        ConsoleColorWriter color,
+        MenuState returnState,
+        out MenuState? completedState,
+        out bool shouldRegenerate)
+    {
+        completedState = null;
+        shouldRegenerate = false;
+
+        if (normalizedAction is "m" or "md" or "markdown")
+        {
+            lastOptionKey = "M";
+            CopyCurrentOutcomeToClipboard(asMarkdown: true, color);
+            return true;
+        }
+
+        if (normalizedAction is "w" or "raw" or "text")
+        {
+            lastOptionKey = "W";
+            CopyCurrentOutcomeToClipboard(asMarkdown: false, color);
+            return true;
+        }
+
+        if (normalizedAction is "v" or "verbosity" ||
+            (allowVerbosityInline && normalizedAction is "min" or "minimal" or "minimalistic" or "bal" or "balanced" or "det" or "detailed"))
+        {
+            lastOptionKey = "V";
+            OutcomeVerbosity nextVerbosity;
+            if (normalizedAction is "v" or "verbosity")
+            {
+                color.WriteLine();
+                color.WriteSubHeader("Select Outcome Verbosity:");
+                var vChoice = InteractiveSelector.SelectMenuOptionWithHighlight(
+                    BuildVerbosityOptions(verbosity),
+                    ResolveVerbosityCursorIndex(verbosity),
+                    "Choose verbosity (1-3, ↑/↓): ",
+                    input,
+                    color);
+                if (vChoice is null)
+                {
+                    completedState = MenuState.Exit;
+                    return true;
+                }
+
+                nextVerbosity = DescriptionFormatter.ResolveVerbosity(vChoice, verbosity);
+            }
+            else
+            {
+                nextVerbosity = DescriptionFormatter.ResolveVerbosity(normalizedAction, verbosity);
+            }
+
+            verbosity = nextVerbosity;
+            sessionOptions = sessionOptions with { Verbosity = verbosity };
+            var sourceDesc = baseFullDescription ?? latestOutcome!.Description;
+            latestOutcome = latestOutcome! with
+            {
+                Description = DescriptionFormatter.FormatWithVerbosity(sourceDesc, verbosity)
+            };
+            latestTickets = _workflow.ReformatOutcome(latestOutcome, backlogType, combinedOutput, verbosity);
+            color.WriteSuccess($"  ✓ Outcome verbosity set to {DescriptionFormatter.FormatVerbosityLabel(verbosity)}.");
+            RenderAndCacheWizardTickets(
+                latestOutcome,
+                latestTickets,
+                combinedOutput,
+                color,
+                includeAlternatives: verbosity == OutcomeVerbosity.Detailed);
+            return true;
+        }
+
+        if ((allowEmptyAccept && normalizedAction == "") || normalizedAction is "a" or "accept" or "save")
+        {
+            if (!string.IsNullOrWhiteSpace(sessionOptions.OutputDirectory))
+            {
+                var savedPaths = _workflow.PersistTickets(
+                    latestTickets!,
+                    sessionOptions.OutputDirectory,
+                    currentSettings.JsonFileOut,
+                    output,
+                    sessionOptions.CliTheme);
+                if (savedPaths.Count > 0)
+                {
+                    _lastMarkdownDocuments = savedPaths.Select(File.ReadAllText).ToArray();
+                }
+            }
+
+            var savedSummary = combinedOutput ? "Type01 and Type02 items" : $"{latestTickets![0].BacklogType} item";
+            color.WriteSuccess($"[✓] Ready-to-add {savedSummary} '{latestTickets![0].Title}' saved to '{sessionOptions.OutputDirectory}'.");
+            completedState = returnState;
+            return true;
+        }
+
+        if (normalizedAction is "p" or "preview")
+        {
+            var previewSummary = combinedOutput ? "Type01 and Type02 items" : $"{latestTickets![0].BacklogType} item";
+            color.WriteSuccess($"[Preview] {previewSummary} '{latestTickets![0].Title}' generated. No files written.");
+            completedState = returnState;
+            return true;
+        }
+
+        if (normalizedAction is "c" or "cancel")
+        {
+            color.WriteMuted("  Draft cancelled. No files written.");
+            completedState = returnState;
+            return true;
+        }
+
+        if (normalizedAction is "r" or "refine")
+        {
+            lastOptionKey = "R";
+            color.WriteColored("What info should be added, changed, or emphasized? ", ConsoleColor.Yellow);
+            var feedback = input.ReadLine();
+            if (feedback is null)
+            {
+                completedState = MenuState.Exit;
+                return true;
+            }
+
+            if (string.IsNullOrWhiteSpace(feedback))
+            {
+                color.WriteWarning("  [!] Refinement instructions cannot be empty.");
+                return true;
+            }
+
+            previousDraft = AsIsV1Workflow.FormatOutcomeContext(latestOutcome!, preservedWebFindings);
+            refinementFeedback = feedback.Trim();
+            shouldRegenerate = true;
+            return true;
+        }
+
+        if (normalizedAction is "t" or "type")
+        {
+            lastOptionKey = "T";
+            color.WriteLine();
+            color.WriteSubHeader("Switch Backlog Format:");
+            var formatOptions = new List<HighlightedMenuOption>
+            {
+                BuildSelectableValueOption("1", "Type01 Complete User Story", "User story + Given/When/Then scenarios", !combinedOutput && !backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase)),
+                BuildSelectableValueOption("2", "Type02 Schedule Item", "Concise Title + Objective/Checklist description", !combinedOutput && backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase)),
+                BuildSelectableValueOption("3", "Both (Type01 + Type02)", "Generate both story and schedule outputs", combinedOutput)
+            };
+            var currentFmtIdx = combinedOutput ? 2 : backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            var switchChoice = InteractiveSelector.SelectMenuOptionWithHighlight(
+                formatOptions,
+                currentFmtIdx,
+                "Switch format (1-3, ↑/↓): ",
+                input,
+                color);
+            if (switchChoice is null)
+            {
+                completedState = MenuState.Exit;
+                return true;
+            }
+
+            (backlogType, combinedOutput) = ParseGuidedFormatChoice(switchChoice);
+            var needsScenarioGeneration = !backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase) &&
+                                          latestOutcome!.Scenarios.Count == 0;
+
+            if (needsScenarioGeneration)
+            {
+                previousDraft = AsIsV1Workflow.FormatOutcomeContext(latestOutcome!, preservedWebFindings);
+                refinementFeedback = "Convert this draft into Type 01 format with a clear User Story and observable Given/When/Then scenarios while keeping the verified Title and Description.";
+                shouldRegenerate = true;
+                return true;
+            }
+
+            latestTickets = _workflow.ReformatOutcome(latestOutcome!, backlogType, combinedOutput, verbosity);
+            RenderAndCacheWizardTickets(latestOutcome!, latestTickets, combinedOutput, color, verbosity == OutcomeVerbosity.Detailed);
+            return true;
+        }
+
+        return false;
     }
 
     private static ProcessedOutcome ApplyAlternativeToOutcome(
@@ -5067,7 +5250,8 @@ public sealed class CliMenuRunner
                         _lastMarkdownDocuments,
                         _lastSupplementalUserStory,
                         _lastSupplementalDescription,
-                        includeAlternatives: openInOrchestratorReview || sessionOptions.ShowAlternatives);
+                        includeAlternatives: openInOrchestratorReview || sessionOptions.ShowAlternatives,
+                        simplified: true);
                 }
                 else
                 {
@@ -5274,7 +5458,8 @@ public sealed class CliMenuRunner
                 _lastMarkdownDocuments,
                 _lastSupplementalUserStory,
                 _lastSupplementalDescription,
-                includeAlternatives: showAlts || sessionOptions.ShowAlternatives);
+                includeAlternatives: showAlts || sessionOptions.ShowAlternatives,
+                simplified: true);
             color.WriteMuted("  Tip: Run '/copy simple', '/copy raw', '/copy md', '/copy clean', or '/copy <field>' to copy.");
             return;
         }
@@ -5448,19 +5633,23 @@ public sealed class CliMenuRunner
         TextReader input,
         ConsoleColorWriter color,
         MenuState returnState = MenuState.Main,
-        bool allowWizardPromotion = false)
+        bool allowWizardPromotion = false,
+        string? initialHighlightId = null,
+        string? headerTitle = null)
     {
         var allItems = MarkdownOutcomeRenderer.ExtractSelectableItems(
             _lastMarkdownDocuments,
             _lastSupplementalUserStory,
             _lastSupplementalDescription);
         var currentItems = allItems;
-        var highlightedKey = "1";
+        var highlightedKey = !string.IsNullOrWhiteSpace(initialHighlightId)
+            ? allItems.FirstOrDefault(i => i.Id.Equals(initialHighlightId, StringComparison.OrdinalIgnoreCase))?.NumberKey ?? "1"
+            : "1";
 
         while (true)
         {
             color.WriteLine();
-            color.WriteSubHeader("Selectable Output Formats & Jira Fields:");
+            color.WriteSubHeader(headerTitle ?? "Selectable Output Formats & Jira Fields:");
             var copyOptions = new List<HighlightedMenuOption>(currentItems.Count + 2);
             foreach (var item in currentItems)
             {
@@ -5549,7 +5738,8 @@ public sealed class CliMenuRunner
         MarkdownOutcomeRenderer.WriteOutcomeTable(
             color,
             _lastMarkdownDocuments,
-            includeAlternatives: includeAlternatives);
+            includeAlternatives: includeAlternatives,
+            simplified: true);
     }
 
     private void CacheWizardTickets(
@@ -5576,7 +5766,8 @@ public sealed class CliMenuRunner
             _lastMarkdownDocuments,
             _lastSupplementalUserStory,
             _lastSupplementalDescription,
-            includeAlternatives: includeAlternatives);
+            includeAlternatives: includeAlternatives,
+            simplified: true);
     }
 
     private void CopyCurrentOutcomeToClipboard(bool asMarkdown, ConsoleColorWriter color) =>

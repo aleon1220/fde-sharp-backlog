@@ -229,7 +229,8 @@ public static class MarkdownOutcomeRenderer
         IReadOnlyList<string> markdownDocuments,
         string? supplementalUserStory = null,
         string? supplementalDescription = null,
-        bool includeAlternatives = true)
+        bool includeAlternatives = true,
+        bool omitStageRow = false)
     {
         ArgumentNullException.ThrowIfNull(markdownDocuments);
 
@@ -239,7 +240,7 @@ public static class MarkdownOutcomeRenderer
         var addedSupplementalDescription = false;
         var parsedDocs = markdownDocuments.Select(ParseMarkdown).ToArray();
 
-        if (parsedDocs.Length > 1)
+        if (!omitStageRow && parsedDocs.Length > 1)
         {
             var combinedStages = parsedDocs
                 .Select(p => p.StageLabel)
@@ -257,7 +258,7 @@ public static class MarkdownOutcomeRenderer
             var parsed = parsedDocs[docIndex];
             var isFirstDoc = docIndex == 0;
 
-            if (parsedDocs.Length == 1 && !string.IsNullOrWhiteSpace(parsed.StageLabel))
+            if (!omitStageRow && parsedDocs.Length == 1 && !string.IsNullOrWhiteSpace(parsed.StageLabel))
             {
                 rows.Add(new OutcomeTableRow("Stage / Type", parsed.StageLabel, OverrideTextColor: ConsoleColor.Green));
             }
@@ -345,24 +346,46 @@ public static class MarkdownOutcomeRenderer
         string? supplementalDescription = null,
         string tableTitle = "Smart Backlog Assistant — Markdown Outcome",
         bool includeAlternatives = true,
-        AiProviderType? provider = null)
+        AiProviderType? provider = null,
+        bool simplified = false)
     {
         ArgumentNullException.ThrowIfNull(color);
         ArgumentNullException.ThrowIfNull(markdownDocuments);
 
-        var rows = BuildTableRows(markdownDocuments, supplementalUserStory, supplementalDescription, includeAlternatives);
+        var rows = BuildTableRows(
+            markdownDocuments,
+            supplementalUserStory,
+            supplementalDescription,
+            includeAlternatives,
+            omitStageRow: simplified);
         if (rows.Count == 0)
         {
             return;
         }
 
+        using var _ = color.BeginBatch();
+
+        var effectiveTitle = tableTitle;
+        if (simplified && string.Equals(tableTitle, "Smart Backlog Assistant — Markdown Outcome", StringComparison.Ordinal))
+        {
+            var stages = markdownDocuments
+                .Select(ParseMarkdown)
+                .Select(p => p.StageLabel)
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            effectiveTitle = stages.Length > 0
+                ? $"Outcome ({string.Join(" + ", stages)})"
+                : "Outcome";
+        }
+
         var col1Width = Math.Clamp(
-            Math.Max("Section".Length, rows.Max(r => r.Section.Length)),
+            Math.Max(simplified ? 5 : "Section".Length, rows.Max(r => r.Section.Length)),
             12,
             16);
         var wrapCol2Width = ResolveColumn2Width(color.InnerWriter, col1Width);
         var preparedRows = new List<(OutcomeTableRow Row, IReadOnlyList<string> WrappedLines)>(rows.Count);
-        var maxCol2LineLength = "Markdown Content".Length;
+        var maxCol2LineLength = simplified ? 24 : "Markdown Content".Length;
 
         foreach (var row in rows)
         {
@@ -389,21 +412,25 @@ public static class MarkdownOutcomeRenderer
 
         color.WriteLine();
         color.WriteHorizontalRule(ruleWidth);
-        color.WriteHeader(tableTitle);
-        if (provider is { } activeProvider)
+        color.WriteHeader(effectiveTitle);
+        if (!simplified && provider is { } activeProvider)
         {
             color.WriteColored("  Provider Badge: ", ConsoleColor.DarkGray);
             ProviderBadgeService.WriteBadge(color, activeProvider, includeDisplayName: true);
             color.WriteLine();
         }
+
         color.WriteLineColored(topBorder, borderColor);
 
-        color.WriteColored("│ ", borderColor);
-        color.WriteColored("Section".PadRight(col1Width), ConsoleColor.White);
-        color.WriteColored(" │ ", borderColor);
-        color.WriteColored("Markdown Content".PadRight(col2Width), ConsoleColor.White);
-        color.WriteLineColored(" │", borderColor);
-        color.WriteLineColored(midBorder, borderColor);
+        if (!simplified)
+        {
+            color.WriteColored("│ ", borderColor);
+            color.WriteColored("Section".PadRight(col1Width), ConsoleColor.White);
+            color.WriteColored(" │ ", borderColor);
+            color.WriteColored("Markdown Content".PadRight(col2Width), ConsoleColor.White);
+            color.WriteLineColored(" │", borderColor);
+            color.WriteLineColored(midBorder, borderColor);
+        }
 
         var firstRow = true;
         foreach (var (row, lines) in preparedRows)
