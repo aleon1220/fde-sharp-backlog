@@ -4852,16 +4852,46 @@ public sealed class CliMenuRunner
             return;
         }
 
-        var secret = _secretProvider.ResolveOrPrompt(sessionOptions.ApiKey, input, color.InnerWriter);
-        var models = TerminalUx.RunWithSpinner(
-            "Querying Gemini models...",
-            () => _workflow.ListGeminiModels(secret.ApiKey!),
-            color);
-        color.WriteHeader("Available Gemini Models (generateContent):");
-        foreach (var model in models)
+        var secret = _secretProvider.Resolve(sessionOptions.ApiKey);
+        if (secret.IsConfigured && sessionOptions.GeminiLive != false)
         {
-            color.WriteLine($"  • {model.ModelId,-28} {model.DisplayName}");
+            try
+            {
+                var models = TerminalUx.RunWithSpinner(
+                    "Querying Gemini models...",
+                    () => _workflow.ListGeminiModels(secret.ApiKey!),
+                    color);
+                if (models.Count > 0)
+                {
+                    color.WriteHeader("Available Gemini Models (generateContent):");
+                    foreach (var model in models)
+                    {
+                        color.WriteLine($"  • {model.ModelId,-28} {model.DisplayName}");
+                    }
+
+                    return;
+                }
+
+                color.WriteWarning("  [i] Gemini API returned no models; showing curated recommendations.");
+            }
+            catch (Exception ex)
+            {
+                var safeMsg = _secretRedactor.Redact(SecretRedactor.RedactPatterns(ex.Message));
+                color.WriteWarning($"  [!] Could not query live Gemini models ({safeMsg}); showing curated recommendations.");
+            }
         }
+        else if (sessionOptions.GeminiLive == false)
+        {
+            color.WriteMuted("  Offline mode (--offline) active; showing curated Google Gemini recommendations.");
+        }
+        else
+        {
+            color.WriteWarning($"  [i] {GeminiSecretProvider.PrimaryEnvVar} not configured; showing curated Google Gemini recommendations.");
+        }
+
+        color.WriteHeader("Recommended Models (gemini):");
+        WriteModelRecommendations(color, ModelCatalogService.GetRecommendations(provider));
+        color.WriteMuted($"  Official Docs: {ModelCatalogService.GetOfficialDocsUrl(provider)}");
     }
 
     private void CacheResolvedWorkflowOptions(

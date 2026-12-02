@@ -1770,6 +1770,50 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.DoesNotContain(azureSecret, text);
     }
 
+    [Fact]
+    public void Run_ModelsSlashCommandWithGemini_OfflineAndMissingKey_ShowsRecommendationsWithoutPrompting()
+    {
+        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        Directory.CreateDirectory(dirs.InputDirectory);
+        Directory.CreateDirectory(dirs.OutputDirectory);
+
+        var envStore = new SessionEnvironmentStore(externalReader: _ => null);
+        var secretProvider = new GeminiSecretProvider(
+            environmentReader: envStore.Read,
+            environmentWriter: envStore.WriteProcess);
+        var runner = CreateMenuRunner(
+            workspaceService,
+            environmentReader: envStore.Read,
+            secretProvider: secretProvider);
+
+        using var offlineInput = new StringReader("/models\n0\n");
+        using var offlineOutput = new StringWriter();
+        var offlineExit = runner.Run(
+            new WorkflowOptions(dirs.InputDirectory, _promptFilePath, WorkspaceRoot: _tempWorkspaceRoot, GeminiLive: false),
+            offlineInput,
+            offlineOutput);
+
+        Assert.Equal(0, offlineExit);
+        var offlineText = offlineOutput.ToString();
+        Assert.Contains("Offline mode (--offline) active; showing curated Google Gemini recommendations.", offlineText);
+        Assert.Contains("Recommended Models (gemini):", offlineText);
+        Assert.DoesNotContain("Enter your Gemini API key to proceed", offlineText);
+
+        using var liveMissingInput = new StringReader("/models\n0\n");
+        using var liveMissingOutput = new StringWriter();
+        var liveMissingExit = runner.Run(
+            new WorkflowOptions(dirs.InputDirectory, _promptFilePath, WorkspaceRoot: _tempWorkspaceRoot, GeminiLive: true),
+            liveMissingInput,
+            liveMissingOutput);
+
+        Assert.Equal(0, liveMissingExit);
+        var liveMissingText = liveMissingOutput.ToString();
+        Assert.Contains("GEMINI_API_KEY not configured; showing curated Google Gemini recommendations.", liveMissingText);
+        Assert.Contains("Recommended Models (gemini):", liveMissingText);
+        Assert.DoesNotContain("Enter your Gemini API key to proceed", liveMissingText);
+    }
+
     private sealed class StubCopilotSdkGateway(
         bool runtimeAvailable,
         IReadOnlyList<CopilotModelDescriptor> models) : ICopilotSdkGateway

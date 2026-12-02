@@ -254,53 +254,57 @@ public static class InteractiveSelector
 
         if (!canUseKeyboard)
         {
-            for (var i = 0; i < options.Count; i++)
+            using (color.BeginBatch())
             {
-                color.WriteSelectableMenuRow(options[i], isCursorHighlighted: i == selectedIndex);
+                for (var i = 0; i < options.Count; i++)
+                {
+                    color.WriteSelectableMenuRow(options[i], isCursorHighlighted: i == selectedIndex);
+                }
+
+                color.WriteHorizontalRule(ruleWidth);
+                color.WriteColored(promptText, color.GetOptionKeyColor());
             }
 
-            color.WriteHorizontalRule(ruleWidth);
-            color.WriteColored(promptText, color.GetOptionKeyColor());
             var entered = input.ReadLine();
-            color.WriteLine();
-            color.WriteHorizontalRule(ruleWidth);
+            using (color.BeginBatch())
+            {
+                color.WriteLine();
+                color.WriteHorizontalRule(ruleWidth);
+            }
+
             return entered;
         }
 
-        var maxWidth = 100;
-        try
-        {
-            if (Console.WindowWidth > 20)
-            {
-                maxWidth = Console.WindowWidth - 1;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
-        {
-        }
-
+        var windowWidth = color.GetCachedOrCurrentWindowWidth();
+        var maxWidth = windowWidth > 20 ? windowWidth - 1 : 100;
+        var wrapWidth = Math.Max(1, windowWidth > 0 ? windowWidth : 100);
         var barWidth = Math.Min(maxWidth, Math.Max(minBarWidth, options.Max(o => o.EstimateLength()) + 2));
         var promptRuleWidth = Math.Min(maxWidth, Math.Max(barWidth, ruleWidth));
 
-        for (var i = 0; i < options.Count; i++)
+        using (color.BeginBatch())
         {
-            color.WriteSelectableMenuRow(options[i], i == selectedIndex, barWidth, maxWidth);
+            for (var i = 0; i < options.Count; i++)
+            {
+                color.WriteSelectableMenuRow(options[i], i == selectedIndex, barWidth, maxWidth);
+            }
+
+            color.WriteHorizontalRule(promptRuleWidth);
+            color.WriteColored(promptText, color.GetOptionKeyColor());
+            color.WriteLine();
+            color.WriteHorizontalRule(promptRuleWidth);
         }
 
-        color.WriteHorizontalRule(promptRuleWidth);
-        color.WriteColored(promptText, color.GetOptionKeyColor());
-
+        int allocatedPromptRows = Math.Max(1, (promptText.Length + wrapWidth) / wrapWidth);
         int topRow;
+        int promptRow;
         int afterBottomTop;
         try
         {
-            var (promptLeft, _) = Console.GetCursorPosition();
-            color.WriteLine();
-            color.WriteHorizontalRule(promptRuleWidth);
             (_, afterBottomTop) = Console.GetCursorPosition();
-            var promptRow = Math.Max(0, afterBottomTop - 2);
-            topRow = Math.Max(0, afterBottomTop - 3 - options.Count);
-            Console.SetCursorPosition(promptLeft, promptRow);
+            topRow = Math.Max(0, afterBottomTop - 2 - options.Count - allocatedPromptRows);
+            promptRow = topRow + options.Count + 1;
+            var (initCol, initRow) = ComputePromptCursorCoords(promptRow, promptText.Length, wrapWidth);
+            Console.SetCursorPosition(initCol, initRow);
         }
         catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
         {
@@ -308,7 +312,8 @@ public static class InteractiveSelector
         }
 
         var buffer = new StringBuilder();
-        var previousPromptLength = promptText.Length;
+        var cursorIndex = 0;
+        var previousRenderedPromptLen = promptText.Length;
 
         while (true)
         {
@@ -327,11 +332,17 @@ public static class InteractiveSelector
                 return buffer.Length > 0 ? buffer.ToString() : options[selectedIndex].Key;
             }
 
+            var prevSelectedIndex = selectedIndex;
+            var bufferChanged = false;
+            var cursorMoved = false;
+
             if (key.Key == ConsoleKey.Escape)
             {
                 if (buffer.Length > 0)
                 {
                     buffer.Clear();
+                    cursorIndex = 0;
+                    bufferChanged = true;
                 }
                 else
                 {
@@ -350,18 +361,94 @@ public static class InteractiveSelector
             else if (key.Key == ConsoleKey.UpArrow)
             {
                 selectedIndex = (selectedIndex - 1 + options.Count) % options.Count;
-                buffer.Clear();
+                if (buffer.Length > 0)
+                {
+                    buffer.Clear();
+                    cursorIndex = 0;
+                    bufferChanged = true;
+                }
             }
             else if (key.Key == ConsoleKey.DownArrow)
             {
                 selectedIndex = (selectedIndex + 1) % options.Count;
-                buffer.Clear();
+                if (buffer.Length > 0)
+                {
+                    buffer.Clear();
+                    cursorIndex = 0;
+                    bufferChanged = true;
+                }
             }
-            else if (key.Key == ConsoleKey.Backspace)
+            else if (key.Key == ConsoleKey.LeftArrow)
+            {
+                if (cursorIndex > 0)
+                {
+                    cursorIndex--;
+                    cursorMoved = true;
+                }
+            }
+            else if (key.Key == ConsoleKey.RightArrow)
+            {
+                if (cursorIndex < buffer.Length)
+                {
+                    cursorIndex++;
+                    cursorMoved = true;
+                }
+            }
+            else if (key.Key == ConsoleKey.Home ||
+                     (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.A))
+            {
+                if (cursorIndex != 0)
+                {
+                    cursorIndex = 0;
+                    cursorMoved = true;
+                }
+            }
+            else if (key.Key == ConsoleKey.End ||
+                     (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.E))
+            {
+                if (cursorIndex != buffer.Length)
+                {
+                    cursorIndex = buffer.Length;
+                    cursorMoved = true;
+                }
+            }
+            else if (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.U)
             {
                 if (buffer.Length > 0)
                 {
-                    buffer.Length--;
+                    buffer.Clear();
+                    cursorIndex = 0;
+                    bufferChanged = true;
+                }
+            }
+            else if (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.K)
+            {
+                if (cursorIndex < buffer.Length)
+                {
+                    buffer.Remove(cursorIndex, buffer.Length - cursorIndex);
+                    bufferChanged = true;
+                }
+            }
+            else if (key.Key == ConsoleKey.Backspace)
+            {
+                if (cursorIndex > 0)
+                {
+                    buffer.Remove(cursorIndex - 1, 1);
+                    cursorIndex--;
+                    bufferChanged = true;
+                    var matchedIdx = FindMatchingOptionIndex(options, buffer.ToString());
+                    if (matchedIdx >= 0)
+                    {
+                        selectedIndex = matchedIdx;
+                    }
+                }
+            }
+            else if (key.Key == ConsoleKey.Delete)
+            {
+                if (cursorIndex < buffer.Length)
+                {
+                    buffer.Remove(cursorIndex, 1);
+                    bufferChanged = true;
                     var matchedIdx = FindMatchingOptionIndex(options, buffer.ToString());
                     if (matchedIdx >= 0)
                     {
@@ -371,7 +458,17 @@ public static class InteractiveSelector
             }
             else if (!char.IsControl(key.KeyChar))
             {
-                buffer.Append(key.KeyChar);
+                if (cursorIndex == buffer.Length)
+                {
+                    buffer.Append(key.KeyChar);
+                }
+                else
+                {
+                    buffer.Insert(cursorIndex, key.KeyChar);
+                }
+
+                cursorIndex++;
+                bufferChanged = true;
                 var matchedIdx = FindMatchingOptionIndex(options, buffer.ToString());
                 if (matchedIdx >= 0)
                 {
@@ -379,36 +476,87 @@ public static class InteractiveSelector
                 }
             }
 
+            var selectionChanged = selectedIndex != prevSelectedIndex;
+            if (!selectionChanged && !bufferChanged && !cursorMoved)
+            {
+                continue;
+            }
+
             try
             {
-                Console.SetCursorPosition(0, topRow);
-                for (var i = 0; i < options.Count; i++)
+                if (selectionChanged)
                 {
-                    color.WriteSelectableMenuRow(options[i], i == selectedIndex, barWidth, maxWidth);
+                    Console.SetCursorPosition(0, topRow + prevSelectedIndex);
+                    color.WriteSelectableMenuRow(options[prevSelectedIndex], false, barWidth, maxWidth);
+                    Console.SetCursorPosition(0, topRow + selectedIndex);
+                    color.WriteSelectableMenuRow(options[selectedIndex], true, barWidth, maxWidth);
                 }
 
-                color.WriteHorizontalRule(promptRuleWidth);
-                var currentPromptText = $"{promptText}{buffer}";
-                color.WriteColored(promptText, color.GetOptionKeyColor());
-                color.Write(buffer.ToString());
-                var (endLeft, _) = Console.GetCursorPosition();
-                var clearTrailing = Math.Max(0, previousPromptLength - currentPromptText.Length);
-                if (clearTrailing > 0)
+                if (bufferChanged)
                 {
-                    color.Write(new string(' ', clearTrailing));
+                    var bufferText = buffer.ToString();
+                    var currentTotalLen = promptText.Length + bufferText.Length;
+                    var neededPromptRows = Math.Max(1, (currentTotalLen + wrapWidth) / wrapWidth);
+                    var clearTrailing = Math.Max(0, previousRenderedPromptLen - currentTotalLen);
+
+                    if (neededPromptRows == allocatedPromptRows)
+                    {
+                        Console.SetCursorPosition(0, promptRow);
+                        using (color.BeginBatch())
+                        {
+                            color.WriteColored(promptText, color.GetOptionKeyColor());
+                            color.Write(bufferText);
+                            if (clearTrailing > 0)
+                            {
+                                color.Write(new string(' ', clearTrailing));
+                            }
+                        }
+                    }
+                    else
+                    {
+                        Console.SetCursorPosition(0, promptRow);
+                        var staleTailRows = Math.Max(0, allocatedPromptRows - neededPromptRows);
+                        using (color.BeginBatch())
+                        {
+                            color.WriteColored(promptText, color.GetOptionKeyColor());
+                            color.Write(bufferText);
+                            if (currentTotalLen > 0 && currentTotalLen % wrapWidth == 0)
+                            {
+                                color.Write(" ");
+                            }
+
+                            color.WriteLine();
+                            color.WriteHorizontalRule(promptRuleWidth);
+                            for (var extra = 0; extra < staleTailRows; extra++)
+                            {
+                                color.WriteLine(new string(' ', Math.Min(maxWidth, promptRuleWidth)));
+                            }
+                        }
+
+                        (_, var cursorAfterRedraw) = Console.GetCursorPosition();
+                        afterBottomTop = Math.Max(0, cursorAfterRedraw - staleTailRows);
+                        allocatedPromptRows = neededPromptRows;
+                        promptRow = Math.Max(0, afterBottomTop - 1 - allocatedPromptRows);
+                        topRow = Math.Max(0, promptRow - 1 - options.Count);
+                    }
+
+                    previousRenderedPromptLen = currentTotalLen;
                 }
 
-                color.WriteLine();
-                color.WriteHorizontalRule(promptRuleWidth);
-                (_, afterBottomTop) = Console.GetCursorPosition();
-                topRow = Math.Max(0, afterBottomTop - 3 - options.Count);
-                Console.SetCursorPosition(endLeft, Math.Max(0, afterBottomTop - 2));
-                previousPromptLength = currentPromptText.Length;
+                var (targetCol, targetRow) = ComputePromptCursorCoords(promptRow, promptText.Length + cursorIndex, wrapWidth);
+                Console.SetCursorPosition(targetCol, targetRow);
             }
             catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
             {
             }
         }
+    }
+
+    internal static (int Column, int Row) ComputePromptCursorCoords(int promptRow, int absoluteOffset, int wrapWidth)
+    {
+        var safeWidth = Math.Max(1, wrapWidth);
+        var safeOffset = Math.Max(0, absoluteOffset);
+        return (safeOffset % safeWidth, Math.Max(0, promptRow + (safeOffset / safeWidth)));
     }
 
     private static int FindMatchingOptionIndex(IReadOnlyList<HighlightedMenuOption> options, string text)

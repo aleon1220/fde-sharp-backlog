@@ -94,6 +94,7 @@ public static class TerminalUx
     {
         ArgumentNullException.ThrowIfNull(color);
         ArgumentNullException.ThrowIfNull(rows);
+        using var _ = color.BeginBatch();
 
         const int col1Width = 14;
         const int col2Width = 20;

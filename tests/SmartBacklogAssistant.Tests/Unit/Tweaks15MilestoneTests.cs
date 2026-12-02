@@ -518,4 +518,22 @@ public sealed class Tweaks15MilestoneTests
         Assert.Equal(2, ruleLines.Length);
         Assert.Contains(lines, l => l.Contains("backlog > "));
     }
+
+    [Theory]
+    [InlineData(10, 10, 80, 10, 10)]
+    [InlineData(10, 79, 80, 79, 10)]
+    [InlineData(10, 80, 80, 0, 11)]
+    [InlineData(10, 165, 80, 5, 12)]
+    public void InteractiveSelector_ComputePromptCursorCoords_HandlesSingleAndWrappedRowsAccurately(
+        int promptRow,
+        int absoluteOffset,
+        int wrapWidth,
+        int expectedCol,
+        int expectedRow)
+    {
+        var (col, row) = InteractiveSelector.ComputePromptCursorCoords(promptRow, absoluteOffset, wrapWidth);
+
+        Assert.Equal(expectedCol, col);
+        Assert.Equal(expectedRow, row);
+    }
 }

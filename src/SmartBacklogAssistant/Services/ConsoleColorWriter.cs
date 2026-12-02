@@ -1,3 +1,4 @@
+using System.Text;
 using SmartBacklogAssistant.Domain;
 
 namespace SmartBacklogAssistant.Services;
@@ -41,6 +42,15 @@ public sealed class ConsoleColorWriter
 {
     private readonly TextWriter _output;
     private readonly bool _useConsoleColor;
+    private readonly bool _isRealConsoleOut;
+    private readonly bool _canUseAnsiBuffer;
+    private readonly bool _defaultSupportsUnicode;
+    private StringBuilder? _batchBuffer;
+    private List<(string Text, ConsoleColor? Fg, ConsoleColor? Bg)>? _winBatchSegments;
+    private int _batchDepth;
+    private ConsoleColor? _activeFg;
+    private ConsoleColor? _activeBg;
+    private int? _cachedWindowWidth;
 
     public ConsoleColorWriter(
         TextWriter output,
@@ -51,7 +61,10 @@ public sealed class ConsoleColorWriter
         Theme = theme;
 
         var noColorEnv = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NO_COLOR"));
-        _useConsoleColor = enableColor ?? (!noColorEnv && ReferenceEquals(output, Console.Out) && !Console.IsOutputRedirected);
+        _isRealConsoleOut = ReferenceEquals(output, Console.Out) && !Console.IsOutputRedirected;
+        _useConsoleColor = enableColor ?? (!noColorEnv && _isRealConsoleOut);
+        _canUseAnsiBuffer = _useConsoleColor && _isRealConsoleOut && !OperatingSystem.IsWindows();
+        _defaultSupportsUnicode = DetectUnicodeSupport(_isRealConsoleOut);
     }
 
     public TextWriter InnerWriter => _output;
@@ -61,6 +74,308 @@ public sealed class ConsoleColorWriter
     public bool UseColor => _useConsoleColor;
 
     public CliThemeStyle Theme { get; set; }
+
+    internal bool CanUseAnsiBuffer => _canUseAnsiBuffer;
+
+    internal IDisposable BeginBatch()
+    {
+        if (_batchDepth == 0)
+        {
+            if (_isRealConsoleOut)
+            {
+                _cachedWindowWidth = ReadWindowWidthUncached();
+            }
+
+            if (_canUseAnsiBuffer || !_useConsoleColor || !_isRealConsoleOut)
+            {
+                _batchBuffer ??= new StringBuilder(1024);
+                _batchBuffer.Clear();
+                _activeFg = null;
+                _activeBg = null;
+            }
+            else
+            {
+                _winBatchSegments ??= new List<(string, ConsoleColor?, ConsoleColor?)>(64);
+                _winBatchSegments.Clear();
+            }
+        }
+
+        _batchDepth++;
+        return new BatchScope(this);
+    }
+
+    internal int GetCachedOrCurrentWindowWidth() => _cachedWindowWidth ?? ReadWindowWidthUncached();
+
+    private void EndBatch()
+    {
+        if (_batchDepth <= 0)
+        {
+            return;
+        }
+
+        _batchDepth--;
+        if (_batchDepth > 0)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_canUseAnsiBuffer || !_useConsoleColor || !_isRealConsoleOut)
+            {
+                if (_batchBuffer is { Length: > 0 } sb)
+                {
+                    if (_canUseAnsiBuffer && (_activeFg.HasValue || _activeBg.HasValue))
+                    {
+                        sb.Append("\x1b[0m");
+                    }
+
+                    _output.Write(sb.ToString());
+                    sb.Clear();
+                }
+
+                _activeFg = null;
+                _activeBg = null;
+            }
+            else if (_winBatchSegments is { Count: > 0 } segments)
+            {
+                FlushWindowsSegments(segments);
+                segments.Clear();
+            }
+        }
+        finally
+        {
+            _cachedWindowWidth = null;
+        }
+    }
+
+    private void AppendBatched(string text, ConsoleColor? fg, ConsoleColor? bg)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        if (_canUseAnsiBuffer)
+        {
+            var sb = _batchBuffer ??= new StringBuilder(1024);
+            AppendAnsiTransition(sb, fg, bg);
+            sb.Append(text);
+            return;
+        }
+
+        if (!_useConsoleColor || !_isRealConsoleOut)
+        {
+            (_batchBuffer ??= new StringBuilder(1024)).Append(text);
+            return;
+        }
+
+        var list = _winBatchSegments ??= new List<(string, ConsoleColor?, ConsoleColor?)>(64);
+        if (list.Count > 0 && list[^1].Fg == fg && list[^1].Bg == bg)
+        {
+            var prev = list[^1];
+            list[^1] = (prev.Text + text, fg, bg);
+        }
+        else
+        {
+            list.Add((text, fg, bg));
+        }
+    }
+
+    private void AppendAnsiTransition(StringBuilder sb, ConsoleColor? fg, ConsoleColor? bg)
+    {
+        if (_activeFg == fg && _activeBg == bg)
+        {
+            return;
+        }
+
+        if (!fg.HasValue && !bg.HasValue)
+        {
+            sb.Append("\x1b[0m");
+            _activeFg = null;
+            _activeBg = null;
+            return;
+        }
+
+        var needReset = (_activeFg.HasValue && (!fg.HasValue || _activeFg != fg)) ||
+                        (_activeBg.HasValue && (!bg.HasValue || _activeBg != bg));
+
+        sb.Append("\x1b[");
+        var hasCode = false;
+        if (needReset)
+        {
+            sb.Append('0');
+            hasCode = true;
+        }
+
+        if (fg.HasValue && (needReset || _activeFg != fg))
+        {
+            if (hasCode)
+            {
+                sb.Append(';');
+            }
+
+            sb.Append(GetAnsiForegroundCode(fg.Value));
+            hasCode = true;
+        }
+
+        if (bg.HasValue && (needReset || _activeBg != bg))
+        {
+            if (hasCode)
+            {
+                sb.Append(';');
+            }
+
+            sb.Append(GetAnsiBackgroundCode(bg.Value));
+        }
+
+        sb.Append('m');
+        _activeFg = fg;
+        _activeBg = bg;
+    }
+
+    private void FlushWindowsSegments(List<(string Text, ConsoleColor? Fg, ConsoleColor? Bg)> segments)
+    {
+        try
+        {
+            var defaultFg = Console.ForegroundColor;
+            var defaultBg = Console.BackgroundColor;
+            var curFg = defaultFg;
+            var curBg = defaultBg;
+            try
+            {
+                foreach (var (text, fg, bg) in segments)
+                {
+                    var targetFg = fg ?? defaultFg;
+                    var targetBg = bg ?? defaultBg;
+                    if (curFg != targetFg)
+                    {
+                        Console.ForegroundColor = targetFg;
+                        curFg = targetFg;
+                    }
+
+                    if (curBg != targetBg)
+                    {
+                        Console.BackgroundColor = targetBg;
+                        curBg = targetBg;
+                    }
+
+                    _output.Write(text);
+                }
+            }
+            finally
+            {
+                if (curFg != defaultFg)
+                {
+                    Console.ForegroundColor = defaultFg;
+                }
+
+                if (curBg != defaultBg)
+                {
+                    Console.BackgroundColor = defaultBg;
+                }
+            }
+        }
+        catch (IOException)
+        {
+            foreach (var (text, _, _) in segments)
+            {
+                _output.Write(text);
+            }
+        }
+    }
+
+    internal static int GetAnsiForegroundCode(ConsoleColor color) => color switch
+    {
+        ConsoleColor.Black => 30,
+        ConsoleColor.DarkRed => 31,
+        ConsoleColor.DarkGreen => 32,
+        ConsoleColor.DarkYellow => 33,
+        ConsoleColor.DarkBlue => 34,
+        ConsoleColor.DarkMagenta => 35,
+        ConsoleColor.DarkCyan => 36,
+        ConsoleColor.Gray => 37,
+        ConsoleColor.DarkGray => 90,
+        ConsoleColor.Red => 91,
+        ConsoleColor.Green => 92,
+        ConsoleColor.Yellow => 93,
+        ConsoleColor.Blue => 94,
+        ConsoleColor.Magenta => 95,
+        ConsoleColor.Cyan => 96,
+        ConsoleColor.White => 97,
+        _ => 37
+    };
+
+    internal static int GetAnsiBackgroundCode(ConsoleColor color) => color switch
+    {
+        ConsoleColor.Black => 40,
+        ConsoleColor.DarkRed => 41,
+        ConsoleColor.DarkGreen => 42,
+        ConsoleColor.DarkYellow => 43,
+        ConsoleColor.DarkBlue => 44,
+        ConsoleColor.DarkMagenta => 45,
+        ConsoleColor.DarkCyan => 46,
+        ConsoleColor.Gray => 47,
+        ConsoleColor.DarkGray => 100,
+        ConsoleColor.Red => 101,
+        ConsoleColor.Green => 102,
+        ConsoleColor.Yellow => 103,
+        ConsoleColor.Blue => 104,
+        ConsoleColor.Magenta => 105,
+        ConsoleColor.Cyan => 106,
+        ConsoleColor.White => 107,
+        _ => 40
+    };
+
+    private static int ReadWindowWidthUncached()
+    {
+        try
+        {
+            return Console.WindowWidth;
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
+        {
+            return 0;
+        }
+    }
+
+    private static bool DetectUnicodeSupport(bool isRealConsoleOut)
+    {
+        if (string.Equals(Environment.GetEnvironmentVariable("TERM"), "dumb", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (isRealConsoleOut)
+        {
+            try
+            {
+                return Console.OutputEncoding.CodePage == Encoding.UTF8.CodePage || !OperatingSystem.IsWindows();
+            }
+            catch (IOException)
+            {
+                return !OperatingSystem.IsWindows();
+            }
+        }
+
+        return true;
+    }
+
+    private sealed class BatchScope(ConsoleColorWriter owner) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            owner.EndBatch();
+        }
+    }
 
     public static CliThemeStyle ResolveTheme(string? themeInput, CliThemeStyle fallback = CliThemeStyle.Agy)
     {
@@ -92,17 +407,56 @@ public sealed class ConsoleColorWriter
         _ => "agy (Gemini Agy Style — Default)"
     };
 
-    public void WriteLine() => _output.WriteLine();
+    public void WriteLine()
+    {
+        if (_batchDepth > 0)
+        {
+            AppendBatched(Environment.NewLine, null, null);
+            return;
+        }
 
-    public void WriteLine(string message) => _output.WriteLine(message);
+        _output.WriteLine();
+    }
 
-    public void Write(string message) => _output.Write(message);
+    public void WriteLine(string message)
+    {
+        if (_batchDepth > 0)
+        {
+            AppendBatched(message + Environment.NewLine, null, null);
+            return;
+        }
+
+        _output.WriteLine(message);
+    }
+
+    public void Write(string message)
+    {
+        if (_batchDepth > 0)
+        {
+            AppendBatched(message, null, null);
+            return;
+        }
+
+        _output.Write(message);
+    }
 
     public void WriteColored(string message, ConsoleColor color)
     {
+        if (_batchDepth > 0)
+        {
+            AppendBatched(message, _useConsoleColor ? color : null, null);
+            return;
+        }
+
         if (!_useConsoleColor)
         {
             _output.Write(message);
+            return;
+        }
+
+        if (_canUseAnsiBuffer)
+        {
+            _output.Write($"\x1b[{GetAnsiForegroundCode(color)}m{message}\x1b[0m");
             return;
         }
 
@@ -127,15 +481,43 @@ public sealed class ConsoleColorWriter
 
     public void WriteLineColored(string message, ConsoleColor color)
     {
+        if (_batchDepth > 0)
+        {
+            AppendBatched(message, _useConsoleColor ? color : null, null);
+            AppendBatched(Environment.NewLine, null, null);
+            return;
+        }
+
+        if (_canUseAnsiBuffer)
+        {
+            _output.Write($"\x1b[{GetAnsiForegroundCode(color)}m{message}\x1b[0m{Environment.NewLine}");
+            return;
+        }
+
         WriteColored(message, color);
         _output.WriteLine();
     }
 
     public void WriteHighlighted(string message, ConsoleColor foreground, ConsoleColor background)
     {
+        if (_batchDepth > 0)
+        {
+            AppendBatched(
+                message,
+                _useConsoleColor ? foreground : null,
+                _useConsoleColor ? background : null);
+            return;
+        }
+
         if (!_useConsoleColor)
         {
             _output.Write(message);
+            return;
+        }
+
+        if (_canUseAnsiBuffer)
+        {
+            _output.Write($"\x1b[{GetAnsiForegroundCode(foreground)};{GetAnsiBackgroundCode(background)}m{message}\x1b[0m");
             return;
         }
 
@@ -168,6 +550,7 @@ public sealed class ConsoleColorWriter
         int maxRowWidth = int.MaxValue)
     {
         ArgumentNullException.ThrowIfNull(option);
+        using var _ = BeginBatch();
 
         var prefix = isCursorHighlighted ? "❯ " : "  ";
         var keyPart = $"[{option.Key}] ";
@@ -221,7 +604,7 @@ public sealed class ConsoleColorWriter
                 WriteHighlighted($"{descPart}{trailingPad}", hlFg, hlBg);
             }
 
-            _output.WriteLine();
+            WriteLine();
             return;
         }
 
@@ -230,7 +613,7 @@ public sealed class ConsoleColorWriter
         WriteColored(labelPart, option.IsSelectedValue ? GetHeaderColor() : ConsoleColor.White);
         if (hasBadge)
         {
-            _output.Write(' ');
+            Write(" ");
             WriteHighlighted(badgeBody, badgeFg, badgeBg);
         }
 
@@ -241,10 +624,10 @@ public sealed class ConsoleColorWriter
 
         if (!string.IsNullOrEmpty(trailingPad))
         {
-            _output.Write(trailingPad);
+            Write(trailingPad);
         }
 
-        _output.WriteLine();
+        WriteLine();
     }
 
     public void WriteHeader(string title) => WriteLineColored(title, GetHeaderColor());
@@ -262,49 +645,25 @@ public sealed class ConsoleColorWriter
     public int ResolveRuleWidth(int preferredWidth = 76, int minWidth = 56, int maxWidth = 104)
     {
         var width = preferredWidth;
-        if (ReferenceEquals(_output, Console.Out) && !Console.IsOutputRedirected)
+        var effectiveMin = minWidth;
+        var effectiveMax = maxWidth;
+        if (_isRealConsoleOut)
         {
-            try
+            var windowWidth = GetCachedOrCurrentWindowWidth();
+            if (windowWidth > 20)
             {
-                if (Console.WindowWidth > 20)
-                {
-                    width = Math.Max(preferredWidth, Console.WindowWidth - 2);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
-            {
+                var maxFit = Math.Max(20, windowWidth - 2);
+                width = Math.Max(preferredWidth, maxFit);
+                effectiveMin = Math.Min(minWidth, maxFit);
+                effectiveMax = Math.Min(maxWidth, maxFit);
             }
         }
 
-        return Math.Clamp(width, minWidth, maxWidth);
+        return Math.Clamp(width, effectiveMin, Math.Max(effectiveMin, effectiveMax));
     }
 
-    public bool SupportsUnicodeRules(bool? preferUnicode = null)
-    {
-        if (preferUnicode.HasValue)
-        {
-            return preferUnicode.Value;
-        }
-
-        if (string.Equals(Environment.GetEnvironmentVariable("TERM"), "dumb", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (ReferenceEquals(_output, Console.Out) && !Console.IsOutputRedirected)
-        {
-            try
-            {
-                return Console.OutputEncoding.CodePage == System.Text.Encoding.UTF8.CodePage || !OperatingSystem.IsWindows();
-            }
-            catch (IOException)
-            {
-                return !OperatingSystem.IsWindows();
-            }
-        }
-
-        return true;
-    }
+    public bool SupportsUnicodeRules(bool? preferUnicode = null) =>
+        preferUnicode ?? _defaultSupportsUnicode;
 
     public string CreateHorizontalRule(int width = 0, bool? preferUnicode = null)
     {
@@ -318,6 +677,7 @@ public sealed class ConsoleColorWriter
 
     public void WriteEmphasizedSection(string title, Action? writeBody = null, int width = 0, bool? preferUnicode = null)
     {
+        using var _ = BeginBatch();
         var effectiveWidth = width > 0 ? width : ResolveRuleWidth(Math.Max(76, title.Length + 4));
         WriteHorizontalRule(effectiveWidth, preferUnicode: preferUnicode);
         WriteHeader(title);
@@ -343,6 +703,7 @@ public sealed class ConsoleColorWriter
 
     public void WriteMenuOption(string key, string label, string? description = null)
     {
+        using var _ = BeginBatch();
         WriteColored($"  [{key}] ", GetOptionKeyColor());
         WriteColored(label, ConsoleColor.White);
         if (!string.IsNullOrWhiteSpace(description))
@@ -350,7 +711,7 @@ public sealed class ConsoleColorWriter
             WriteColored($" — {description}", ConsoleColor.DarkGray);
         }
 
-        _output.WriteLine();
+        WriteLine();
     }
 
     public void WriteMenuOptionWithSlash(
@@ -361,6 +722,7 @@ public sealed class ConsoleColorWriter
         int labelWidth = 22,
         int descWidth = 36)
     {
+        using var _ = BeginBatch();
         WriteColored($"  [{key}] ", GetOptionKeyColor());
         WriteColored(label.PadRight(labelWidth), ConsoleColor.White);
         if (!string.IsNullOrWhiteSpace(description))
@@ -373,7 +735,7 @@ public sealed class ConsoleColorWriter
         }
 
         WriteColored($" ({slashCommand})", GetSubHeaderColor());
-        _output.WriteLine();
+        WriteLine();
     }
 
     public ConsoleColor GetHeaderColor() => Theme switch
