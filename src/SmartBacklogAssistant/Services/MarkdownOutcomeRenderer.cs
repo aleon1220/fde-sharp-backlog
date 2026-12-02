@@ -385,8 +385,10 @@ public static class MarkdownOutcomeRenderer
         var topBorder = $"┌{new string('─', col1Width + 2)}┬{new string('─', col2Width + 2)}┐";
         var midBorder = $"├{new string('─', col1Width + 2)}┼{new string('─', col2Width + 2)}┤";
         var botBorder = $"└{new string('─', col1Width + 2)}┴{new string('─', col2Width + 2)}┘";
+        var ruleWidth = topBorder.Length;
 
         color.WriteLine();
+        color.WriteHorizontalRule(ruleWidth);
         color.WriteHeader(tableTitle);
         if (provider is { } activeProvider)
         {
@@ -430,6 +432,7 @@ public static class MarkdownOutcomeRenderer
         }
 
         color.WriteLineColored(botBorder, borderColor);
+        color.WriteHorizontalRule(ruleWidth);
     }
 
     public static string RenderRawTableText(

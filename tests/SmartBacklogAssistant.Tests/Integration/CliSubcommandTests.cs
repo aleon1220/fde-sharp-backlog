@@ -365,7 +365,7 @@ public sealed class CliSubcommandTests : IDisposable
             .Split('\n')
             .SkipWhile(line => !line.StartsWith('┌'))
             .TakeWhile(line => !line.Contains("[Preview / Dry Run]", StringComparison.Ordinal))
-            .Where(line => !string.IsNullOrWhiteSpace(line))
+            .Where(line => line.StartsWith('┌') || line.StartsWith('├') || line.StartsWith('│') || line.StartsWith('└'))
             .ToArray();
 
         Assert.True(tableLines.Length >= 8);

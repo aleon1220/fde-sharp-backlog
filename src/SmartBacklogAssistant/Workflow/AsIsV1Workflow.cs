@@ -358,6 +358,7 @@ public sealed class AsIsV1Workflow
 
         // 2. Local: Process & Inject Secret API Key at Runtime
         var apiKey = provider == AiProviderType.GoogleGemini ? initialSecret.ApiKey : null;
+        string? interactiveApiKey = null;
 
         if (provider == AiProviderType.GoogleGemini && options.GeminiLive == true)
         {
@@ -412,6 +413,7 @@ public sealed class AsIsV1Workflow
                 if (!string.IsNullOrWhiteSpace(enteredKey))
                 {
                     apiKey = enteredKey.Trim();
+                    interactiveApiKey = apiKey;
                     LastResolvedApiKey = apiKey;
                     _secretRedactor?.RegisterSecret(apiKey);
                     LogEvents.SecretResolved(_logger, "Interactive CLI Prompt", GeminiSecretProvider.MaskKey(apiKey));
@@ -439,6 +441,7 @@ public sealed class AsIsV1Workflow
                 if (!string.IsNullOrWhiteSpace(enteredKey))
                 {
                     apiKey = enteredKey.Trim();
+                    interactiveApiKey = apiKey;
                     LastResolvedApiKey = apiKey;
                     _secretRedactor?.RegisterSecret(apiKey);
                     LogEvents.SecretResolved(_logger, "Interactive CLI Prompt", GeminiSecretProvider.MaskKey(apiKey));
@@ -528,6 +531,7 @@ public sealed class AsIsV1Workflow
         var selectedPromptPath = _promptService.ResolvePromptFilePath(options.PromptFilePath, promptType);
         var existingSelectedPrompt = _promptService.TryFindExistingPromptPath(selectedPromptPath);
 
+        var allowLiveSpinner = !_logger.IsEnabled(LogLevel.Information);
         var modelName = options.ModelName;
         if (provider == AiProviderType.GoogleGemini && options.GeminiLive == true)
         {
@@ -536,7 +540,8 @@ public sealed class AsIsV1Workflow
             var availableModels = TerminalUx.RunWithSpinner(
                 "Discovering compatible Gemini models...",
                 () => _geminiApiClient.ListGenerateContentModels(apiKey!),
-                colorWriter);
+                colorWriter,
+                allowSpinner: allowLiveSpinner);
             modelName = SelectGeminiModel(availableModels, modelName, input, output, options.NonInteractive);
             LastSelectedModel = modelName;
         }
@@ -559,7 +564,8 @@ public sealed class AsIsV1Workflow
                 var grounding = TerminalUx.RunWithSpinner(
                     $"Searching web context via Google Search ({modelName})...",
                     () => _geminiApiClient.GatherWebGrounding(apiKey!, modelName!, searchTopic),
-                    colorWriter);
+                    colorWriter,
+                    allowSpinner: allowLiveSpinner);
                 searchSw.Stop();
 
                 if (grounding.Succeeded && !string.IsNullOrWhiteSpace(grounding.Summary))
@@ -631,9 +637,9 @@ public sealed class AsIsV1Workflow
                 Provider: provider,
                 RenderedPrompt: renderedExpandPrompt,
                 BacklogType: promptType,
-                ApiKey: apiKey,
+                ApiKey: provider is AiProviderType.OpenAiGateway or AiProviderType.XaiGrok ? (options.ApiKey ?? interactiveApiKey) : apiKey,
                 ModelName: modelName,
-                LiveEnabled: provider is AiProviderType.GoogleGemini or AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway or AiProviderType.XaiGrok || liveEnabled,
+                LiveEnabled: liveEnabled,
                 WorkingDirectory: options.WorkspaceRoot,
                 GatewayBaseUrl: options.OpenAiBaseUrl,
                 GatewayWireApi: options.OpenAiWireApi,
@@ -645,7 +651,8 @@ public sealed class AsIsV1Workflow
                 ? TerminalUx.RunWithSpinner(
                     $"Synthesizing goal brief & 3 title alternatives ({expandModelLabel})...",
                     () => _providerOrchestrator.GenerateGoalExpansion(expandRequest),
-                    colorWriter)
+                    colorWriter,
+                    allowSpinner: allowLiveSpinner)
                 : _providerOrchestrator.GenerateGoalExpansion(expandRequest);
             expandSw.Stop();
 
@@ -719,9 +726,10 @@ public sealed class AsIsV1Workflow
         if (provider == AiProviderType.ManualPrompt)
         {
             output.WriteLine();
-            colorWriter.WriteMuted("--- Pre-Designed Prompt (Loaded from Markdown) ---");
+            colorWriter.WriteHorizontalRule();
+            colorWriter.WriteSubHeader("  Pre-Designed Prompt (Loaded from Markdown)");
             output.WriteLine(renderedPrompt);
-            colorWriter.WriteMuted("--------------------------------------------------");
+            colorWriter.WriteHorizontalRule();
         }
 
         // 3. Local: Generate & Validate outcome
@@ -744,7 +752,8 @@ public sealed class AsIsV1Workflow
                     ModelName: modelName,
                     LiveEnabled: true,
                     WorkingDirectory: options.WorkspaceRoot)),
-                colorWriter);
+                colorWriter,
+                allowSpinner: allowLiveSpinner);
             aiSw.Stop();
             generatedContent = generationResult.GeneratedContent;
             modelName = generationResult.ResolvedModel ?? modelName;
@@ -777,7 +786,8 @@ public sealed class AsIsV1Workflow
                         ModelName: effectiveModel,
                         LiveEnabled: true,
                         WorkingDirectory: options.WorkspaceRoot)),
-                    colorWriter);
+                    colorWriter,
+                    allowSpinner: allowLiveSpinner);
                 aiSw.Stop();
                 generatedContent = generationResult.GeneratedContent;
                 modelName = generationResult.ResolvedModel ?? effectiveModel;
@@ -795,8 +805,9 @@ public sealed class AsIsV1Workflow
             var gatewayDisplayModel = modelName ?? RuntimeEnvironmentService.DefaultOpenAiModel;
             if (liveEnabled)
             {
+                var explicitOrInteractiveOpenAiKey = options.ApiKey ?? interactiveApiKey;
                 var gatewayConfig = _providerOrchestrator.ResolveOpenAiGatewayConfig(
-                    explicitApiKey: apiKey,
+                    explicitApiKey: explicitOrInteractiveOpenAiKey,
                     explicitBaseUrl: options.OpenAiBaseUrl,
                     persistedBaseUrl: options.PersistedOpenAiBaseUrl,
                     explicitWireApi: options.OpenAiWireApi,
@@ -813,7 +824,7 @@ public sealed class AsIsV1Workflow
                             Provider: AiProviderType.OpenAiGateway,
                             RenderedPrompt: renderedPrompt,
                             BacklogType: promptType,
-                            ApiKey: apiKey,
+                            ApiKey: explicitOrInteractiveOpenAiKey,
                             ModelName: modelName,
                             LiveEnabled: true,
                             WorkingDirectory: options.WorkspaceRoot,
@@ -821,7 +832,8 @@ public sealed class AsIsV1Workflow
                             GatewayWireApi: options.OpenAiWireApi,
                             PersistedGatewayBaseUrl: options.PersistedOpenAiBaseUrl,
                             PersistedGatewayWireApi: options.PersistedOpenAiWireApi)),
-                        colorWriter);
+                        colorWriter,
+                        allowSpinner: allowLiveSpinner);
                     aiSw.Stop();
                     generatedContent = generationResult.GeneratedContent;
                     modelName = generationResult.ResolvedModel ?? gatewayDisplayModel;
@@ -847,8 +859,9 @@ public sealed class AsIsV1Workflow
             var xaiDisplayModel = modelName ?? RuntimeEnvironmentService.DefaultXaiModel;
             if (liveEnabled)
             {
+                var explicitOrInteractiveXaiKey = options.ApiKey ?? interactiveApiKey;
                 var xaiConfig = _providerOrchestrator.ResolveXaiGrokConfig(
-                    explicitApiKey: apiKey,
+                    explicitApiKey: explicitOrInteractiveXaiKey,
                     explicitBaseUrl: options.OpenAiBaseUrl,
                     persistedXaiBaseUrl: options.PersistedXaiBaseUrl,
                     explicitWireApi: options.OpenAiWireApi,
@@ -865,7 +878,7 @@ public sealed class AsIsV1Workflow
                             Provider: AiProviderType.XaiGrok,
                             RenderedPrompt: renderedPrompt,
                             BacklogType: promptType,
-                            ApiKey: apiKey,
+                            ApiKey: explicitOrInteractiveXaiKey,
                             ModelName: modelName,
                             LiveEnabled: true,
                             WorkingDirectory: options.WorkspaceRoot,
@@ -873,7 +886,8 @@ public sealed class AsIsV1Workflow
                             GatewayWireApi: options.OpenAiWireApi,
                             PersistedGatewayBaseUrl: options.PersistedXaiBaseUrl,
                             PersistedGatewayWireApi: options.PersistedOpenAiWireApi)),
-                        colorWriter);
+                        colorWriter,
+                        allowSpinner: allowLiveSpinner);
                     aiSw.Stop();
                     generatedContent = generationResult.GeneratedContent;
                     modelName = generationResult.ResolvedModel ?? xaiDisplayModel;

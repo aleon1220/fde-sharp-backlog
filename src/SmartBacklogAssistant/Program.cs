@@ -1741,7 +1741,7 @@ public static class Program
                 output.WriteLine("  --provider <name>       AI provider: gemini, copilot-sdk, openai, grok, azure, claude, manual");
                 output.WriteLine("  -m, --model <name>      Target model ID override");
                 output.WriteLine("  --gateway-url <url>     OpenAI/xAI-compatible gateway base URL override (env: OPENAI_BASE_URL / XAI_BASE_URL)");
-                output.WriteLine("  --wire-api <chat|responses> OpenAI/xAI wire API override (default: chat)");
+                output.WriteLine("  --wire-api <chat|responses> OpenAI/xAI wire API override (default: chat for openai, responses for grok)");
                 output.WriteLine("  --offline               Use local deterministic draft without live API calls");
                 output.WriteLine("  -w, --workspace <path>  Workspace root override");
                 output.WriteLine();
@@ -1770,7 +1770,7 @@ public static class Program
                 output.WriteLine("  --provider <name>          AI provider: gemini, copilot-sdk, openai, grok, azure, claude, manual");
                 output.WriteLine("  -m, --model <name>         Target model ID override");
                 output.WriteLine("  --gateway-url <url>        OpenAI/xAI-compatible gateway base URL override (env: OPENAI_BASE_URL / XAI_BASE_URL)");
-                output.WriteLine("  --wire-api <chat|responses> OpenAI/xAI wire API override (default: chat)");
+                output.WriteLine("  --wire-api <chat|responses> OpenAI/xAI wire API override (default: chat for openai, responses for grok)");
                 output.WriteLine("  --offline                  Draft deterministically without live API calls");
                 output.WriteLine();
                 output.WriteLine("EXAMPLES:");
@@ -1791,7 +1791,7 @@ public static class Program
                 output.WriteLine("  --provider <name>       Set default AI provider (gemini, copilot-sdk, openai, grok, azure, claude, manual)");
                 output.WriteLine("  -m, --model <name|auto> Pin a model ID or reset to automatic selection");
                 output.WriteLine("  --gateway-url <url|default> Persist OpenAI/xAI gateway base URL (or reset to env/default)");
-                output.WriteLine("  --wire-api <chat|responses|default> Persist OpenAI/xAI Gateway wire API (default: chat)");
+                output.WriteLine("  --wire-api <chat|responses|default> Persist OpenAI/xAI Gateway wire API (default: chat for openai, responses for grok)");
                 output.WriteLine("  --live <on|off>         Enable/disable live AI generation by default");
                 output.WriteLine("  --theme <agy|uv|kubectl> Set interactive CLI theme palette");
                 output.WriteLine("  --verbosity <min|bal|det> Set default outcome verbosity (Minimalistic, Balanced, Detailed)");
@@ -1880,8 +1880,9 @@ public static class Program
                 return;
         }
 
-        color.WriteHeader("Smart Backlog Assistant — Hybrid Ergonomic CLI & Interactive REPL");
-        color.WriteMuted("Astral uv subcommands for headless speed + Gemini CLI / Agy REPL for interactive workflows");
+        color.WriteEmphasizedSection(
+            "Smart Backlog Assistant — Hybrid Ergonomic CLI & Interactive REPL",
+            () => color.WriteMuted("  Astral uv subcommands for headless speed + Gemini CLI / Agy REPL for interactive workflows"));
         output.WriteLine();
         output.WriteLine("USAGE:");
         output.WriteLine("  backlog [command] [options]");
@@ -1912,8 +1913,8 @@ public static class Program
         output.WriteLine("  -p, --prompt <path>          Markdown prompt template path override");
         output.WriteLine("  --api-key <key>              Provider API key or GitHub token");
         output.WriteLine("  -m, --model <name>           Model ID override");
-        output.WriteLine("  --gateway-url <url>          OpenAI-compatible gateway base URL (env: OPENAI_BASE_URL)");
-        output.WriteLine("  --wire-api <chat|responses>  OpenAI Gateway wire API: chat (default) or responses (env: OPENAI_WIRE_API)");
+        output.WriteLine("  --gateway-url <url>          OpenAI/xAI-compatible gateway base URL (env: OPENAI_BASE_URL / XAI_BASE_URL)");
+        output.WriteLine("  --wire-api <chat|responses>  Wire API: chat (default for openai) or responses (default for grok; env: OPENAI_WIRE_API / XAI_WIRE_API)");
         output.WriteLine("  -d, --details <text>         Additional context/requirements for goal drafts");
         output.WriteLine("  --search, --web              Run Google Search grounding on goal drafts (Gemini Live)");
         output.WriteLine("  --offline / --live           Toggle live AI generation vs local deterministic drafting");

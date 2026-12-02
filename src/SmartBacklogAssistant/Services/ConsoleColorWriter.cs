@@ -259,6 +259,88 @@ public sealed class ConsoleColorWriter
 
     public void WriteMuted(string message) => WriteLineColored(message, ConsoleColor.DarkGray);
 
+    public int ResolveRuleWidth(int preferredWidth = 76, int minWidth = 56, int maxWidth = 104)
+    {
+        var width = preferredWidth;
+        if (ReferenceEquals(_output, Console.Out) && !Console.IsOutputRedirected)
+        {
+            try
+            {
+                if (Console.WindowWidth > 20)
+                {
+                    width = Math.Max(preferredWidth, Console.WindowWidth - 2);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
+            {
+            }
+        }
+
+        return Math.Clamp(width, minWidth, maxWidth);
+    }
+
+    public bool SupportsUnicodeRules(bool? preferUnicode = null)
+    {
+        if (preferUnicode.HasValue)
+        {
+            return preferUnicode.Value;
+        }
+
+        if (string.Equals(Environment.GetEnvironmentVariable("TERM"), "dumb", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(_output, Console.Out) && !Console.IsOutputRedirected)
+        {
+            try
+            {
+                return Console.OutputEncoding.CodePage == System.Text.Encoding.UTF8.CodePage || !OperatingSystem.IsWindows();
+            }
+            catch (IOException)
+            {
+                return !OperatingSystem.IsWindows();
+            }
+        }
+
+        return true;
+    }
+
+    public string CreateHorizontalRule(int width = 0, bool? preferUnicode = null)
+    {
+        var effectiveWidth = width > 0 ? width : ResolveRuleWidth();
+        var ruleChar = SupportsUnicodeRules(preferUnicode) ? '─' : '-';
+        return new string(ruleChar, effectiveWidth);
+    }
+
+    public void WriteHorizontalRule(int width = 0, ConsoleColor? color = null, bool? preferUnicode = null) =>
+        WriteLineColored(CreateHorizontalRule(width, preferUnicode), color ?? GetRuleColor());
+
+    public void WriteEmphasizedSection(string title, Action? writeBody = null, int width = 0, bool? preferUnicode = null)
+    {
+        var effectiveWidth = width > 0 ? width : ResolveRuleWidth(Math.Max(76, title.Length + 4));
+        WriteHorizontalRule(effectiveWidth, preferUnicode: preferUnicode);
+        WriteHeader(title);
+        writeBody?.Invoke();
+        WriteHorizontalRule(effectiveWidth, preferUnicode: preferUnicode);
+    }
+
+    public void WriteEmphasizedBlock(string title, IEnumerable<string> lines, int width = 0, bool? preferUnicode = null)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        WriteEmphasizedSection(
+            title,
+            () =>
+            {
+                foreach (var line in lines)
+                {
+                    WriteMuted($"  {line}");
+                }
+            },
+            width,
+            preferUnicode);
+    }
+
     public void WriteMenuOption(string key, string label, string? description = null)
     {
         WriteColored($"  [{key}] ", GetOptionKeyColor());
@@ -306,6 +388,13 @@ public sealed class ConsoleColorWriter
         CliThemeStyle.Uv => ConsoleColor.Cyan,
         CliThemeStyle.Kubectl => ConsoleColor.DarkCyan,
         _ => ConsoleColor.Blue
+    };
+
+    public ConsoleColor GetRuleColor() => Theme switch
+    {
+        CliThemeStyle.Uv => ConsoleColor.DarkMagenta,
+        CliThemeStyle.Kubectl => ConsoleColor.DarkGray,
+        _ => ConsoleColor.DarkCyan
     };
 
     public ConsoleColor GetOptionKeyColor() => Theme switch

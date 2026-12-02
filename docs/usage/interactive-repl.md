@@ -4,7 +4,7 @@ Use the zero-argument interactive terminal interface, keyboard shortcuts, `/slas
 
 ## Launching the Interactive REPL on Linux
 
-* **Zero-Argument Startup:** Run `backlog` (or `dotnet run --project src/SmartBacklogAssistant`) with no arguments to open the boxed workspace header and interactive prompt (`backlog > `). When passing flags such as `--offline` or `--log-level`, include the `menu` subcommand (`backlog menu --offline`).
+* **Zero-Argument Startup:** Run `backlog` (or `dotnet run --project src/SmartBacklogAssistant`) with no arguments to open the `agy`-styled REPL workspace banner (framed by dual horizontal `─` rules with `-` ASCII fallback), interactive prompt (`backlog > `), and scannable two-horizontal-line emphasized headers and output blocks. When passing flags such as `--offline` or `--log-level`, include the `menu` subcommand (`backlog menu --offline`).
 * **Navigation Modes:** Use arrow keys (`↑`/`↓` + `Enter`) on interactive TTYs, numeric keys (`[0-4]`), single-key shortcuts (`[w/g/d/p/v/s/c/?/q]`), `/slash` commands, or `@filename` context mentions.
 
 ```bash

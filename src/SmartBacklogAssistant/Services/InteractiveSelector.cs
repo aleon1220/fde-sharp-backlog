@@ -250,6 +250,8 @@ public static class InteractiveSelector
                              !Console.IsInputRedirected &&
                              !Console.IsOutputRedirected;
 
+        var ruleWidth = color.ResolveRuleWidth(Math.Max(minBarWidth, 76));
+
         if (!canUseKeyboard)
         {
             for (var i = 0; i < options.Count; i++)
@@ -257,8 +259,12 @@ public static class InteractiveSelector
                 color.WriteSelectableMenuRow(options[i], isCursorHighlighted: i == selectedIndex);
             }
 
+            color.WriteHorizontalRule(ruleWidth);
             color.WriteColored(promptText, color.GetOptionKeyColor());
-            return input.ReadLine();
+            var entered = input.ReadLine();
+            color.WriteLine();
+            color.WriteHorizontalRule(ruleWidth);
+            return entered;
         }
 
         var maxWidth = 100;
@@ -274,18 +280,27 @@ public static class InteractiveSelector
         }
 
         var barWidth = Math.Min(maxWidth, Math.Max(minBarWidth, options.Max(o => o.EstimateLength()) + 2));
+        var promptRuleWidth = Math.Min(maxWidth, Math.Max(barWidth, ruleWidth));
 
         for (var i = 0; i < options.Count; i++)
         {
             color.WriteSelectableMenuRow(options[i], i == selectedIndex, barWidth, maxWidth);
         }
 
+        color.WriteHorizontalRule(promptRuleWidth);
         color.WriteColored(promptText, color.GetOptionKeyColor());
 
-        var topRow = -1;
+        int topRow;
+        int afterBottomTop;
         try
         {
-            topRow = Math.Max(0, Console.CursorTop - options.Count);
+            var (promptLeft, _) = Console.GetCursorPosition();
+            color.WriteLine();
+            color.WriteHorizontalRule(promptRuleWidth);
+            (_, afterBottomTop) = Console.GetCursorPosition();
+            var promptRow = Math.Max(0, afterBottomTop - 2);
+            topRow = Math.Max(0, afterBottomTop - 3 - options.Count);
+            Console.SetCursorPosition(promptLeft, promptRow);
         }
         catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
         {
@@ -300,7 +315,15 @@ public static class InteractiveSelector
             var key = Console.ReadKey(intercept: true);
             if (key.Key == ConsoleKey.Enter)
             {
-                color.WriteLine();
+                try
+                {
+                    Console.SetCursorPosition(0, afterBottomTop);
+                }
+                catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
+                {
+                    color.WriteLine();
+                }
+
                 return buffer.Length > 0 ? buffer.ToString() : options[selectedIndex].Key;
             }
 
@@ -312,7 +335,15 @@ public static class InteractiveSelector
                 }
                 else
                 {
-                    color.WriteLine();
+                    try
+                    {
+                        Console.SetCursorPosition(0, afterBottomTop);
+                    }
+                    catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
+                    {
+                        color.WriteLine();
+                    }
+
                     return "0";
                 }
             }
@@ -356,17 +387,22 @@ public static class InteractiveSelector
                     color.WriteSelectableMenuRow(options[i], i == selectedIndex, barWidth, maxWidth);
                 }
 
+                color.WriteHorizontalRule(promptRuleWidth);
                 var currentPromptText = $"{promptText}{buffer}";
                 color.WriteColored(promptText, color.GetOptionKeyColor());
                 color.Write(buffer.ToString());
-                var (endLeft, endTop) = Console.GetCursorPosition();
+                var (endLeft, _) = Console.GetCursorPosition();
                 var clearTrailing = Math.Max(0, previousPromptLength - currentPromptText.Length);
                 if (clearTrailing > 0)
                 {
                     color.Write(new string(' ', clearTrailing));
-                    Console.SetCursorPosition(endLeft, endTop);
                 }
 
+                color.WriteLine();
+                color.WriteHorizontalRule(promptRuleWidth);
+                (_, afterBottomTop) = Console.GetCursorPosition();
+                topRow = Math.Max(0, afterBottomTop - 3 - options.Count);
+                Console.SetCursorPosition(endLeft, Math.Max(0, afterBottomTop - 2));
                 previousPromptLength = currentPromptText.Length;
             }
             catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
@@ -448,8 +484,9 @@ public static class InteractiveSelector
                 promptColor.Write("\u001b[2J\u001b[H");
             }
 
-            promptColor.WriteHeader(heading);
-            promptColor.WriteMuted($"  Filter: {(string.IsNullOrEmpty(query) ? "(type to fuzzy filter)" : query)}   │   ↑/↓ Move  Enter Select  Esc Cancel");
+            promptColor.WriteEmphasizedSection(
+                heading,
+                () => promptColor.WriteMuted($"  Filter: {(string.IsNullOrEmpty(query) ? "(type to fuzzy filter)" : query)}   │   ↑/↓ Move  Enter Select  Esc Cancel"));
             promptColor.WriteLine();
 
             if (filtered.Count == 0)
@@ -535,7 +572,7 @@ public static class InteractiveSelector
         while (true)
         {
             promptColor.WriteLine();
-            promptColor.WriteHeader(heading);
+            promptColor.WriteEmphasizedSection(heading);
             for (var i = 0; i < currentItems.Count; i++)
             {
                 var (keyHint, label, detail) = formatRow(currentItems[i]);
@@ -551,9 +588,13 @@ public static class InteractiveSelector
             }
 
             promptColor.WriteSelectableMenuRow(new HighlightedMenuOption("0", "Cancel"), isCursorHighlighted: false, minRowWidth: 64);
+            var lineRuleWidth = promptColor.ResolveRuleWidth();
+            promptColor.WriteHorizontalRule(lineRuleWidth);
             promptColor.WriteColored($"Enter number (1-{currentItems.Count}), name, or fuzzy filter [0 to cancel]: ", promptColor.GetOptionKeyColor());
 
             var line = input.ReadLine();
+            promptColor.WriteLine();
+            promptColor.WriteHorizontalRule(lineRuleWidth);
             if (line is null)
             {
                 return null;

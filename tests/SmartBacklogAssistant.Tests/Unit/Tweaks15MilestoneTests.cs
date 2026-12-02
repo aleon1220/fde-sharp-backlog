@@ -65,16 +65,18 @@ public sealed class Tweaks15MilestoneTests
         var aliasConfig = OpenAiGatewayClient.ResolveXaiGrokConfiguration(k => env.TryGetValue(k, out var v) ? v : null);
         Assert.Equal(OpenAiGatewayClient.DefaultXaiBaseUrl, aliasConfig.BaseUrl);
         Assert.Equal("xai-alias-key-4455", aliasConfig.ApiKey);
+        Assert.Equal(OpenAiWireApi.Responses, aliasConfig.WireApi);
         Assert.Contains("GROK_API_KEY", aliasConfig.ApiKeySourceDetail);
 
-        env[OpenAiGatewayClient.XaiApiKeyEnvVar] = "xai-primary-key-8899";
+        env[OpenAiGatewayClient.XaiApiKeyEnvVar] = "\"Bearer xai-primary-key-8899\"";
         env[OpenAiGatewayClient.XaiBaseUrlEnvVar] = "https://us.api.x.ai/v1";
-        env[OpenAiGatewayClient.XaiWireApiEnvVar] = "responses";
+        env[OpenAiGatewayClient.XaiWireApiEnvVar] = "chat";
 
         var primaryConfig = OpenAiGatewayClient.ResolveXaiGrokConfiguration(k => env.TryGetValue(k, out var v) ? v : null);
         Assert.Equal("https://us.api.x.ai/v1", primaryConfig.BaseUrl);
         Assert.Equal("xai-primary-key-8899", primaryConfig.ApiKey);
-        Assert.Equal(OpenAiWireApi.Responses, primaryConfig.WireApi);
+        Assert.Equal(OpenAiWireApi.ChatCompletions, primaryConfig.WireApi);
+        Assert.Equal("xai-env-9012", OpenAiGatewayClient.NormalizeRuntimeApiKey("XAI_API_KEY='xai-env-9012'"));
     }
 
     [Fact]
@@ -168,13 +170,22 @@ public sealed class Tweaks15MilestoneTests
                     return JsonResponse("""{"object":"list","data":[{"id":"grok-4.7","owned_by":"xai"}]}""");
                 }
 
+                Assert.Equal("https://api.x.ai/v1/responses", req.RequestUri!.AbsoluteUri);
                 return JsonResponse("""
                     {
-                      "choices": [
+                      "output": [
                         {
-                          "message": {
-                            "content": "{\"title\":\"Add xAI Grok Streaming Retry\",\"description\":\"**Objective:** Improve Grok resilience.\\n* Retry transient 429s\",\"userStory\":\"As a user, I want resilient Grok retries so drafts succeed cleanly.\",\"scenarios\":[{\"given\":\"Rate limit occurs\",\"when\":\"CLI invokes Grok\",\"then\":\"Transient backoff succeeds\"}]}"
-                          }
+                          "type": "reasoning",
+                          "content": [{"type": "summary_text", "text": "internal thought"}]
+                        },
+                        {
+                          "type": "message",
+                          "content": [
+                            {
+                              "type": "output_text",
+                              "text": "{\"title\":\"Add xAI Grok Streaming Retry\",\"description\":\"**Objective:** Improve Grok resilience.\\n* Retry transient 429s\",\"userStory\":\"As a user, I want resilient Grok retries so drafts succeed cleanly.\",\"scenarios\":[{\"given\":\"Rate limit occurs\",\"when\":\"CLI invokes Grok\",\"then\":\"Transient backoff succeeds\"}]}"
+                            }
+                          ]
                         }
                       ]
                     }
@@ -399,5 +410,112 @@ public sealed class Tweaks15MilestoneTests
                 Directory.Delete(tempRoot, recursive: true);
             }
         }
+    }
+
+    // --- Issue #74: Fix xAI Grok API Error Attribution, Hints & Key Preflight ---
+
+    [Fact]
+    public void OpenAiGatewayClient_GrokHttp400Error_AttributesXaiAndEmitsXaiActionableHint()
+    {
+        var stubHandler = new StubHttpMessageHandler(_ =>
+            JsonResponse("""{"error":"Incorrect API key provided. You can obtain an API key from https://console.x.ai."}""", HttpStatusCode.BadRequest));
+        var client = new OpenAiGatewayClient(new HttpClient(stubHandler));
+        var xaiConfig = OpenAiGatewayClient.ResolveXaiGrokConfiguration(k =>
+            k == OpenAiGatewayClient.XaiApiKeyEnvVar ? "xai-invalid-test-key-113b" : null);
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            client.GenerateContent(
+                new OpenAiGatewayGenerationRequest(
+                    ModelId: "grok-4.7",
+                    Prompt: "Expand goal JSON",
+                    ProviderDisplayName: "xAI Grok API"),
+                xaiConfig));
+
+        Assert.StartsWith("xAI Grok API request failed with HTTP 400", ex.Message);
+        Assert.DoesNotContain("OpenAI Gateway", ex.Message);
+
+        var hint = TerminalUx.ResolveActionableHint(ex);
+        Assert.NotNull(hint);
+        Assert.Contains("XAI_API_KEY", hint);
+        Assert.Contains("backlog keys verify grok", hint);
+        Assert.DoesNotContain("OPENAI_API_KEY", hint);
+    }
+
+    [Fact]
+    public void AiProviderOrchestrator_XaiPreflight_RejectsCrossProviderKeyWithoutHttpCall()
+    {
+        var httpCalls = 0;
+        var stubClient = new OpenAiGatewayClient(new HttpClient(new StubHttpMessageHandler(_ =>
+        {
+            httpCalls++;
+            return JsonResponse("{}");
+        })));
+
+        var orchestrator = new AiProviderOrchestrator(
+            openAiGatewayClient: stubClient,
+            environmentReader: k => k == OpenAiGatewayClient.XaiApiKeyEnvVar ? "sk-proj-OpenAiKey123456" : null);
+
+        var ex = Assert.Throws<ApiKeyValidationException>(() =>
+            orchestrator.GenerateDraft(new MultiProviderGenerationRequest(
+                Provider: AiProviderType.XaiGrok,
+                RenderedPrompt: "Draft test",
+                BacklogType: BacklogType.Type01,
+                LiveEnabled: true)));
+
+        Assert.Equal(0, httpCalls);
+        Assert.Contains("****3456", ex.Message);
+        Assert.Contains("xai-", ex.Message);
+        Assert.NotNull(ex.ActionableHint);
+        Assert.Contains("https://console.x.ai", ex.ActionableHint);
+    }
+
+    // --- Issue #75: CLI agy Two-Horizontal-Line Emphasis & Prompt Framing ---
+
+    [Fact]
+    public void ConsoleColorWriter_WriteEmphasizedSectionAndRules_FrameOutputWithDualLinesAndAsciiFallback()
+    {
+        using var unicodeOut = new StringWriter();
+        var unicodeWriter = new ConsoleColorWriter(unicodeOut, enableColor: false, theme: CliThemeStyle.Agy);
+        unicodeWriter.WriteEmphasizedSection(
+            "=== Agy Output Emphasis ===",
+            () => unicodeWriter.WriteMuted("  Readable summary line"));
+
+        var unicodeLines = unicodeOut.ToString().Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(4, unicodeLines.Length);
+        Assert.All(new[] { unicodeLines[0], unicodeLines[^1] }, line => Assert.All(line, ch => Assert.Equal('─', ch)));
+        Assert.Equal(unicodeLines[0], unicodeLines[^1]);
+        Assert.Equal("=== Agy Output Emphasis ===", unicodeLines[1]);
+        Assert.Equal("  Readable summary line", unicodeLines[2]);
+
+        using var asciiOut = new StringWriter();
+        var asciiWriter = new ConsoleColorWriter(asciiOut, enableColor: false, theme: CliThemeStyle.Agy);
+        asciiWriter.WriteHorizontalRule(width: 60, preferUnicode: false);
+        Assert.Equal(new string('-', 60), asciiOut.ToString().Trim());
+        Assert.Equal(ConsoleColor.DarkCyan, unicodeWriter.GetRuleColor());
+    }
+
+    [Fact]
+    public void InteractiveSelector_SelectMenuOptionWithHighlight_FramesPromptWithDualHorizontalLines()
+    {
+        using var writer = new StringWriter();
+        var color = new ConsoleColorWriter(writer, enableColor: false, theme: CliThemeStyle.Agy);
+        var options = new List<HighlightedMenuOption>
+        {
+            new("1", "Option One"),
+            new("0", "Exit")
+        };
+
+        var selected = InteractiveSelector.SelectMenuOptionWithHighlight(
+            options,
+            0,
+            "backlog > ",
+            new StringReader("1\n"),
+            color);
+
+        Assert.Equal("1", selected);
+        var lines = writer.ToString().Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var ruleLines = lines.Where(l => l.Length >= 56 && l.All(c => c == '─')).ToArray();
+        Assert.Equal(2, ruleLines.Length);
+        Assert.Contains(lines, l => l.Contains("backlog > "));
     }
 }

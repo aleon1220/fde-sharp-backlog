@@ -23,9 +23,9 @@ export SBA_LOG_LEVEL="Warning"
 | `OPENAI_BASE_URL` | Custom OpenAI Gateway base URL | Defaults to `https://api.openai.com/v1`; supports bare domains, custom subpaths, and Azure endpoints; overridden by `--gateway-url` (`--base-url`) |
 | `OPENAI_WIRE_API` | OpenAI Gateway wire protocol | `chat` (`/v1/chat/completions`, default) or `responses` (`/v1/responses`); alias `OPENAI_API_MODE`; overridden by `--wire-api` |
 | `OPENAI_MODEL` | Default OpenAI Gateway model ID | Defaults to `gpt-4o`; supports standard IDs (`gpt-4.1-mini`) and `vendor/model` gateway slugs |
-| `XAI_API_KEY` / `GROK_API_KEY` | xAI Grok REST API key | Sent as `Authorization: Bearer` against `https://api.x.ai/v1`; managed via `keys set grok` or `--api-key`; obtain from `https://console.x.ai`; never written to `settings.json` |
+| `XAI_API_KEY` / `GROK_API_KEY` | xAI Grok REST API key | Sent as `Authorization: Bearer` against `https://api.x.ai/v1`; auto-strips outer quotes/`Bearer `; managed via `keys set grok` or `--api-key`; obtain from `https://console.x.ai`; never written to `settings.json` |
 | `XAI_BASE_URL` | Custom xAI Grok base URL | Defaults to `https://api.x.ai/v1`; overridden by `--gateway-url` or persisted `xaiBaseUrl` in `settings.json` |
-| `XAI_WIRE_API` | xAI Grok wire protocol | `chat` (`/v1/chat/completions`, default) or `responses` (`/v1/responses`); falls back to `OPENAI_WIRE_API`; overridden by `--wire-api` |
+| `XAI_WIRE_API` | xAI Grok wire protocol | `responses` (`/v1/responses`, default per xAI docs) or `chat` (`/v1/chat/completions`, legacy); overridden by `--wire-api` |
 | `XAI_MODEL` / `GROK_MODEL` | Default xAI Grok model ID | Defaults to `grok-4.7`; supports recommended IDs (`grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`) |
 | `COPILOT_GITHUB_TOKEN` / `GITHUB_TOKEN` / `GH_TOKEN` | GitHub auth for Copilot SDK | Evaluated in listed order; falls back to `copilot login` keychain auth when unset (`GITHUB_TOKEN` also authenticates GitHub Packages NuGet proxies) |
 | `COPILOT_CLI_PATH` | Explicit Copilot CLI / runtime path | Uses in-process FFI when native runtime (`libcopilot_runtime.*` / `runtime.node`) is adjacent; otherwise spawns `--stdio` |

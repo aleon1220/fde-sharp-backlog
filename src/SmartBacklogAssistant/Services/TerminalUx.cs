@@ -62,19 +62,29 @@ public static class TerminalUx
         var frameIndex = 0;
         var lastLength = 0;
 
-        while (!task.IsCompleted)
+        try
         {
-            var frame = SpinnerFrames[frameIndex % SpinnerFrames.Length];
-            var line = $"  {frame} {message} ({FormatElapsed(stopwatch.Elapsed)})";
-            lastLength = Math.Max(lastLength, line.Length);
-            color.Write($"\r{line.PadRight(lastLength)}");
-            frameIndex++;
-            Thread.Sleep(85);
-        }
+            while (!task.IsCompleted)
+            {
+                var frame = SpinnerFrames[frameIndex % SpinnerFrames.Length];
+                var line = $"  {frame} {message} ({FormatElapsed(stopwatch.Elapsed)})";
+                lastLength = Math.Max(lastLength, line.Length);
+                color.Write($"\r{line.PadRight(lastLength)}");
+                frameIndex++;
+                Thread.Sleep(85);
+            }
 
-        color.Write($"\r{new string(' ', lastLength)}\r");
-        stopwatch.Stop();
-        return task.GetAwaiter().GetResult();
+            return task.GetAwaiter().GetResult();
+        }
+        finally
+        {
+            if (lastLength > 0)
+            {
+                color.Write($"\r{new string(' ', lastLength)}\r");
+            }
+
+            stopwatch.Stop();
+        }
     }
 
     public static void WriteDiagnosticTable(
@@ -93,7 +103,9 @@ public static class TerminalUx
         var topBorder = $"┌{new string('─', col1Width + 2)}┬{new string('─', col2Width + 2)}┬{new string('─', col3Width + 2)}┐";
         var midBorder = $"├{new string('─', col1Width + 2)}┼{new string('─', col2Width + 2)}┼{new string('─', col3Width + 2)}┤";
         var botBorder = $"└{new string('─', col1Width + 2)}┴{new string('─', col2Width + 2)}┴{new string('─', col3Width + 2)}┘";
+        var ruleWidth = topBorder.Length;
 
+        color.WriteHorizontalRule(ruleWidth);
         color.WriteHeader(title);
         color.WriteLineColored(topBorder, color.GetSubHeaderColor());
 
@@ -120,6 +132,7 @@ public static class TerminalUx
         }
 
         color.WriteLineColored(botBorder, color.GetSubHeaderColor());
+        color.WriteHorizontalRule(ruleWidth);
     }
 
     private static string TruncateMiddle(string text, int maxWidth)
@@ -225,7 +238,8 @@ public static class TerminalUx
             return "Run 'backlog keys --help' or 'backlog keys status' to inspect provider API keys (providers: gemini, openai, grok, azure, claude, copilot-sdk).";
         }
 
-        if (msg.Contains("API key", StringComparison.OrdinalIgnoreCase) ||
+        if (msg.Contains("Incorrect API key", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("API key", StringComparison.OrdinalIgnoreCase) ||
             msg.Contains("token", StringComparison.OrdinalIgnoreCase) ||
             msg.Contains("401", StringComparison.OrdinalIgnoreCase) ||
             msg.Contains("403", StringComparison.OrdinalIgnoreCase) ||
@@ -253,10 +267,11 @@ public static class TerminalUx
 
             if (msg.Contains("xAI", StringComparison.OrdinalIgnoreCase) ||
                 msg.Contains("Grok", StringComparison.OrdinalIgnoreCase) ||
-                msg.Contains("XAI_API_KEY", StringComparison.OrdinalIgnoreCase) ||
-                msg.Contains("GROK_API_KEY", StringComparison.OrdinalIgnoreCase))
+                msg.Contains("x.ai", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains(OpenAiGatewayClient.XaiApiKeyEnvVar, StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains(OpenAiGatewayClient.GrokApiKeyEnvVar, StringComparison.OrdinalIgnoreCase))
             {
-                return $"Set {OpenAiGatewayClient.XaiApiKeyEnvVar} (from {ApiKeyManagementService.XaiApiKeysUrl}) via 'backlog keys set grok', pass '--api-key <key>', or rerun with '--offline'.";
+                return $"Verify {OpenAiGatewayClient.XaiApiKeyEnvVar} (must start with 'xai-' from {ApiKeyManagementService.XaiApiKeysUrl}; remove quotes/Bearer). Test via 'backlog keys verify grok', update via 'backlog keys set grok', or rerun with '--offline'.";
             }
 
             if (msg.Contains("OpenAI", StringComparison.OrdinalIgnoreCase) ||

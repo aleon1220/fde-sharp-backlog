@@ -57,14 +57,16 @@ public sealed class RuntimeEnvironmentService
             ? $"{secretResolution.SourceDetail} [{secretResolution.MaskedKey}]"
             : $"Not registered in OS or CLI — required for live Gemini generation (get key: {info.KeyPortalUrl})";
 
+        var rule = new string('─', 76);
         var sb = new StringBuilder();
-        sb.AppendLine("--- Runtime Environment & Build Info ---");
+        sb.AppendLine(rule);
+        sb.AppendLine("  Runtime Environment & Build Info");
         sb.AppendLine($"  OS Running       : {info.OsPlatform} ({info.OsDescription} | OS Arch: {info.OsArchitecture}, Process Arch: {info.ProcessArchitecture})");
         sb.AppendLine($"  Build Info       : SmartBacklogAssistant v{info.BuildVersion} ({info.BuildConfiguration}) | Runtime: {info.FrameworkDescription}");
         sb.AppendLine($"  AI Model Enabled : {info.EnabledAiModel}");
         sb.AppendLine($"  Gemini Key Status: {keyStatus}");
         sb.AppendLine($"  API Key Portal   : {info.KeyPortalUrl}");
-        sb.Append("----------------------------------------");
+        sb.Append(rule);
 
         return sb.ToString().Replace("\r\n", "\n");
     }

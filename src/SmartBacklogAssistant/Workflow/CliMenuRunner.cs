@@ -233,31 +233,19 @@ public sealed class CliMenuRunner
             "./out");
         var jsonStatus = currentSettings.JsonFileOut ? "ON" : "OFF";
         var statusLine = $"  In: {inDisplay} ({files.Count} files)   │   Out: {outDisplay}   │   Export: .md (JSON: {jsonStatus})";
-        var boxInnerWidth = Math.Max(70, statusLine.Length + 2);
-
-        const string titleText = "SHARP BACKLOG ASSISTANT";
-        var leftPad = Math.Max(0, (boxInnerWidth - titleText.Length) / 2);
-        var rightPad = Math.Max(0, boxInnerWidth - titleText.Length - leftPad);
-        var titleLine = new string(' ', leftPad) + titleText + new string(' ', rightPad);
-
-        var headerColor = color.GetHeaderColor();
-        var borderColor = color.GetSubHeaderColor();
-
-        color.WriteLine();
-        color.WriteLineColored($"┌{new string('─', boxInnerWidth)}┐", borderColor);
-        color.WriteColored("│", borderColor);
-        color.WriteColored(titleLine, headerColor);
-        color.WriteLineColored("│", borderColor);
-        color.WriteLineColored($"├{new string('─', boxInnerWidth)}┤", borderColor);
-        color.WriteColored("│", borderColor);
-        color.WriteColored(statusLine.PadRight(boxInnerWidth), ConsoleColor.White);
-        color.WriteLineColored("│", borderColor);
-        color.WriteLineColored($"└{new string('─', boxInnerWidth)}┘", borderColor);
-
         var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
         var providerBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
-        color.WriteMuted($"  Provider: {providerCode} ({providerBadge} | {modelLabel}) │ Live: {(currentSettings.GeminiLive == true ? "ON" : "OFF")} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity)} │ Theme: {themeCode}");
-        color.WriteMuted("  Tip: ↑/↓ + Enter or [0-4] │ Shortcuts [w/g/d/p/v/s/c/?/q] │ /commands │ @filename");
+        var providerLine = $"  Provider: {providerCode} ({providerBadge} | {modelLabel}) │ Live: {(currentSettings.GeminiLive == true ? "ON" : "OFF")} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity)} │ Theme: {themeCode}";
+        const string tipLine = "  Tip: ↑/↓ + Enter or [0-4] │ Shortcuts [w/g/d/p/v/s/c/?/q] │ /commands │ @filename";
+        var bannerWidth = color.ResolveRuleWidth(Math.Max(76, Math.Max(statusLine.Length, providerLine.Length) + 2));
+
+        color.WriteLine();
+        color.WriteHorizontalRule(bannerWidth);
+        color.WriteHeader("  SHARP BACKLOG ASSISTANT");
+        color.WriteLineColored(statusLine, ConsoleColor.White);
+        color.WriteMuted(providerLine);
+        color.WriteMuted(tipLine);
+        color.WriteHorizontalRule(bannerWidth);
         color.WriteLine();
 
         var (valueBadgeFg, valueBadgeBg) = color.GetValueBadgeColors();
@@ -378,7 +366,9 @@ public sealed class CliMenuRunner
         var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
         var providerBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
         var activeLogging = ResolveActiveLogging(sessionOptions, currentSettings);
+        var sectionWidth = color.ResolveRuleWidth();
         color.WriteLine();
+        color.WriteHorizontalRule(sectionWidth);
         color.WriteHeader("=== Backlog Assisted Orchestrator ===");
         color.WriteMuted($"  Workspace : In ./in ({inputFiles.Count} queued) │ Out ./out ({savedFiles.Count} saved) │ JSON: {(currentSettings.JsonFileOut ? "ON" : "OFF")}");
         color.WriteMuted($"  Pipeline  : {providerBadge} ({providerCode} | {modelLabel}) │ Live: {(currentSettings.GeminiLive == true ? "ON" : "OFF")} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity)} │ Log: {CliLogLevelResolver.FormatLogLevelDisplay(activeLogging.Level)} │ Theme: {ConsoleColorWriter.GetThemeCode(currentSettings.Theme)}");
@@ -392,6 +382,7 @@ public sealed class CliMenuRunner
         }
 
         color.WriteMuted("  Tip: ↑/↓ + Enter or [0-6] [d/p/v/c/s/?/q] │ '@filename' to review file │ '/command'");
+        color.WriteHorizontalRule(sectionWidth);
         color.WriteLine();
 
         var (valueBadgeFg, valueBadgeBg) = color.GetValueBadgeColors();
@@ -535,9 +526,13 @@ public sealed class CliMenuRunner
         var modelLabel = currentSettings.ModelName ?? ResolveDefaultModelLabel(activeProvider);
 
         color.WriteLine();
-        color.WriteHeader("=== Create / Generate Backlog ===");
-        color.WriteMuted($"  Source    : In ./in ({files.Count} file(s)) │ Out ./out │ Provider: {providerCode} ({modelLabel})");
-        color.WriteMuted("  Tip: ↑/↓ + Enter or [1-3, d=draft, p=process, @filename, 0/b=back]");
+        color.WriteEmphasizedSection(
+            "=== Create / Generate Backlog ===",
+            () =>
+            {
+                color.WriteMuted($"  Source    : In ./in ({files.Count} file(s)) │ Out ./out │ Provider: {providerCode} ({modelLabel})");
+                color.WriteMuted("  Tip: ↑/↓ + Enter or [1-3, d=draft, p=process, @filename, 0/b=back]");
+            });
         color.WriteLine();
 
         var (valueBadgeFg, valueBadgeBg) = color.GetValueBadgeColors();
@@ -1432,19 +1427,22 @@ public sealed class CliMenuRunner
         var files = _workspaceService.GetInputFiles(workspace.InputDirectory);
 
         color.WriteLine();
-        color.WriteHeader("=== Process Input Files ===");
-        color.WriteMuted($"Queued files in {workspace.InputDirectory}: {files.Count}");
-        for (var index = 0; index < files.Count; index++)
-        {
-            var size = new FileInfo(files[index]).Length;
-            color.WriteLine($"  {Path.GetFileName(files[index])} ({size:N0} bytes)");
-        }
+        color.WriteEmphasizedSection(
+            "=== Process Input Files ===",
+            () =>
+            {
+                color.WriteMuted($"  Queued files in {workspace.InputDirectory}: {files.Count}");
+                for (var index = 0; index < files.Count; index++)
+                {
+                    var size = new FileInfo(files[index]).Length;
+                    color.WriteLine($"    {Path.GetFileName(files[index])} ({size:N0} bytes)");
+                }
 
-        if (files.Count == 0)
-        {
-            color.WriteMuted("  No .txt or .md files are queued.");
-        }
-
+                if (files.Count == 0)
+                {
+                    color.WriteMuted("    No .txt or .md files are queued.");
+                }
+            });
         color.WriteLine();
         var (valueBadgeFg, valueBadgeBg) = color.GetValueBadgeColors();
         var options = new List<HighlightedMenuOption>
@@ -2326,11 +2324,15 @@ public sealed class CliMenuRunner
         MenuState returnState = MenuState.Settings)
     {
         color.WriteLine();
-        color.WriteHeader("=== AI Provider API Key Manager ===");
-        color.WriteMuted("  Secrets stay in runtime session or optional OS User env (NEVER written to settings.json or stderr logs).");
-        color.WriteMuted(_apiKeyService.EnvironmentStore.IsWindowsHost
-            ? "  Scopes: Active Runtime Session (default) or Active Session + OS User Environment."
-            : "  Scopes: Active Runtime Session (default); OS User registry persistence is Windows-only (POSIX shows export guidance).");
+        color.WriteEmphasizedSection(
+            "=== AI Provider API Key Manager ===",
+            () =>
+            {
+                color.WriteMuted("  Secrets stay in runtime session or optional OS User env (NEVER written to settings.json or stderr logs).");
+                color.WriteMuted(_apiKeyService.EnvironmentStore.IsWindowsHost
+                    ? "  Scopes: Active Runtime Session (default) or Active Session + OS User Environment."
+                    : "  Scopes: Active Runtime Session (default); OS User registry persistence is Windows-only (POSIX shows export guidance).");
+            });
         color.WriteLine();
 
         var statuses = _apiKeyService.GetAllProviderStatuses(
@@ -3493,9 +3495,13 @@ public sealed class CliMenuRunner
         var nextFormatLabel = active.Format == LogOutputFormat.Text ? "json" : "text";
 
         color.WriteLine();
-        color.WriteHeader("=== Diagnostic Logging Configuration (stderr) ===");
-        color.WriteMuted($"Active Level  : {CliLogLevelResolver.FormatLogLevelDisplay(active.Level)} ({active.LevelSource})");
-        color.WriteMuted($"Active Format : {CliLogLevelResolver.FormatLogFormatCode(active.Format)} ({active.FormatSource}) — routed to stderr (stdout stays clean)");
+        color.WriteEmphasizedSection(
+            "=== Diagnostic Logging Configuration (stderr) ===",
+            () =>
+            {
+                color.WriteMuted($"  Active Level  : {CliLogLevelResolver.FormatLogLevelDisplay(active.Level)} ({active.LevelSource})");
+                color.WriteMuted($"  Active Format : {CliLogLevelResolver.FormatLogFormatCode(active.Format)} ({active.FormatSource}) — routed to stderr (stdout stays clean)");
+            });
         color.WriteLine();
 
         var options = new List<HighlightedMenuOption>
@@ -3637,9 +3643,12 @@ public sealed class CliMenuRunner
         TextReader input,
         ConsoleColorWriter color)
     {
+        var themeRuleWidth = color.ResolveRuleWidth();
         color.WriteLine();
+        color.WriteHorizontalRule(themeRuleWidth);
         color.WriteHeader("=== CLI Theme Configuration ===");
-        color.WriteMuted($"Active Theme: {ConsoleColorWriter.FormatThemeDisplay(currentSettings.Theme)}");
+        color.WriteMuted($"  Active Theme: {ConsoleColorWriter.FormatThemeDisplay(currentSettings.Theme)}");
+        color.WriteHorizontalRule(themeRuleWidth);
         color.WriteLine();
 
         var options = new List<HighlightedMenuOption>
@@ -3724,19 +3733,23 @@ public sealed class CliMenuRunner
             persistedWireApi: currentSettings.OpenAiWireApi);
         var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
         var activeBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
+        var providerRuleWidth = color.ResolveRuleWidth();
         color.WriteLine();
+        color.WriteHorizontalRule(providerRuleWidth);
         color.WriteHeader("=== AI Provider Orchestrator ===");
         color.WriteMuted($"  Active Provider : {activeBadge} ({activeProviderCode}) │ Model: {currentSettings.ModelName ?? ResolveDefaultModelLabel(activeProvider)}");
         if (activeProvider == AiProviderType.OpenAiGateway || currentSettings.OpenAiBaseUrl is not null)
         {
             color.WriteMuted($"  OpenAI Gateway  : {openAiConfig.BaseUrl} ({openAiConfig.WireApiCode}) │ Key: {(openAiConfig.HasApiKey ? openAiConfig.MaskedApiKey : "not set")}");
         }
+
         if (activeProvider == AiProviderType.XaiGrok || currentSettings.XaiBaseUrl is not null)
         {
             color.WriteMuted($"  xAI Grok API    : {xaiConfig.BaseUrl} ({xaiConfig.WireApiCode}) │ Key: {(xaiConfig.HasApiKey ? xaiConfig.MaskedApiKey : $"not set ({ApiKeyManagementService.XaiApiKeysUrl})")}");
         }
 
         color.WriteMuted("  Recommendation  : 'gemini' (AI Studio), 'copilot-sdk' (Copilot), 'openai' (Gateway), or 'grok' (xAI Grok).");
+        color.WriteHorizontalRule(providerRuleWidth);
         color.WriteLine();
 
         string BadgeDesc(AiProviderType p, string desc) =>
@@ -3749,7 +3762,7 @@ public sealed class CliMenuRunner
             BuildProviderOption("3", "OpenAI Gateway API (openai)", BadgeDesc(AiProviderType.OpenAiGateway, "Direct HTTP /v1/chat/completions or /v1/responses + custom URL"), activeProvider == AiProviderType.OpenAiGateway, isRecommended: true),
             BuildProviderOption("4", "Azure OpenAI / Foundry (azure)", BadgeDesc(AiProviderType.AzureOpenAi, "Direct HTTP or Copilot SDK BYOK when configured, else mock fallback"), activeProvider == AiProviderType.AzureOpenAi, isRecommended: false),
             BuildProviderOption("5", "Anthropic Claude (claude)", BadgeDesc(AiProviderType.AnthropicClaude, "Copilot SDK BYOK when configured, else mock fallback"), activeProvider == AiProviderType.AnthropicClaude, isRecommended: false),
-            BuildProviderOption("6", "xAI Grok API (grok)", BadgeDesc(AiProviderType.XaiGrok, "Direct HTTP https://api.x.ai/v1 with XAI_API_KEY (grok-4.7)"), activeProvider == AiProviderType.XaiGrok, isRecommended: true),
+            BuildProviderOption("6", "xAI Grok API (grok)", BadgeDesc(AiProviderType.XaiGrok, "Direct HTTP https://api.x.ai/v1/responses with XAI_API_KEY (grok-4.7)"), activeProvider == AiProviderType.XaiGrok, isRecommended: true),
             BuildProviderOption("7", "Manual Prompt (manual)", BadgeDesc(AiProviderType.ManualPrompt, "Render Markdown prompt for copy/paste into Copilot or any AI"), activeProvider == AiProviderType.ManualPrompt, isRecommended: false),
             new("M", $"Select Model for '{activeProviderCode}'", null, null, null, "Configure model, view recommendations & official docs"),
             new("G", "Configure OpenAI Gateway URL / API", currentSettings.OpenAiBaseUrl ?? "default", ConsoleColor.Black, ConsoleColor.Cyan, "Set custom gateway base URL & chat/responses wire API"),
@@ -3855,7 +3868,8 @@ public sealed class CliMenuRunner
         color.WriteMuted(isXaiGrok
             ? $"  Current URL     : {currentSettings.XaiBaseUrl ?? $"(env XAI_BASE_URL or {OpenAiGatewayClient.DefaultXaiBaseUrl})"}"
             : $"  Current URL     : {currentSettings.OpenAiBaseUrl ?? "(env OPENAI_BASE_URL or https://api.openai.com/v1)"}");
-        color.WriteMuted($"  Current Wire API: {currentSettings.OpenAiWireApi ?? "chat (default: /v1/chat/completions)"}");
+        var defaultWireDesc = isXaiGrok ? "responses (default: /v1/responses)" : "chat (default: /v1/chat/completions)";
+        color.WriteMuted($"  Current Wire API: {currentSettings.OpenAiWireApi ?? defaultWireDesc}");
         color.WriteColored("Enter Gateway Base URL (or 'default' to clear, Enter to keep current): ", ConsoleColor.Yellow);
         var urlInput = input.ReadLine();
         if (urlInput is null)
@@ -3931,7 +3945,7 @@ public sealed class CliMenuRunner
         var activeGatewayUrlDisplay = isXaiGrok
             ? (currentSettings.XaiBaseUrl ?? "default")
             : (currentSettings.OpenAiBaseUrl ?? "default");
-        color.WriteSuccess($"{(isXaiGrok ? "xAI Grok" : "OpenAI Gateway")} settings updated (URL: {activeGatewayUrlDisplay}, API: {currentSettings.OpenAiWireApi ?? "chat"}). Saved to '{savedPath}'.");
+        color.WriteSuccess($"{(isXaiGrok ? "xAI Grok" : "OpenAI Gateway")} settings updated (URL: {activeGatewayUrlDisplay}, API: {currentSettings.OpenAiWireApi ?? (isXaiGrok ? "responses" : "chat")}). Saved to '{savedPath}'.");
         return MenuState.ProviderSelector;
     }
 
@@ -4145,7 +4159,9 @@ public sealed class CliMenuRunner
 
         while (true)
         {
+            var modelRuleWidth = color.ResolveRuleWidth();
             color.WriteLine();
+            color.WriteHorizontalRule(modelRuleWidth);
             color.WriteHeader($"=== AI Model Selection ({providerCode}) ===");
             color.WriteMuted($"  Active Model   : {currentSettings.ModelName ?? $"automatic ({defaultRecommendedId})"}");
             color.WriteMuted($"  Recommendation : {ModelCatalogService.GetProviderRecommendationSummary(activeProvider)}");
@@ -4156,6 +4172,7 @@ public sealed class CliMenuRunner
                 discoveryNote = null;
             }
 
+            color.WriteHorizontalRule(modelRuleWidth);
             color.WriteLine();
 
             var options = new List<HighlightedMenuOption>(displayEntries.Count + 3);
@@ -4427,28 +4444,32 @@ public sealed class CliMenuRunner
         var activeLogging = ResolveActiveLogging(sessionOptions, currentSettings);
 
         color.WriteLine();
-        color.WriteHeader("=== Workspace & Settings ===");
-        color.WriteMuted($"  Paths  : In: {workspace.InputDirectory} │ Out: {sessionOptions.OutputDirectory}");
+        color.WriteEmphasizedSection(
+            "=== Workspace & Settings ===",
+            () =>
+            {
+                color.WriteMuted($"  Paths  : In: {workspace.InputDirectory} │ Out: {sessionOptions.OutputDirectory}");
 
-        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
-        color.WriteColored("  Active : Provider: ", ConsoleColor.DarkGray);
-        ProviderBadgeService.WriteBadge(color, activeProvider, includeDisplayName: false, preferUnicode: preferUnicodeBadges);
-        color.WriteColored(" ", ConsoleColor.DarkGray);
-        color.WriteColored(providerCode, ConsoleColor.Cyan);
-        color.WriteColored(" (", ConsoleColor.DarkGray);
-        color.WriteColored(modelLabel, ConsoleColor.White);
-        color.WriteColored(") │ Live: ", ConsoleColor.DarkGray);
-        color.WriteColored(liveOn ? "ON" : "OFF", liveOn ? ConsoleColor.Green : ConsoleColor.Red);
-        color.WriteColored(" │ JSON: ", ConsoleColor.DarkGray);
-        color.WriteColored(jsonOn ? "ON" : "OFF", jsonOn ? ConsoleColor.Green : ConsoleColor.DarkYellow);
-        color.WriteColored(" │ Verbosity: ", ConsoleColor.DarkGray);
-        color.WriteColored(DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity), ConsoleColor.Yellow);
-        color.WriteColored(" │ Log: ", ConsoleColor.DarkGray);
-        color.WriteColored($"{CliLogLevelResolver.FormatLogLevelDisplay(activeLogging.Level)} ({CliLogLevelResolver.FormatLogFormatCode(activeLogging.Format)})", CliLogLevelResolver.GetLogLevelColor(activeLogging.Level));
-        color.WriteColored(" │ Theme: ", ConsoleColor.DarkGray);
-        color.WriteLineColored(themeCode, color.GetOptionKeyColor());
+                var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
+                color.WriteColored("  Active : Provider: ", ConsoleColor.DarkGray);
+                ProviderBadgeService.WriteBadge(color, activeProvider, includeDisplayName: false, preferUnicode: preferUnicodeBadges);
+                color.WriteColored(" ", ConsoleColor.DarkGray);
+                color.WriteColored(providerCode, ConsoleColor.Cyan);
+                color.WriteColored(" (", ConsoleColor.DarkGray);
+                color.WriteColored(modelLabel, ConsoleColor.White);
+                color.WriteColored(") │ Live: ", ConsoleColor.DarkGray);
+                color.WriteColored(liveOn ? "ON" : "OFF", liveOn ? ConsoleColor.Green : ConsoleColor.Red);
+                color.WriteColored(" │ JSON: ", ConsoleColor.DarkGray);
+                color.WriteColored(jsonOn ? "ON" : "OFF", jsonOn ? ConsoleColor.Green : ConsoleColor.DarkYellow);
+                color.WriteColored(" │ Verbosity: ", ConsoleColor.DarkGray);
+                color.WriteColored(DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity), ConsoleColor.Yellow);
+                color.WriteColored(" │ Log: ", ConsoleColor.DarkGray);
+                color.WriteColored($"{CliLogLevelResolver.FormatLogLevelDisplay(activeLogging.Level)} ({CliLogLevelResolver.FormatLogFormatCode(activeLogging.Format)})", CliLogLevelResolver.GetLogLevelColor(activeLogging.Level));
+                color.WriteColored(" │ Theme: ", ConsoleColor.DarkGray);
+                color.WriteLineColored(themeCode, color.GetOptionKeyColor());
 
-        color.WriteMuted($"  Config : {_settingsService.GetSettingsFilePath(baseWorkspace)}");
+                color.WriteMuted($"  Config : {_settingsService.GetSettingsFilePath(baseWorkspace)}");
+            });
         color.WriteLine();
     }
 
@@ -4904,17 +4925,20 @@ public sealed class CliMenuRunner
         var allArtifacts = CollectPreviewArtifacts(workspace, sessionOptions);
 
         color.WriteLine();
-        color.WriteHeader(openInOrchestratorReview
+        var previewTitle = openInOrchestratorReview
             ? "=== Preview, Refine & Copy Outcome (Backlog Assisted Orchestrator) ==="
-            : "=== Preview Workspace & Outcomes ===");
+            : "=== Preview Workspace & Outcomes ===";
         if (allArtifacts.Count == 0)
         {
+            color.WriteEmphasizedSection(previewTitle);
             var outputDir = sessionOptions.OutputDirectory ?? workspace.OutputDirectory;
             color.WriteWarning($"  [!] No active draft, saved outcomes (.md/.json in '{outputDir}'), or notes (in '{workspace.InputDirectory}') found.");
             return returnState;
         }
 
-        color.WriteMuted("  Includes: active session outcome, ./out/*.md, ./out/*.json & ./in input notes.");
+        color.WriteEmphasizedSection(
+            previewTitle,
+            () => color.WriteMuted("  Includes: active session outcome, ./out/*.md, ./out/*.json & ./in input notes."));
         IReadOnlyList<PreviewArtifact> candidates = allArtifacts;
         var highlightedKey = "1";
         while (true)
@@ -5086,10 +5110,11 @@ public sealed class CliMenuRunner
     {
         var content = File.ReadAllText(artifact.FullPath);
         color.WriteLine();
-        color.WriteHeader($"=== Preview ({artifact.CategoryBadge.ToUpperInvariant()}): {artifact.DisplayName} ===");
-        color.WriteMuted($"  Path: {artifact.FullPath} ({artifact.SizeBytes:N0} bytes)");
-        color.WriteLine();
+        color.WriteEmphasizedSection(
+            $"=== Preview ({artifact.CategoryBadge.ToUpperInvariant()}): {artifact.DisplayName} ===",
+            () => color.WriteMuted($"  Path: {artifact.FullPath} ({artifact.SizeBytes:N0} bytes)"));
         color.WriteLine(content);
+        color.WriteHorizontalRule();
         color.WriteLine();
 
         var options = new List<HighlightedMenuOption>();
@@ -5250,9 +5275,11 @@ public sealed class CliMenuRunner
                     if (match.Kind is PreviewArtifactKind.JsonExport or PreviewArtifactKind.InputNote)
                     {
                         color.WriteLine();
-                        color.WriteHeader($"=== Preview ({match.CategoryBadge.ToUpperInvariant()}): {match.DisplayName} ===");
-                        color.WriteMuted($"  Path: {match.FullPath}");
+                        color.WriteEmphasizedSection(
+                            $"=== Preview ({match.CategoryBadge.ToUpperInvariant()}): {match.DisplayName} ===",
+                            () => color.WriteMuted($"  Path: {match.FullPath}"));
                         color.WriteLine(File.ReadAllText(match.FullPath));
+                        color.WriteHorizontalRule();
                         return;
                     }
                 }
@@ -5692,29 +5719,33 @@ public sealed class CliMenuRunner
     private static void WriteReplHelp(ConsoleColorWriter color)
     {
         color.WriteLine();
-        color.WriteHeader("Interactive REPL Commands & Context Mentions");
-        color.WriteLine("  Numbers        [1] Backlog Assisted Orchestrator  [2] Create / Generate Backlog  [3] Preview  [4] Settings  [0] Exit");
-        color.WriteLine("  Shortcuts      [w] Orchestrator  [g] Generate  [d] Draft  [p] Process  [v] Preview  [s] Settings  [c] Copy  [?] Help  [q] Quit");
-        color.WriteLine("  Navigation     Use ↑/↓ + Enter or enter [0/b/back] in any submenu to go back, or [q/quit] anytime");
-        color.WriteLine("  /wizard        Open Backlog Assisted Orchestrator hub (/orchestrator, /bao) with all workflows & tools");
-        color.WriteLine("  /generate      Open Create / Generate Backlog submenu (Draft from Goal or Process ./in files)");
-        color.WriteLine("  /process       Open Process menu, or run inline: /process [all|<file>] [--dry-run] [--json]");
-        color.WriteLine("  /draft         Open Guided Draft flow, or inline: /draft \"<goal>\" [-t 01|02|both] [--details \"...\"] [--search] [--preview]");
-        color.WriteLine("  /preview       Preview active session, './out/*.md', './out/*.json', or './in' notes: /preview [filename]");
-        color.WriteLine("  /copy          Copy outcome or field: /copy [simple|raw|md|clean|title|story|desc|ac|alt1..]");
-        color.WriteLine("  /verbosity     Set persisted default verbosity: /verbosity [min|bal|det]");
-        color.WriteLine("  /log-level     Set stderr log severity: /log-level [trace|debug|info|warning|error|critical|none|default]");
-        color.WriteLine("  /log-format    Switch stderr log serialization: /log-format [text|json|default]");
-        color.WriteLine("  /status        Show crisp WSL2/Windows paths, queued files, & AI provider readiness table");
-        color.WriteLine("  /config        Show or update settings: /config [--json on|off] [--in <dir>] [--out <dir>] [--verbosity min|bal|det] [--log-level <lvl>] [--log-format text|json] [--gateway-url <url>] [--wire-api chat|responses]");
-        color.WriteLine("  /provider      Switch AI orchestrator provider (gemini, copilot-sdk, openai, azure, claude, manual)");
-        color.WriteLine("  /keys          Manage AI provider API keys interactively or inline: /keys [status|set|validate|verify|clear] <provider>");
-        color.WriteLine("  /models        List available models for the active provider");
-        color.WriteLine("  /theme         Switch CLI theme (agy, uv, kubectl)");
-        color.WriteLine("  /json [on|off] Toggle dual .md + .json artifact export");
-        color.WriteLine("  /live [on|off] Toggle live AI calls vs offline deterministic fallback");
-        color.WriteLine("  @filename      Attach file context directly, e.g. '@raw-notes.txt' or '@raw-notes.txt Add auth story'");
-        color.WriteLine("  /clear, /exit  Clear screen or exit session");
+        color.WriteEmphasizedSection(
+            "Interactive REPL Commands & Context Mentions",
+            () =>
+            {
+                color.WriteLine("  Numbers        [1] Backlog Assisted Orchestrator  [2] Create / Generate Backlog  [3] Preview  [4] Settings  [0] Exit");
+                color.WriteLine("  Shortcuts      [w] Orchestrator  [g] Generate  [d] Draft  [p] Process  [v] Preview  [s] Settings  [c] Copy  [?] Help  [q] Quit");
+                color.WriteLine("  Navigation     Use ↑/↓ + Enter or enter [0/b/back] in any submenu to go back, or [q/quit] anytime");
+                color.WriteLine("  /wizard        Open Backlog Assisted Orchestrator hub (/orchestrator, /bao) with all workflows & tools");
+                color.WriteLine("  /generate      Open Create / Generate Backlog submenu (Draft from Goal or Process ./in files)");
+                color.WriteLine("  /process       Open Process menu, or run inline: /process [all|<file>] [--dry-run] [--json]");
+                color.WriteLine("  /draft         Open Guided Draft flow, or inline: /draft \"<goal>\" [-t 01|02|both] [--details \"...\"] [--search] [--preview]");
+                color.WriteLine("  /preview       Preview active session, './out/*.md', './out/*.json', or './in' notes: /preview [filename]");
+                color.WriteLine("  /copy          Copy outcome or field: /copy [simple|raw|md|clean|title|story|desc|ac|alt1..]");
+                color.WriteLine("  /verbosity     Set persisted default verbosity: /verbosity [min|bal|det]");
+                color.WriteLine("  /log-level     Set stderr log severity: /log-level [trace|debug|info|warning|error|critical|none|default]");
+                color.WriteLine("  /log-format    Switch stderr log serialization: /log-format [text|json|default]");
+                color.WriteLine("  /status        Show crisp WSL2/Windows paths, queued files, & AI provider readiness table");
+                color.WriteLine("  /config        Show or update settings: /config [--json on|off] [--in <dir>] [--out <dir>] [--verbosity min|bal|det] [--log-level <lvl>] [--log-format text|json] [--gateway-url <url>] [--wire-api chat|responses]");
+                color.WriteLine("  /provider      Switch AI orchestrator provider (gemini, copilot-sdk, openai, grok, azure, claude, manual)");
+                color.WriteLine("  /keys          Manage AI provider API keys interactively or inline: /keys [status|set|validate|verify|clear] <provider>");
+                color.WriteLine("  /models        List available models for the active provider");
+                color.WriteLine("  /theme         Switch CLI theme (agy, uv, kubectl)");
+                color.WriteLine("  /json [on|off] Toggle dual .md + .json artifact export");
+                color.WriteLine("  /live [on|off] Toggle live AI calls vs offline deterministic fallback");
+                color.WriteLine("  @filename      Attach file context directly, e.g. '@raw-notes.txt' or '@raw-notes.txt Add auth story'");
+                color.WriteLine("  /clear, /exit  Clear screen or exit session");
+            });
     }
 
     private static (string BacklogType, bool CombinedOutput, OutcomeVerbosity Verbosity) ParseGuidedFormatAndVerbosity(
