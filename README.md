@@ -57,7 +57,7 @@ Browse the full [docs/README.md](docs/README.md) index or jump directly to a gui
 | Configuration | [providers.md](docs/configuration/providers.md) | Gemini, Copilot SDK, OpenAI Gateway, xAI Grok, Azure/Claude, badges, and verification commands |
 | Configuration | [environment-variables.md](docs/configuration/environment-variables.md) | Runtime, provider, logging, NuGet, and Project V2 environment variables |
 | Configuration | [logging-and-secrets.md](docs/configuration/logging-and-secrets.md) | `stderr` telemetry, secret redaction, GCP/CLI secret injection, and `*`-masked API key management |
-| Configuration | [workspace.md](docs/configuration/workspace.md) | Windows/WSL2 `./in` & `./out` paths and secret-free `settings.json` |
+| Configuration | [workspace.md](docs/configuration/workspace.md) | Windows/WSL2 `./in` & `./out` paths, untracked `settings.json` (`.gitignore`), and [`settings.schema.json`](schemas/settings.schema.json) |
 | Operations | [releases.md](docs/operations/releases.md) | Tag-driven release pipeline, local packaging, checksums, and attestation |
 | Operations | [containers.md](docs/operations/containers.md) | Podman OCI build and Kubernetes pod deployment (`Containerfile`) |
 | Operations | [github-project.md](docs/operations/github-project.md) | GitHub Project V2 schema, saved views, bootstrap, and lifecycle sync |

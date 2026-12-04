@@ -25,7 +25,7 @@ backlog draft "Verify Linux Dogfood Setup" -t 02 --preview --offline
 | Configuration | [providers.md](configuration/providers.md) | Multi-provider AI orchestration (`gemini`, `copilot-sdk`, `openai`, `grok`, `azure`, `claude`, `manual`), SVG/CLI badges, credentials, and verification |
 | Configuration | [environment-variables.md](configuration/environment-variables.md) | Complete runtime, workspace, clipboard, AI provider, logging, NuGet, and Project V2 environment variables |
 | Configuration | [logging-and-secrets.md](configuration/logging-and-secrets.md) | `stderr` diagnostic logging, secret redaction, and interactive `*`-masked API key management |
-| Configuration | [workspace.md](configuration/workspace.md) | Native Linux (`SBA_WORKSPACE_ROOT`), WSL2, and Windows `./in` & `./out` mapping and `settings.json` persistence |
+| Configuration | [workspace.md](configuration/workspace.md) | Native Linux (`SBA_WORKSPACE_ROOT`), WSL2, and Windows `./in` & `./out` mapping, untracked `settings.json` (`.gitignore`), and [`settings.schema.json`](../schemas/settings.schema.json) setup |
 | Operations | [releases.md](operations/releases.md) | Maintainer release workflow, local packaging dry-runs, `SHA256SUMS.txt`, and SLSA provenance |
 | Operations | [containers.md](operations/containers.md) | Rootless Linux Podman/OCI container build, volume mounts, and Kubernetes pod deployment |
 | Operations | [github-project.md](operations/github-project.md) | GitHub Project V2 schema, custom fields, saved views, bootstrap scripts, and automated PR lifecycle sync |

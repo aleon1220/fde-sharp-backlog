@@ -38,7 +38,7 @@ When API credentials (`gemini`, `openai`, `grok`, `azure`, `claude`, `copilot-sd
 * **Optional Live Endpoint Verification (`--verify`):**
   * Tests connectivity against Google Gemini, OpenAI Gateway (`/models`), xAI Grok (`https://api.x.ai/v1/models`), Azure OpenAI / Foundry (`/models`), Anthropic Claude (`/v1/models`), or GitHub Copilot SDK / `api.github.com/user` with `SecretRedactor`-scrubbed error messages.
 * **Session-First Storage & POSIX Persistence Guidance:**
-  * Stores keys in [`SessionEnvironmentStore`](../../src/SmartBacklogAssistant/Services/SessionEnvironmentStore.cs) (`session` runtime overlay by default) and NEVER writes plaintext secrets to `settings.json`.
+  * Stores keys in [`SessionEnvironmentStore`](../../src/SmartBacklogAssistant/Services/SessionEnvironmentStore.cs) (`session` runtime overlay by default) and NEVER writes plaintext secrets to `settings.json` (additionally excluded from git via `.gitignore`, with schema validation in [`schemas/settings.schema.json`](../../schemas/settings.schema.json) per [workspace.md](workspace.md)).
   * On Windows, `--scope user` persists to `EnvironmentVariableTarget.User`; on Linux/macOS, the CLI keeps the key in active session memory and prints the exact POSIX `export` hint for `~/.bashrc` or `~/.zshrc` if persistent shell configuration is desired.
 
 ```bash

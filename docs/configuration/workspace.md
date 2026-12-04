@@ -47,4 +47,25 @@ backlog status
 backlog process linux-note.txt --dry-run --offline
 ```
 
-See also: [install-binary.md](../getting-started/install-binary.md) · [cli.md](../usage/cli.md) · [logging-and-secrets.md](logging-and-secrets.md) · [environment-variables.md](environment-variables.md)
+## Untracked `settings.json`, Schema & Setup Guidance ([Issue #78](https://github.com/aleon1220/fde-sharp-backlog/issues/78))
+
+* **Excluded from Git (`.gitignore`):** Repository rules exclude `settings.json` and `**/smart-backlog-assistant/settings.json` from version control while keeping shared editor defaults (`!.vscode/settings.json`) tracked so local workspace paths, custom endpoints, and user preferences never leak into commits.
+* **Schema & Template Files:**
+  * [`schemas/settings.schema.json`](../../schemas/settings.schema.json) defines every persisted setting (`jsonFileOut`, `theme`, `modelName`, `geminiLive`, `customInputDirectory`, `customOutputDirectory`, `preferredProvider`, `defaultVerbosity`, `logLevel`, `logFormat`, `openAiBaseUrl`, `openAiWireApi`, `xaiBaseUrl`), allowed camelCase enum values, and defaults (`additionalProperties: false`).
+  * [`schemas/settings.example.json`](../../schemas/settings.example.json) provides a secret-free template with `$schema` wiring ready for local setup and IDE validation.
+* **Setup Steps (Automatic or Manual):**
+  * **Option A — Guided CLI / REPL Setup (Recommended):** Run `backlog config ...` (or `[4] Settings` inside the interactive REPL) to generate `<workspace>/smart-backlog-assistant/settings.json` automatically with validated values.
+  * **Option B — Copy Starter Template:** Copy `schemas/settings.example.json` to `<workspace>/smart-backlog-assistant/settings.json` and update `"$schema"` to point to your checkout path for IDE autocomplete; keep API keys strictly in OS environment variables, GCP Secret Manager, or `backlog keys` (never in `settings.json`).
+
+```bash
+# Option A: Generate settings.json automatically via CLI
+export SBA_WORKSPACE_ROOT="$HOME/workspace"
+backlog config --provider grok --model grok-4.7 --theme agy --verbosity bal --json off
+backlog config --show
+
+# Option B: Initialize manually from template (untracked by git)
+mkdir -p "$SBA_WORKSPACE_ROOT/smart-backlog-assistant"
+cp schemas/settings.example.json "$SBA_WORKSPACE_ROOT/smart-backlog-assistant/settings.json"
+```
+
+See also: [install-binary.md](../getting-started/install-binary.md) · [cli.md](../usage/cli.md) · [logging-and-secrets.md](logging-and-secrets.md) · [environment-variables.md](environment-variables.md) · [settings.schema.json](../../schemas/settings.schema.json)

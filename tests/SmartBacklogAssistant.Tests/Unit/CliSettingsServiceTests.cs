@@ -1,3 +1,4 @@
+using System.Text.Json;
 using SmartBacklogAssistant.Domain;
 using SmartBacklogAssistant.Services;
 
@@ -5,6 +6,9 @@ namespace SmartBacklogAssistant.Tests.Unit;
 
 public sealed class CliSettingsServiceTests : IDisposable
 {
+    private static readonly string RepositoryRoot =
+        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+
     private readonly string _tempRoot;
 
     public CliSettingsServiceTests()
@@ -115,6 +119,70 @@ public sealed class CliSettingsServiceTests : IDisposable
         Assert.Equal("gpt-4.1-mini", loaded.ModelName);
         Assert.Equal("https://gateway.internal/v1", loaded.OpenAiBaseUrl);
         Assert.Equal("responses", loaded.OpenAiWireApi);
+    }
+
+    [Fact]
+    public void Gitignore_ExcludesWorkspaceSettingsJsonWhilePreservingVsCodeSettings()
+    {
+        var gitignorePath = Path.Combine(RepositoryRoot, ".gitignore");
+        Assert.True(File.Exists(gitignorePath), $"Expected .gitignore at '{gitignorePath}'.");
+
+        var lines = File.ReadAllLines(gitignorePath)
+            .Select(l => l.Trim())
+            .Where(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith('#'))
+            .ToArray();
+
+        Assert.Contains("settings.json", lines);
+        Assert.Contains("**/smart-backlog-assistant/settings.json", lines);
+        Assert.Contains("!.vscode/settings.json", lines);
+    }
+
+    [Fact]
+    public void SettingsSchemaAndExampleTemplate_CoverAllCliSettingsFieldsWithoutSecrets()
+    {
+        var schemaPath = Path.Combine(RepositoryRoot, "schemas", "settings.schema.json");
+        var examplePath = Path.Combine(RepositoryRoot, "schemas", "settings.example.json");
+        Assert.True(File.Exists(schemaPath), $"Expected schema at '{schemaPath}'.");
+        Assert.True(File.Exists(examplePath), $"Expected template at '{examplePath}'.");
+
+        using var schemaDoc = JsonDocument.Parse(File.ReadAllText(schemaPath));
+        var root = schemaDoc.RootElement;
+        Assert.Equal("https://json-schema.org/draft/2020-12/schema", root.GetProperty("$schema").GetString());
+        Assert.False(root.GetProperty("additionalProperties").GetBoolean());
+
+        var propertiesElement = root.GetProperty("properties");
+        var schemaPropNames = propertiesElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("$schema", schemaPropNames);
+
+        foreach (var clrProp in typeof(CliSettings).GetProperties())
+        {
+            var camelName = JsonNamingPolicy.CamelCase.ConvertName(clrProp.Name);
+            Assert.Contains(camelName, schemaPropNames);
+            var propObj = propertiesElement.GetProperty(camelName);
+            Assert.False(string.IsNullOrWhiteSpace(propObj.GetProperty("description").GetString()));
+        }
+
+        var providerEnum = propertiesElement.GetProperty("preferredProvider").GetProperty("enum")
+            .EnumerateArray()
+            .Where(e => e.ValueKind == JsonValueKind.String)
+            .Select(e => e.GetString()!)
+            .ToArray();
+        Assert.Contains("googleGemini", providerEnum);
+        Assert.Contains("xaiGrok", providerEnum);
+        Assert.Contains("openAiGateway", providerEnum);
+
+        var exampleText = File.ReadAllText(examplePath);
+        Assert.DoesNotContain("apiKey", exampleText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("token", exampleText, StringComparison.OrdinalIgnoreCase);
+
+        var sut = new CliSettingsService();
+        var loadedExample = sut.LoadFromPath(examplePath);
+        Assert.False(loadedExample.JsonFileOut);
+        Assert.Equal(CliThemeStyle.Agy, loadedExample.Theme);
+        Assert.Equal(AiProviderType.GoogleGemini, loadedExample.PreferredProvider);
+        Assert.Equal(OutcomeVerbosity.Balanced, loadedExample.DefaultVerbosity);
+        Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Warning, loadedExample.LogLevel);
+        Assert.Equal(LogOutputFormat.Text, loadedExample.LogFormat);
     }
 
     public void Dispose()
