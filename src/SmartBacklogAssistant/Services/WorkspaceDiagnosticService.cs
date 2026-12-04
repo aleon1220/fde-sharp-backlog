@@ -68,6 +68,12 @@ public sealed class WorkspaceDiagnosticService
             persistedBaseUrl: settings.OpenAiBaseUrl,
             explicitWireApi: options.OpenAiWireApi,
             persistedWireApi: settings.OpenAiWireApi);
+        var xaiDiag = _providerOrchestrator.ResolveXaiGrokConfig(
+            explicitApiKey: activeProvider == AiProviderType.XaiGrok ? options.ApiKey : null,
+            explicitBaseUrl: activeProvider == AiProviderType.XaiGrok ? options.OpenAiBaseUrl : null,
+            persistedXaiBaseUrl: settings.XaiBaseUrl,
+            explicitWireApi: activeProvider == AiProviderType.XaiGrok ? options.OpenAiWireApi : null,
+            persistedWireApi: settings.OpenAiWireApi);
         var inputFiles = _workspaceService.GetInputFiles(workspace.InputDirectory);
         var outputFiles = Directory.Exists(workspace.OutputDirectory)
             ? Directory.EnumerateFiles(workspace.OutputDirectory).Count()
@@ -94,6 +100,15 @@ public sealed class WorkspaceDiagnosticService
                     ? $"Needs OPENAI_API_KEY @ {openAiDiag.BaseUrl} ({openAiDiag.WireApiCode})"
                     : $"Not set ({openAiDiag.BaseUrl} | {openAiDiag.WireApiCode})";
 
+        var xaiSummary = !xaiDiag.IsValidBaseUrl
+            ? xaiDiag.ValidationError!
+            : xaiDiag.HasApiKey
+                ? $"{xaiDiag.ApiKeySourceDetail} [{xaiDiag.MaskedApiKey}] @ {xaiDiag.BaseUrl} ({xaiDiag.WireApiCode})"
+                : $"Not set ({xaiDiag.BaseUrl} | {ApiKeyManagementService.XaiApiKeysUrl})";
+
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
+        var activeProviderBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
+
         var rows = new List<(string Section, string Setting, string Value, ConsoleColor ValueColor)>
         {
             ("Runtime", "OS & .NET", platformSummary, ConsoleColor.Green),
@@ -108,10 +123,11 @@ public sealed class WorkspaceDiagnosticService
             ("Paths", "Settings File", _settingsService.GetSettingsFilePath(baseWorkspace), ConsoleColor.DarkGray),
             ("Export", "Artifact Format", effectiveJson ? "ON (.md + .json)" : "OFF (.md only)", effectiveJson ? ConsoleColor.Green : ConsoleColor.Yellow),
             ("Prompts", "Template Source", promptStatusDisplay, promptReady ? ConsoleColor.Green : ConsoleColor.Yellow),
-            ("AI", "Active Provider", $"{RuntimeEnvironmentService.FormatProviderCode(activeProvider)} ({(effectiveLive ? "Live" : "Offline")})", ConsoleColor.Cyan),
+            ("AI", "Active Provider", $"{activeProviderBadge} ({RuntimeEnvironmentService.FormatProviderCode(activeProvider)} | {(effectiveLive ? "Live" : "Offline")})", ConsoleColor.Cyan),
             ("AI", "Active Model", runtimeInfo.EnabledAiModel, ConsoleColor.Green),
             ("AI", "Gemini API Key", secret.IsConfigured ? $"{secret.SourceDetail} [{secret.MaskedKey}]" : $"Not set ({secret.KeyPortalUrl})", secret.IsConfigured ? ConsoleColor.Green : ConsoleColor.Yellow),
             ("AI", "OpenAI Gateway", openAiSummary, !openAiDiag.IsValidBaseUrl ? ConsoleColor.Red : openAiDiag.HasApiKey ? ConsoleColor.Green : ConsoleColor.Yellow),
+            ("AI", "xAI Grok API", xaiSummary, !xaiDiag.IsValidBaseUrl ? ConsoleColor.Red : xaiDiag.HasApiKey ? ConsoleColor.Green : ConsoleColor.Yellow),
             ("AI", "Copilot SDK", copilotDiag.Summary, copilotDiag.RuntimeAvailable ? ConsoleColor.Green : ConsoleColor.Yellow)
         };
 
@@ -130,13 +146,16 @@ public sealed class WorkspaceDiagnosticService
             options.OpenAiBaseUrl,
             settings.OpenAiBaseUrl,
             options.OpenAiWireApi,
-            settings.OpenAiWireApi);
+            settings.OpenAiWireApi,
+            settings.XaiBaseUrl);
         foreach (var entry in matrix)
         {
             var marker = entry.IsReady ? "[✓]" : "[!]";
             var lineColor = entry.IsReady ? ConsoleColor.Green : ConsoleColor.Yellow;
             var activeTag = entry.Provider == activeProvider ? " (active)" : string.Empty;
+            var badge = ProviderBadgeService.FormatCliBadge(entry.Provider, includeDisplayName: false, preferUnicode: preferUnicodeBadges);
             color.WriteColored($"  {marker} ", lineColor);
+            color.WriteColored($"{badge} ", ProviderBadgeService.GetBadge(entry.Provider).BrandColor);
             color.WriteColored($"{entry.DisplayName}{activeTag}".PadRight(32), ConsoleColor.White);
             color.WriteColored($"[{entry.Mode}] ".PadRight(16), ConsoleColor.Cyan);
             color.WriteLineColored(entry.Detail, ConsoleColor.DarkGray);
@@ -161,6 +180,15 @@ public sealed class WorkspaceDiagnosticService
             ? $"{CliLogLevelResolver.FormatLogFormatCode(persistedFormat)} (stderr)"
             : $"{CliLogLevelResolver.FormatLogFormatCode(CliLogLevelResolver.DefaultLogFormat)} (default, stderr)";
 
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
+        var providerBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
+        var gatewayUrlValue = activeProvider == AiProviderType.XaiGrok
+            ? settings.XaiBaseUrl ?? $"(env / default {OpenAiGatewayClient.DefaultXaiBaseUrl})"
+            : settings.OpenAiBaseUrl ?? "(env / default api.openai.com/v1)";
+        var hasCustomGateway = activeProvider == AiProviderType.XaiGrok
+            ? !string.IsNullOrWhiteSpace(settings.XaiBaseUrl)
+            : !string.IsNullOrWhiteSpace(settings.OpenAiBaseUrl);
+
         var rows = new List<(string Section, string Setting, string Value, ConsoleColor ValueColor)>
         {
             ("Export", "JSON Export (--json)", settings.JsonFileOut ? "ON (.md + .json)" : "OFF (.md only)", settings.JsonFileOut ? ConsoleColor.Green : ConsoleColor.Yellow),
@@ -170,10 +198,10 @@ public sealed class WorkspaceDiagnosticService
             ("UI", "Verbosity", DescriptionFormatter.FormatVerbosityLabel(effectiveVerbosity), ConsoleColor.Cyan),
             ("Logging", "Log Level", logLevelDisplay, CliLogLevelResolver.GetLogLevelColor(effectiveLogLevel)),
             ("Logging", "Log Format", logFormatDisplay, ConsoleColor.Cyan),
-            ("AI", "Provider (--provider)", RuntimeEnvironmentService.FormatProviderCode(activeProvider), ConsoleColor.Green),
+            ("AI", "Provider (--provider)", $"{providerBadge} ({RuntimeEnvironmentService.FormatProviderCode(activeProvider)})", ConsoleColor.Green),
             ("AI", "Live AI (--live)", (settings.GeminiLive ?? true) ? "ON" : "OFF", (settings.GeminiLive ?? true) ? ConsoleColor.Green : ConsoleColor.Yellow),
             ("AI", "Model (--model)", settings.ModelName ?? "automatic", ConsoleColor.Gray),
-            ("AI", "Gateway URL", settings.OpenAiBaseUrl ?? "(env / default api.openai.com/v1)", string.IsNullOrWhiteSpace(settings.OpenAiBaseUrl) ? ConsoleColor.DarkGray : ConsoleColor.Cyan),
+            ("AI", "Gateway URL", gatewayUrlValue, !hasCustomGateway ? ConsoleColor.DarkGray : ConsoleColor.Cyan),
             ("AI", "Gateway API", settings.OpenAiWireApi ?? "chat (default)", string.IsNullOrWhiteSpace(settings.OpenAiWireApi) ? ConsoleColor.DarkGray : ConsoleColor.Cyan),
             ("Storage", "settings.json", _settingsService.GetSettingsFilePath(baseWorkspace), ConsoleColor.DarkGray)
         };

@@ -21,6 +21,8 @@ public sealed partial class SecretRedactor
         "ANTHROPIC_API_KEY",
         "COPILOT_BYOK_API_KEY",
         OpenAiGatewayClient.ApiKeyEnvVar,
+        OpenAiGatewayClient.XaiApiKeyEnvVar,
+        OpenAiGatewayClient.GrokApiKeyEnvVar,
         "NUGET_AUTH_TOKEN",
         "VSS_NUGET_ACCESSTOKEN",
         "PROJECT_TOKEN",
@@ -113,6 +115,7 @@ public sealed partial class SecretRedactor
         var result = GeminiKeyRegex().Replace(text, static match => GeminiSecretProvider.MaskKey(match.Value));
         result = GitHubTokenRegex().Replace(result, static match => GeminiSecretProvider.MaskKey(match.Value));
         result = SkPrefixedKeyRegex().Replace(result, static match => GeminiSecretProvider.MaskKey(match.Value));
+        result = XaiKeyRegex().Replace(result, static match => GeminiSecretProvider.MaskKey(match.Value));
         result = BearerHeaderRegex().Replace(
             result,
             static match => match.Groups[1].Value + GeminiSecretProvider.MaskKey(match.Groups[2].Value));
@@ -137,6 +140,10 @@ public sealed partial class SecretRedactor
     // Anthropic / OpenAI sk-* keys
     [GeneratedRegex(@"\bsk-(?:ant-|proj-)?[A-Za-z0-9\-_]{12,}\b", RegexOptions.CultureInvariant)]
     private static partial Regex SkPrefixedKeyRegex();
+
+    // xAI Grok xai-* keys
+    [GeneratedRegex(@"\bxai-[A-Za-z0-9\-_]{12,}\b", RegexOptions.CultureInvariant)]
+    private static partial Regex XaiKeyRegex();
 
     // Authorization: Bearer <token>
     [GeneratedRegex(@"(?i)(Authorization\s*[:=]\s*Bearer\s+)([^\s""',;]+)", RegexOptions.CultureInvariant)]

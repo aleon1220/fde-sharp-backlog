@@ -128,13 +128,14 @@ public sealed class ApiKeyManagementServiceTests
         var store = new SessionEnvironmentStore(externalReader: _ => null);
         var service = new ApiKeyManagementService(store);
 
-        var standardResult = service.ValidateKeyFormat(AiProviderType.OpenAiGateway, "gw-token-1234567890");
+        var standardResult = service.ValidateKeyFormat(AiProviderType.OpenAiGateway, "voc-gateway-token-1234567890");
         Assert.False(standardResult.IsValid);
+        Assert.Contains("https://openai.vocareum.com/v1", standardResult.ErrorMessage ?? string.Empty);
 
         var customGatewayResult = service.ValidateKeyFormat(
             AiProviderType.OpenAiGateway,
-            "gw-token-1234567890",
-            explicitOpenAiBaseUrl: "https://gateway.internal/v1");
+            "voc-gateway-token-1234567890",
+            explicitOpenAiBaseUrl: "https://openai.vocareum.com/v1");
         Assert.True(customGatewayResult.IsValid);
         Assert.Equal("****7890", customGatewayResult.MaskedKey);
     }
@@ -225,7 +226,7 @@ public sealed class ApiKeyManagementServiceTests
     }
 
     [Fact]
-    public void VerifyKeyLive_WhenProviderReturns401ReflectingSecret_RedactsSecretAndLogsOnlyMasked()
+    public void VerifyKeyLive_WhenProviderReturns401OrGateway404_RedactsSecretAndProvidesCustomGatewayHint()
     {
         var rawSecret = "sk-ant-SecretEchoedIn401Error9999";
         using var errWriter = new StringWriter();
@@ -245,8 +246,14 @@ public sealed class ApiKeyManagementServiceTests
                 "application/json")
         });
 
+        var notFoundGatewayHandler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound)
+        {
+            Content = new StringContent("""{"error":{"message":"Not Found"}}""", Encoding.UTF8, "application/json")
+        });
+
         var service = new ApiKeyManagementService(
             store,
+            openAiGatewayClient: new OpenAiGatewayClient(new HttpClient(notFoundGatewayHandler)),
             verificationHttpClient: new HttpClient(failingHandler),
             secretRedactor: redactor,
             loggerFactory: loggerFactory);
@@ -264,6 +271,14 @@ public sealed class ApiKeyManagementServiceTests
         Assert.DoesNotContain(rawSecret, verifyResult.Message);
         Assert.DoesNotContain(rawSecret, verifyResult.LiveVerification.ErrorMessage ?? string.Empty);
         Assert.Null(store.Read("ANTHROPIC_API_KEY"));
+
+        var gateway404 = service.VerifyKeyLive(
+            AiProviderType.OpenAiGateway,
+            "voc-vocareum-token-4455",
+            explicitOpenAiBaseUrl: "https://openai.vocareum.com/v1");
+        Assert.False(gateway404.Succeeded);
+        Assert.Equal(404, gateway404.HttpStatusCode);
+        Assert.Contains("/chat/completions", gateway404.ActionableHint ?? string.Empty);
 
         var stderrLogs = errWriter.ToString();
         Assert.DoesNotContain(rawSecret, stderrLogs);

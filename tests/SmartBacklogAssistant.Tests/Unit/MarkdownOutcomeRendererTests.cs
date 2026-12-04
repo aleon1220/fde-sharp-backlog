@@ -288,4 +288,34 @@ public sealed class MarkdownOutcomeRendererTests
         Assert.Contains("Objective:", type02Outcome.Description);
         Assert.Contains("Gather official rules and dates", type02Outcome.Description);
     }
+
+    [Fact]
+    public void WriteOutcomeTable_WithSimplifiedMode_UsesConciseOutcomeTitleAndOmitsRedundantChrome()
+    {
+        var markdown = """
+            # [Jira - schedule (Type02)] Simplify Outcome Header
+
+            ## Description
+            **Objective:** Keep rendered output readable and uncluttered.
+            """;
+
+        using var writer = new StringWriter();
+        var color = new ConsoleColorWriter(writer, enableColor: false);
+
+        MarkdownOutcomeRenderer.WriteOutcomeTable(
+            color,
+            [markdown],
+            includeAlternatives: false,
+            simplified: true);
+
+        var rendered = writer.ToString().Replace("\r\n", "\n");
+        Assert.Contains("Outcome (schedule (Type02))", rendered);
+        Assert.Contains("Title", rendered);
+        Assert.Contains("Simplify Outcome Header", rendered);
+        Assert.Contains("Objective: Keep rendered output readable and uncluttered.", rendered);
+        Assert.DoesNotContain("Smart Backlog Assistant — Markdown Outcome", rendered);
+        Assert.DoesNotContain("Markdown Content", rendered);
+        Assert.DoesNotContain("Stage / Type", rendered);
+        Assert.DoesNotContain("Provider Badge:", rendered);
+    }
 }

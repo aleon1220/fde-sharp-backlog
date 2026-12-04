@@ -27,26 +27,29 @@ dotnet run --project src/SmartBacklogAssistant -- status
 backlog draft "Implement OAuth2 PKCE Login" --type 01 --preview --offline
 backlog draft "Check Geocaching 2026 hiding movie theme" -t 02 -d "Include rules and dates" --search
 backlog draft "Implement OAuth2 PKCE Login" -t 01 --provider openai --gateway-url https://api.openai.com/v1 --wire-api responses --preview
+backlog draft "Add API Rate Limiter" -t 01 --provider grok -m grok-4.7 --preview --offline
 backlog draft "Add Redis Distributed Cache" --type both --json --offline
 ```
 
 ## 2. Process Discovery Files (`process` / `run`)
 
 * **Batch or Targeted Processing:** Pass `all` (default) to process all `.txt`/`.md` files in `./in`, or specify a single filename / `@filename` context mention.
+* **Consistent Timestamped Artifacts:** Outputs written inside `./out` use standardized `yyyy-MM-dd_HHmm-<concise-name>-goal.md` filenames (covering the legacy `jira-backlog-item.md` and `type01-/type02-<slug>.md` names now documented in [archive.md](../archive.md)).
 * **Dual Export (`--json`):** Emit `.json` artifacts alongside `.md` files in `./out`.
 
 ```bash
 # Preview all queued ./in discovery files without writing to disk
 backlog process all --dry-run --offline
 
-# Process a specific file with Copilot SDK or OpenAI Gateway and dual .md + .json output
+# Process a specific file with Copilot SDK, OpenAI Gateway, or xAI Grok and dual .md + .json output
 backlog process raw-notes.txt -t 01 --provider copilot-sdk --json
 backlog process raw-notes.txt -t 01 --provider openai --gateway-url https://api.openai.com/v1 --wire-api chat
+backlog process raw-notes.txt -t 01 --provider grok --offline
 ```
 
 ## 3. Preview, Interactive Selection & Linux Piping (`preview` / `view`)
 
-* **Unified Table Preview:** Read and render any saved `./out/*.md` outcome (`latest` or a filename) in the 2-column colored terminal table.
+* **Unified Table Preview:** Read and render any saved `./out/*.md` outcome (`latest` or a filename, including standardized `yyyy-MM-dd_HHmm-*-goal.md` files) in the 2-column colored terminal table.
 * **Clipboard & Field Copy (`--copy`):** Copy `simple` (`Title / --- / Description`), `clean` (unbordered plain text), `raw` (bordered table), `md` (Markdown), or individual Jira fields (`title`, `story`, `desc`, `ac`, `alt1..alt3`) via `wl-copy`, `xclip`, `xsel`, or ANSI `OSC 52` (`SBA_OSC52=1`).
 * **Clean `stdout` Piping (`--select`):** Interactive prompts route to `stderr` so `stdout` can be piped directly into Linux CLI tools (`jq`, `xargs`, `gh issue create`) with `2>/dev/null`.
 
@@ -69,34 +72,37 @@ TITLE="$(backlog preview latest --copy title 2>/dev/null)"
 ```bash
 # Persist workspace settings in $SBA_WORKSPACE_ROOT/smart-backlog-assistant/settings.json
 backlog config --json on --in ./in --out ./out --theme uv --provider copilot-sdk --verbosity bal --log-level info --log-format text
-backlog config --provider openai --gateway-url https://proxy.internal/v1 --wire-api responses -m gpt-4.1-mini
+backlog config --provider grok --model grok-4.7
+backlog config --provider openai --gateway-url https://openai.vocareum.com/v1 --wire-api chat -m gpt-4o
 backlog config --show
 ```
 
 ## 5. AI Provider API Key Management (`keys` / `key`)
 
-* **Masked Key Lifecycle:** Enter keys interactively with `*` keystroke masking, validate format/prefix rules offline, verify live against provider endpoints (`--verify`), or clear session/user keys.
+* **Masked Key Lifecycle:** Enter keys interactively with `*` keystroke masking, validate format/prefix rules offline, verify live against provider endpoints (`--verify`), persist across CLI invocations with `--scope user` (Windows User env or encrypted Linux `tmpfs` RAM via [`LinuxUserMemoryKeyStore`](../../src/SmartBacklogAssistant/Services/LinuxUserMemoryKeyStore.cs)), or clear session/user keys (`--scope session|all`).
 
 ```bash
-# Inspect masked key status across all 5 API-key providers (table or JSON)
+# Inspect masked key status across all 6 API-key providers (table or JSON)
 backlog keys status
 backlog keys status --json
 
-# Set, validate, live-verify, or clear provider keys
+# Set, validate, live-verify, or clear provider keys (works across CLI runs on Windows & Linux)
 backlog keys set gemini
+backlog keys set grok --verify
 backlog keys set openai --verify --scope user
+backlog keys set openai --gateway-url https://openai.vocareum.com/v1 --verify
 backlog keys set azure --gateway-url https://<resource>.openai.azure.com --verify
 backlog keys validate claude
 backlog keys verify all
 backlog keys clear openai --scope all
 ```
 
-## 6. Diagnostic `stderr` Logging & Pre-Flight Status (`status` / `doctor`)
+## 6. Diagnostic `stderr` Logging, Provider Badges & Pre-Flight Status (`status` / `doctor`)
 
-* **`stderr` Isolation:** All logs write to `stderr` (`--log-level <trace..none>`, `--log-format <text|json>`) with automatic secret redaction, keeping `stdout` clean.
+* **`stderr` Isolation & Provider Badges:** All logs write to `stderr` (`--log-level <trace..none>`, `--log-format <text|json>`) with automatic secret redaction, while `stdout` diagnostic tables and `AI Provider Matrix:` rows display each provider's ANSI-colored icon or ASCII-fallback badge alongside bundled SVGs under `assets/badges/`.
 
 ```bash
-# Inspect workspace paths, bundled prompts, and 6-provider AI readiness matrix
+# Inspect workspace paths, bundled prompts, provider badges, and 7-provider AI readiness matrix
 backlog status
 
 # Capture structured NDJSON debug telemetry to a file while keeping terminal stdout clean
@@ -109,4 +115,4 @@ SBA_LOG_LEVEL=debug SBA_LOG_FORMAT=json backlog status 2>> sba-debug.jsonl
 * **Aliases:** `run` (`process`), `add` (`draft`), `doctor` (`status`), `view` (`preview`), `key` (`keys`), `menu`/`tui`.
 * **Command Help:** Run `backlog <command> --help` (e.g., `backlog draft --help`, `backlog keys --help`, `backlog preview --help`) for command-specific flags.
 
-See also: [interactive-repl.md](interactive-repl.md) · [providers.md](../configuration/providers.md) · [logging-and-secrets.md](../configuration/logging-and-secrets.md) · [workspace.md](../configuration/workspace.md)
+See also: [interactive-repl.md](interactive-repl.md) · [providers.md](../configuration/providers.md) · [logging-and-secrets.md](../configuration/logging-and-secrets.md) · [workspace.md](../configuration/workspace.md) · [archive.md](../archive.md)

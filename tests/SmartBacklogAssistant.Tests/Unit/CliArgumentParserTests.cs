@@ -8,7 +8,7 @@ public sealed class CliArgumentParserTests
         var options = Program.ParseArgs([]);
 
         Assert.Equal("samples/raw-notes.txt", options.InputFilePath);
-        Assert.Equal("prompts/as-is-v1-prompt.md", options.PromptFilePath);
+        Assert.Equal("prompts/ai-user-story-work-item-prompt.md", options.PromptFilePath);
         Assert.Null(options.ProviderInput);
         Assert.Null(options.BacklogTypeInput);
         Assert.Equal("output", options.OutputDirectory);

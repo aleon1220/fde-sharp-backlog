@@ -62,19 +62,29 @@ public static class TerminalUx
         var frameIndex = 0;
         var lastLength = 0;
 
-        while (!task.IsCompleted)
+        try
         {
-            var frame = SpinnerFrames[frameIndex % SpinnerFrames.Length];
-            var line = $"  {frame} {message} ({FormatElapsed(stopwatch.Elapsed)})";
-            lastLength = Math.Max(lastLength, line.Length);
-            color.Write($"\r{line.PadRight(lastLength)}");
-            frameIndex++;
-            Thread.Sleep(85);
-        }
+            while (!task.IsCompleted)
+            {
+                var frame = SpinnerFrames[frameIndex % SpinnerFrames.Length];
+                var line = $"  {frame} {message} ({FormatElapsed(stopwatch.Elapsed)})";
+                lastLength = Math.Max(lastLength, line.Length);
+                color.Write($"\r{line.PadRight(lastLength)}");
+                frameIndex++;
+                Thread.Sleep(85);
+            }
 
-        color.Write($"\r{new string(' ', lastLength)}\r");
-        stopwatch.Stop();
-        return task.GetAwaiter().GetResult();
+            return task.GetAwaiter().GetResult();
+        }
+        finally
+        {
+            if (lastLength > 0)
+            {
+                color.Write($"\r{new string(' ', lastLength)}\r");
+            }
+
+            stopwatch.Stop();
+        }
     }
 
     public static void WriteDiagnosticTable(
@@ -84,6 +94,7 @@ public static class TerminalUx
     {
         ArgumentNullException.ThrowIfNull(color);
         ArgumentNullException.ThrowIfNull(rows);
+        using var _ = color.BeginBatch();
 
         const int col1Width = 14;
         const int col2Width = 20;
@@ -93,7 +104,9 @@ public static class TerminalUx
         var topBorder = $"┌{new string('─', col1Width + 2)}┬{new string('─', col2Width + 2)}┬{new string('─', col3Width + 2)}┐";
         var midBorder = $"├{new string('─', col1Width + 2)}┼{new string('─', col2Width + 2)}┼{new string('─', col3Width + 2)}┤";
         var botBorder = $"└{new string('─', col1Width + 2)}┴{new string('─', col2Width + 2)}┴{new string('─', col3Width + 2)}┘";
+        var ruleWidth = topBorder.Length;
 
+        color.WriteHorizontalRule(ruleWidth);
         color.WriteHeader(title);
         color.WriteLineColored(topBorder, color.GetSubHeaderColor());
 
@@ -120,6 +133,7 @@ public static class TerminalUx
         }
 
         color.WriteLineColored(botBorder, color.GetSubHeaderColor());
+        color.WriteHorizontalRule(ruleWidth);
     }
 
     private static string TruncateMiddle(string text, int maxWidth)
@@ -222,10 +236,11 @@ public static class TerminalUx
         if (msg.Contains("backlog keys", StringComparison.OrdinalIgnoreCase) ||
             msg.Contains("--scope", StringComparison.OrdinalIgnoreCase))
         {
-            return "Run 'backlog keys --help' or 'backlog keys status' to inspect provider API keys (providers: gemini, openai, azure, claude, copilot-sdk).";
+            return "Run 'backlog keys --help' or 'backlog keys status' to inspect provider API keys (providers: gemini, openai, grok, azure, claude, copilot-sdk).";
         }
 
-        if (msg.Contains("API key", StringComparison.OrdinalIgnoreCase) ||
+        if (msg.Contains("Incorrect API key", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("API key", StringComparison.OrdinalIgnoreCase) ||
             msg.Contains("token", StringComparison.OrdinalIgnoreCase) ||
             msg.Contains("401", StringComparison.OrdinalIgnoreCase) ||
             msg.Contains("403", StringComparison.OrdinalIgnoreCase) ||
@@ -249,6 +264,15 @@ public static class TerminalUx
                 msg.Contains("COPILOT_GITHUB_TOKEN", StringComparison.OrdinalIgnoreCase))
             {
                 return $"Set COPILOT_GITHUB_TOKEN / GITHUB_TOKEN (from {ApiKeyManagementService.GitHubTokensUrl}) via 'backlog keys set copilot-sdk' or run 'copilot login'.";
+            }
+
+            if (msg.Contains("xAI", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("Grok", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("x.ai", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains(OpenAiGatewayClient.XaiApiKeyEnvVar, StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains(OpenAiGatewayClient.GrokApiKeyEnvVar, StringComparison.OrdinalIgnoreCase))
+            {
+                return $"Verify {OpenAiGatewayClient.XaiApiKeyEnvVar} (must start with 'xai-' from {ApiKeyManagementService.XaiApiKeysUrl}; remove quotes/Bearer). Test via 'backlog keys verify grok', update via 'backlog keys set grok', or rerun with '--offline'.";
             }
 
             if (msg.Contains("OpenAI", StringComparison.OrdinalIgnoreCase) ||
@@ -288,13 +312,15 @@ public static class TerminalUx
                 ? ModelCatalogService.CopilotSupportedModelsDocsUrl
                 : msg.Contains("Azure", StringComparison.OrdinalIgnoreCase)
                     ? ModelCatalogService.AzureOpenAiModelsDocsUrl
-                    : msg.Contains("OpenAI", StringComparison.OrdinalIgnoreCase)
-                        ? ModelCatalogService.OpenAiModelsDocsUrl
-                        : msg.Contains("Claude", StringComparison.OrdinalIgnoreCase) || msg.Contains("Anthropic", StringComparison.OrdinalIgnoreCase)
-                            ? ModelCatalogService.AnthropicModelsDocsUrl
-                            : ModelCatalogService.GeminiModelsDocsUrl;
+                    : msg.Contains("xAI", StringComparison.OrdinalIgnoreCase) || msg.Contains("Grok", StringComparison.OrdinalIgnoreCase)
+                        ? ModelCatalogService.XaiModelsDocsUrl
+                        : msg.Contains("OpenAI", StringComparison.OrdinalIgnoreCase)
+                            ? ModelCatalogService.OpenAiModelsDocsUrl
+                            : msg.Contains("Claude", StringComparison.OrdinalIgnoreCase) || msg.Contains("Anthropic", StringComparison.OrdinalIgnoreCase)
+                                ? ModelCatalogService.AnthropicModelsDocsUrl
+                                : ModelCatalogService.GeminiModelsDocsUrl;
 
-            return $"Selected model may be retired, embedding/media-only, or restricted by your plan/region/policy. Official docs: {docs} — or run 'backlog models' / Workspace & Settings -> [1] Select AI Provider.";
+            return $"Selected model may be retired, embedding/media-only, or restricted by your plan/region/policy. Official docs: {docs} — or run 'backlog models' / Workspace & Settings -> [1] AI Providers Management.";
         }
 
         return null;

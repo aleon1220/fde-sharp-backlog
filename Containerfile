@@ -33,4 +33,4 @@ RUN mkdir -p /app/output && chown -R app:app /app
 USER app
 
 ENTRYPOINT ["dotnet", "SmartBacklogAssistant.dll"]
-CMD ["--input", "samples/raw-notes.txt", "--prompt", "prompts/as-is-v1-prompt.md", "--non-interactive"]
+CMD ["--input", "samples/raw-notes.txt", "--prompt", "prompts/ai-user-story-work-item-prompt.md", "--non-interactive"]

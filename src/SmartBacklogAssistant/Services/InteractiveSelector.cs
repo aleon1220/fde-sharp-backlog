@@ -250,42 +250,61 @@ public static class InteractiveSelector
                              !Console.IsInputRedirected &&
                              !Console.IsOutputRedirected;
 
+        var ruleWidth = color.ResolveRuleWidth(Math.Max(minBarWidth, 76));
+
         if (!canUseKeyboard)
+        {
+            using (color.BeginBatch())
+            {
+                for (var i = 0; i < options.Count; i++)
+                {
+                    color.WriteSelectableMenuRow(options[i], isCursorHighlighted: i == selectedIndex);
+                }
+
+                color.WriteHorizontalRule(ruleWidth);
+                color.WriteColored(promptText, color.GetOptionKeyColor());
+            }
+
+            var entered = input.ReadLine();
+            using (color.BeginBatch())
+            {
+                color.WriteLine();
+                color.WriteHorizontalRule(ruleWidth);
+            }
+
+            return entered;
+        }
+
+        var windowWidth = color.GetCachedOrCurrentWindowWidth();
+        var maxWidth = windowWidth > 20 ? windowWidth - 1 : 100;
+        var wrapWidth = Math.Max(1, windowWidth > 0 ? windowWidth : 100);
+        var barWidth = Math.Min(maxWidth, Math.Max(minBarWidth, options.Max(o => o.EstimateLength()) + 2));
+        var promptRuleWidth = Math.Min(maxWidth, Math.Max(barWidth, ruleWidth));
+
+        using (color.BeginBatch())
         {
             for (var i = 0; i < options.Count; i++)
             {
-                color.WriteSelectableMenuRow(options[i], isCursorHighlighted: i == selectedIndex);
+                color.WriteSelectableMenuRow(options[i], i == selectedIndex, barWidth, maxWidth);
             }
 
+            color.WriteHorizontalRule(promptRuleWidth);
             color.WriteColored(promptText, color.GetOptionKeyColor());
-            return input.ReadLine();
+            color.WriteLine();
+            color.WriteHorizontalRule(promptRuleWidth);
         }
 
-        var maxWidth = 100;
+        int allocatedPromptRows = Math.Max(1, (promptText.Length + wrapWidth) / wrapWidth);
+        int topRow;
+        int promptRow;
+        int afterBottomTop;
         try
         {
-            if (Console.WindowWidth > 20)
-            {
-                maxWidth = Console.WindowWidth - 1;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
-        {
-        }
-
-        var barWidth = Math.Min(maxWidth, Math.Max(minBarWidth, options.Max(o => o.EstimateLength()) + 2));
-
-        for (var i = 0; i < options.Count; i++)
-        {
-            color.WriteSelectableMenuRow(options[i], i == selectedIndex, barWidth, maxWidth);
-        }
-
-        color.WriteColored(promptText, color.GetOptionKeyColor());
-
-        var topRow = -1;
-        try
-        {
-            topRow = Math.Max(0, Console.CursorTop - options.Count);
+            (_, afterBottomTop) = Console.GetCursorPosition();
+            topRow = Math.Max(0, afterBottomTop - 2 - options.Count - allocatedPromptRows);
+            promptRow = topRow + options.Count + 1;
+            var (initCol, initRow) = ComputePromptCursorCoords(promptRow, promptText.Length, wrapWidth);
+            Console.SetCursorPosition(initCol, initRow);
         }
         catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
         {
@@ -293,44 +312,143 @@ public static class InteractiveSelector
         }
 
         var buffer = new StringBuilder();
-        var previousPromptLength = promptText.Length;
+        var cursorIndex = 0;
+        var previousRenderedPromptLen = promptText.Length;
 
         while (true)
         {
             var key = Console.ReadKey(intercept: true);
             if (key.Key == ConsoleKey.Enter)
             {
-                color.WriteLine();
+                try
+                {
+                    Console.SetCursorPosition(0, afterBottomTop);
+                }
+                catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
+                {
+                    color.WriteLine();
+                }
+
                 return buffer.Length > 0 ? buffer.ToString() : options[selectedIndex].Key;
             }
+
+            var prevSelectedIndex = selectedIndex;
+            var bufferChanged = false;
+            var cursorMoved = false;
 
             if (key.Key == ConsoleKey.Escape)
             {
                 if (buffer.Length > 0)
                 {
                     buffer.Clear();
+                    cursorIndex = 0;
+                    bufferChanged = true;
                 }
                 else
                 {
-                    color.WriteLine();
+                    try
+                    {
+                        Console.SetCursorPosition(0, afterBottomTop);
+                    }
+                    catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
+                    {
+                        color.WriteLine();
+                    }
+
                     return "0";
                 }
             }
             else if (key.Key == ConsoleKey.UpArrow)
             {
                 selectedIndex = (selectedIndex - 1 + options.Count) % options.Count;
-                buffer.Clear();
+                if (buffer.Length > 0)
+                {
+                    buffer.Clear();
+                    cursorIndex = 0;
+                    bufferChanged = true;
+                }
             }
             else if (key.Key == ConsoleKey.DownArrow)
             {
                 selectedIndex = (selectedIndex + 1) % options.Count;
-                buffer.Clear();
+                if (buffer.Length > 0)
+                {
+                    buffer.Clear();
+                    cursorIndex = 0;
+                    bufferChanged = true;
+                }
             }
-            else if (key.Key == ConsoleKey.Backspace)
+            else if (key.Key == ConsoleKey.LeftArrow)
+            {
+                if (cursorIndex > 0)
+                {
+                    cursorIndex--;
+                    cursorMoved = true;
+                }
+            }
+            else if (key.Key == ConsoleKey.RightArrow)
+            {
+                if (cursorIndex < buffer.Length)
+                {
+                    cursorIndex++;
+                    cursorMoved = true;
+                }
+            }
+            else if (key.Key == ConsoleKey.Home ||
+                     (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.A))
+            {
+                if (cursorIndex != 0)
+                {
+                    cursorIndex = 0;
+                    cursorMoved = true;
+                }
+            }
+            else if (key.Key == ConsoleKey.End ||
+                     (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.E))
+            {
+                if (cursorIndex != buffer.Length)
+                {
+                    cursorIndex = buffer.Length;
+                    cursorMoved = true;
+                }
+            }
+            else if (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.U)
             {
                 if (buffer.Length > 0)
                 {
-                    buffer.Length--;
+                    buffer.Clear();
+                    cursorIndex = 0;
+                    bufferChanged = true;
+                }
+            }
+            else if (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.K)
+            {
+                if (cursorIndex < buffer.Length)
+                {
+                    buffer.Remove(cursorIndex, buffer.Length - cursorIndex);
+                    bufferChanged = true;
+                }
+            }
+            else if (key.Key == ConsoleKey.Backspace)
+            {
+                if (cursorIndex > 0)
+                {
+                    buffer.Remove(cursorIndex - 1, 1);
+                    cursorIndex--;
+                    bufferChanged = true;
+                    var matchedIdx = FindMatchingOptionIndex(options, buffer.ToString());
+                    if (matchedIdx >= 0)
+                    {
+                        selectedIndex = matchedIdx;
+                    }
+                }
+            }
+            else if (key.Key == ConsoleKey.Delete)
+            {
+                if (cursorIndex < buffer.Length)
+                {
+                    buffer.Remove(cursorIndex, 1);
+                    bufferChanged = true;
                     var matchedIdx = FindMatchingOptionIndex(options, buffer.ToString());
                     if (matchedIdx >= 0)
                     {
@@ -340,7 +458,17 @@ public static class InteractiveSelector
             }
             else if (!char.IsControl(key.KeyChar))
             {
-                buffer.Append(key.KeyChar);
+                if (cursorIndex == buffer.Length)
+                {
+                    buffer.Append(key.KeyChar);
+                }
+                else
+                {
+                    buffer.Insert(cursorIndex, key.KeyChar);
+                }
+
+                cursorIndex++;
+                bufferChanged = true;
                 var matchedIdx = FindMatchingOptionIndex(options, buffer.ToString());
                 if (matchedIdx >= 0)
                 {
@@ -348,31 +476,94 @@ public static class InteractiveSelector
                 }
             }
 
+            var selectionChanged = selectedIndex != prevSelectedIndex;
+            if (!selectionChanged && !bufferChanged && !cursorMoved)
+            {
+                continue;
+            }
+
             try
             {
-                Console.SetCursorPosition(0, topRow);
-                for (var i = 0; i < options.Count; i++)
+                if (selectionChanged)
                 {
-                    color.WriteSelectableMenuRow(options[i], i == selectedIndex, barWidth, maxWidth);
+                    Console.SetCursorPosition(0, topRow + prevSelectedIndex);
+                    color.WriteSelectableMenuRow(options[prevSelectedIndex], false, barWidth, maxWidth);
+                    Console.SetCursorPosition(0, topRow + selectedIndex);
+                    color.WriteSelectableMenuRow(options[selectedIndex], true, barWidth, maxWidth);
                 }
 
-                var currentPromptText = $"{promptText}{buffer}";
-                color.WriteColored(promptText, color.GetOptionKeyColor());
-                color.Write(buffer.ToString());
-                var (endLeft, endTop) = Console.GetCursorPosition();
-                var clearTrailing = Math.Max(0, previousPromptLength - currentPromptText.Length);
-                if (clearTrailing > 0)
+                if (bufferChanged)
                 {
-                    color.Write(new string(' ', clearTrailing));
-                    Console.SetCursorPosition(endLeft, endTop);
+                    var bufferText = buffer.ToString();
+                    var currentTotalLen = promptText.Length + bufferText.Length;
+                    var neededPromptRows = Math.Max(1, (currentTotalLen + wrapWidth) / wrapWidth);
+                    var clearTrailing = Math.Max(0, previousRenderedPromptLen - currentTotalLen);
+
+                    if (neededPromptRows == allocatedPromptRows)
+                    {
+                        Console.SetCursorPosition(0, promptRow);
+                        using (color.BeginBatch())
+                        {
+                            color.WriteColored(promptText, color.GetOptionKeyColor());
+                            color.Write(bufferText);
+                            if (clearTrailing > 0)
+                            {
+                                color.Write(new string(' ', clearTrailing));
+                            }
+                        }
+                    }
+                    else
+                    {
+                        Console.SetCursorPosition(0, promptRow);
+                        var staleTailRows = Math.Max(0, allocatedPromptRows - neededPromptRows);
+                        var tailClearSpaces = currentTotalLen > 0 && currentTotalLen % wrapWidth == 0
+                            ? 0
+                            : Math.Max(0, (wrapWidth - 1) - (currentTotalLen % wrapWidth));
+                        using (color.BeginBatch())
+                        {
+                            color.WriteColored(promptText, color.GetOptionKeyColor());
+                            color.Write(bufferText);
+                            if (currentTotalLen > 0 && currentTotalLen % wrapWidth == 0)
+                            {
+                                color.Write(" ");
+                            }
+                            else if (tailClearSpaces > 0)
+                            {
+                                color.Write(new string(' ', tailClearSpaces));
+                            }
+
+                            color.WriteLine();
+                            color.WriteHorizontalRule(promptRuleWidth);
+                            for (var extra = 0; extra < staleTailRows; extra++)
+                            {
+                                color.WriteLine(new string(' ', Math.Min(maxWidth, promptRuleWidth)));
+                            }
+                        }
+
+                        (_, var cursorAfterRedraw) = Console.GetCursorPosition();
+                        afterBottomTop = Math.Max(0, cursorAfterRedraw - staleTailRows);
+                        allocatedPromptRows = neededPromptRows;
+                        promptRow = Math.Max(0, afterBottomTop - 1 - allocatedPromptRows);
+                        topRow = Math.Max(0, promptRow - 1 - options.Count);
+                    }
+
+                    previousRenderedPromptLen = currentTotalLen;
                 }
 
-                previousPromptLength = currentPromptText.Length;
+                var (targetCol, targetRow) = ComputePromptCursorCoords(promptRow, promptText.Length + cursorIndex, wrapWidth);
+                Console.SetCursorPosition(targetCol, targetRow);
             }
             catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or ArgumentOutOfRangeException)
             {
             }
         }
+    }
+
+    internal static (int Column, int Row) ComputePromptCursorCoords(int promptRow, int absoluteOffset, int wrapWidth)
+    {
+        var safeWidth = Math.Max(1, wrapWidth);
+        var safeOffset = Math.Max(0, absoluteOffset);
+        return (safeOffset % safeWidth, Math.Max(0, promptRow + (safeOffset / safeWidth)));
     }
 
     private static int FindMatchingOptionIndex(IReadOnlyList<HighlightedMenuOption> options, string text)
@@ -448,77 +639,88 @@ public static class InteractiveSelector
                 promptColor.Write("\u001b[2J\u001b[H");
             }
 
-            promptColor.WriteHeader(heading);
-            promptColor.WriteMuted($"  Filter: {(string.IsNullOrEmpty(query) ? "(type to fuzzy filter)" : query)}   │   ↑/↓ Move  Enter Select  Esc Cancel");
-            promptColor.WriteLine();
+            using (promptColor.BeginBatch())
+            {
+                promptColor.WriteEmphasizedSection(
+                    heading,
+                    () => promptColor.WriteMuted($"  Filter: {(string.IsNullOrEmpty(query) ? "(type to fuzzy filter)" : query)}   │   ↑/↓ Move  Enter Select  Esc Cancel"));
+                promptColor.WriteLine();
 
-            if (filtered.Count == 0)
-            {
-                promptColor.WriteWarning("  [!] No matching items.");
-            }
-            else
-            {
-                for (var i = 0; i < filtered.Count; i++)
+                if (filtered.Count == 0)
                 {
-                    var (keyHint, label, detail) = formatRow(filtered[i]);
-                    var displayKey = string.IsNullOrEmpty(keyHint) ? (i + 1).ToString() : keyHint;
-                    promptColor.WriteSelectableMenuRow(
-                        new HighlightedMenuOption(
-                            displayKey,
-                            label,
-                            Description: string.IsNullOrWhiteSpace(detail) ? null : detail,
-                            IsSelectedValue: i == selectedIndex),
-                        isCursorHighlighted: i == selectedIndex,
-                        minRowWidth: 64);
+                    promptColor.WriteWarning("  [!] No matching items.");
+                }
+                else
+                {
+                    for (var i = 0; i < filtered.Count; i++)
+                    {
+                        var (keyHint, label, detail) = formatRow(filtered[i]);
+                        var displayKey = string.IsNullOrEmpty(keyHint) ? (i + 1).ToString() : keyHint;
+                        promptColor.WriteSelectableMenuRow(
+                            new HighlightedMenuOption(
+                                displayKey,
+                                label,
+                                Description: string.IsNullOrWhiteSpace(detail) ? null : detail,
+                                IsSelectedValue: i == selectedIndex),
+                            isCursorHighlighted: i == selectedIndex,
+                            minRowWidth: 64);
+                    }
                 }
             }
 
-            var key = Console.ReadKey(intercept: true);
-            if (key.Key == ConsoleKey.Escape)
+            while (true)
             {
-                return null;
-            }
-
-            if (key.Key == ConsoleKey.Enter)
-            {
-                return filtered.Count > 0 ? filtered[selectedIndex] : null;
-            }
-
-            if (key.Key == ConsoleKey.UpArrow)
-            {
-                if (filtered.Count > 0)
+                var key = Console.ReadKey(intercept: true);
+                if (key.Key == ConsoleKey.Escape)
                 {
-                    selectedIndex = (selectedIndex - 1 + filtered.Count) % filtered.Count;
+                    return null;
                 }
 
-                continue;
-            }
-
-            if (key.Key == ConsoleKey.DownArrow)
-            {
-                if (filtered.Count > 0)
+                if (key.Key == ConsoleKey.Enter)
                 {
-                    selectedIndex = (selectedIndex + 1) % filtered.Count;
+                    return filtered.Count > 0 ? filtered[selectedIndex] : null;
                 }
 
-                continue;
-            }
-
-            if (key.Key == ConsoleKey.Backspace)
-            {
-                if (query.Length > 0)
+                if (key.Key == ConsoleKey.UpArrow)
                 {
-                    query = query[..^1];
+                    if (filtered.Count > 0)
+                    {
+                        selectedIndex = (selectedIndex - 1 + filtered.Count) % filtered.Count;
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (key.Key == ConsoleKey.DownArrow)
+                {
+                    if (filtered.Count > 0)
+                    {
+                        selectedIndex = (selectedIndex + 1) % filtered.Count;
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (key.Key == ConsoleKey.Backspace)
+                {
+                    if (query.Length > 0)
+                    {
+                        query = query[..^1];
+                        selectedIndex = 0;
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (!char.IsControl(key.KeyChar))
+                {
+                    query += key.KeyChar;
                     selectedIndex = 0;
+                    break;
                 }
-
-                continue;
-            }
-
-            if (!char.IsControl(key.KeyChar))
-            {
-                query += key.KeyChar;
-                selectedIndex = 0;
             }
         }
     }
@@ -535,7 +737,7 @@ public static class InteractiveSelector
         while (true)
         {
             promptColor.WriteLine();
-            promptColor.WriteHeader(heading);
+            promptColor.WriteEmphasizedSection(heading);
             for (var i = 0; i < currentItems.Count; i++)
             {
                 var (keyHint, label, detail) = formatRow(currentItems[i]);
@@ -551,9 +753,13 @@ public static class InteractiveSelector
             }
 
             promptColor.WriteSelectableMenuRow(new HighlightedMenuOption("0", "Cancel"), isCursorHighlighted: false, minRowWidth: 64);
+            var lineRuleWidth = promptColor.ResolveRuleWidth();
+            promptColor.WriteHorizontalRule(lineRuleWidth);
             promptColor.WriteColored($"Enter number (1-{currentItems.Count}), name, or fuzzy filter [0 to cancel]: ", promptColor.GetOptionKeyColor());
 
             var line = input.ReadLine();
+            promptColor.WriteLine();
+            promptColor.WriteHorizontalRule(lineRuleWidth);
             if (line is null)
             {
                 return null;

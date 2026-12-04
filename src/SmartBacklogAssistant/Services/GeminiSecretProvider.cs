@@ -267,6 +267,12 @@ public sealed class GeminiSecretProvider
                 return machineValue;
             }
         }
+        else if (OperatingSystem.IsLinux() &&
+                 LinuxUserMemoryKeyStore.Shared.TryRead(variableName, out var linuxUserValue) &&
+                 !string.IsNullOrWhiteSpace(linuxUserValue))
+        {
+            return linuxUserValue;
+        }
 
         return null;
     }

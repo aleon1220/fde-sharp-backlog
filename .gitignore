@@ -41,6 +41,11 @@ ScaffoldingReadMe.txt
 # dotenv environment variables file
 .env
 
+# Runtime CLI & workspace configuration (keep untracked; see schemas/settings.schema.json and docs/configuration/workspace.md)
+settings.json
+**/smart-backlog-assistant/settings.json
+!.vscode/settings.json
+
 # Others
 ~$*
 *~

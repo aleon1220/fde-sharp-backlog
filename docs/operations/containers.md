@@ -10,7 +10,7 @@ Build and run `SmartBacklogAssistant` inside an OCI container on Linux using [`C
 * **Rootless Linux Volume Mounts (`SBA_WORKSPACE_ROOT`):**
   * Mount a host workspace directory into `/workspace` (using `:Z` on SELinux-enabled distros such as Fedora/RHEL) and set `-e SBA_WORKSPACE_ROOT=/workspace` so `./in` and `./out` artifacts persist on the host.
 * **Runtime Secret Injection:**
-  * Pass API keys at runtime via `-e GEMINI_API_KEY` or `-e OPENAI_API_KEY` (or Kubernetes `Secret` references); never bake secrets into image layers.
+  * Pass API keys at runtime via `-e GEMINI_API_KEY`, `-e OPENAI_API_KEY`, or `-e XAI_API_KEY` (or Kubernetes `Secret` references); never bake secrets into image layers.
 
 ```bash
 # 1. Build the OCI container image with Podman (or substitute 'docker')

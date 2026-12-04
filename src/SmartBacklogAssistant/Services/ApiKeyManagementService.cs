@@ -85,6 +85,7 @@ public sealed class ApiKeyValidationException : InvalidOperationException
 public sealed partial class ApiKeyManagementService
 {
     public const string OpenAiApiKeysUrl = "https://platform.openai.com/api-keys";
+    public const string XaiApiKeysUrl = "https://console.x.ai";
     public const string AzureAiPortalUrl = "https://ai.azure.com";
     public const string AnthropicApiKeysUrl = "https://console.anthropic.com/settings/keys";
     public const string GitHubTokensUrl = "https://github.com/settings/tokens";
@@ -99,7 +100,8 @@ public sealed partial class ApiKeyManagementService
         AiProviderType.OpenAiGateway,
         AiProviderType.AzureOpenAi,
         AiProviderType.AnthropicClaude,
-        AiProviderType.GitHubCopilot
+        AiProviderType.GitHubCopilot,
+        AiProviderType.XaiGrok
     ];
 
     private static readonly string[] PlaceholderTokens =
@@ -110,6 +112,8 @@ public sealed partial class ApiKeyManagementService
         "your_key",
         "your-gemini-key",
         "your-openai-key",
+        "your-xai-key",
+        "your-grok-key",
         "your-anthropic-key",
         "your-azure-key",
         "your-github-token",
@@ -212,6 +216,9 @@ public sealed partial class ApiKeyManagementService
             case "5" or "copilot-sdk" or "copilot" or "github-copilot" or "gh-copilot" or "ghcp" or "copilot_sdk" or "github":
                 provider = AiProviderType.GitHubCopilot;
                 return true;
+            case "6" or "grok" or "xai" or "x.ai" or "xai-grok" or "xai_grok":
+                provider = AiProviderType.XaiGrok;
+                return true;
             default:
                 return false;
         }
@@ -234,7 +241,7 @@ public sealed partial class ApiKeyManagementService
             PrimaryEnvVar: OpenAiGatewayClient.ApiKeyEnvVar,
             AliasEnvVars: [],
             KeyPortalUrl: OpenAiApiKeysUrl,
-            ExpectedFormatHint: "Starts with 'sk-' (e.g. sk-proj-...), or a >=12-char gateway token when --gateway-url / OPENAI_BASE_URL is configured."),
+            ExpectedFormatHint: "Starts with 'sk-' for OpenAI Direct (api.openai.com/v1), or a >=12-char gateway token for custom URLs (e.g. https://openai.vocareum.com/v1 via --gateway-url / OPENAI_BASE_URL)."),
         AiProviderType.AzureOpenAi => new ProviderKeyMetadata(
             Provider: AiProviderType.AzureOpenAi,
             Code: "azure",
@@ -242,7 +249,7 @@ public sealed partial class ApiKeyManagementService
             PrimaryEnvVar: OpenAiGatewayClient.AzureApiKeyEnvVar,
             AliasEnvVars: [],
             KeyPortalUrl: AzureAiPortalUrl,
-            ExpectedFormatHint: ">=16-character Azure Portal / Foundry key (without 'AIza', 'sk-', or 'ghp_' prefixes)."),
+            ExpectedFormatHint: ">=16-character Azure Portal / Foundry key (without 'AIza', 'sk-', 'xai-', or 'ghp_' prefixes)."),
         AiProviderType.AnthropicClaude => new ProviderKeyMetadata(
             Provider: AiProviderType.AnthropicClaude,
             Code: "claude",
@@ -259,8 +266,16 @@ public sealed partial class ApiKeyManagementService
             AliasEnvVars: [GitHubCopilotSdkGateway.GitHubTokenEnvVar, GitHubCopilotSdkGateway.GhTokenEnvVar],
             KeyPortalUrl: GitHubTokensUrl,
             ExpectedFormatHint: "Starts with 'gho_', 'ghp_', 'ghu_', 'ghs_', 'ghr_', or 'github_pat_'."),
+        AiProviderType.XaiGrok => new ProviderKeyMetadata(
+            Provider: AiProviderType.XaiGrok,
+            Code: "grok",
+            DisplayName: "xAI Grok API",
+            PrimaryEnvVar: OpenAiGatewayClient.XaiApiKeyEnvVar,
+            AliasEnvVars: [OpenAiGatewayClient.GrokApiKeyEnvVar],
+            KeyPortalUrl: XaiApiKeysUrl,
+            ExpectedFormatHint: "Starts with 'xai-' (at least 12 characters, no spaces), or a >=12-char gateway token when --gateway-url / XAI_BASE_URL is configured."),
         _ => throw new ArgumentException(
-            $"Provider '{RuntimeEnvironmentService.FormatProviderCode(provider)}' does not use an API key. Supported providers: gemini, openai, azure, claude, copilot-sdk.",
+            $"Provider '{RuntimeEnvironmentService.FormatProviderCode(provider)}' does not use an API key. Supported providers: gemini, openai, grok, azure, claude, copilot-sdk.",
             nameof(provider))
     };
 
@@ -268,7 +283,8 @@ public sealed partial class ApiKeyManagementService
         string? explicitOpenAiBaseUrl = null,
         string? persistedOpenAiBaseUrl = null,
         string? explicitOpenAiWireApi = null,
-        string? persistedOpenAiWireApi = null)
+        string? persistedOpenAiWireApi = null,
+        string? persistedXaiBaseUrl = null)
     {
         var list = new List<ProviderKeyStatus>(KeyManagedProviders.Count);
         foreach (var provider in KeyManagedProviders)
@@ -278,7 +294,8 @@ public sealed partial class ApiKeyManagementService
                 explicitOpenAiBaseUrl,
                 persistedOpenAiBaseUrl,
                 explicitOpenAiWireApi,
-                persistedOpenAiWireApi));
+                persistedOpenAiWireApi,
+                persistedXaiBaseUrl));
         }
 
         return list;
@@ -289,7 +306,8 @@ public sealed partial class ApiKeyManagementService
         string? explicitOpenAiBaseUrl = null,
         string? persistedOpenAiBaseUrl = null,
         string? explicitOpenAiWireApi = null,
-        string? persistedOpenAiWireApi = null)
+        string? persistedOpenAiWireApi = null,
+        string? persistedXaiBaseUrl = null)
     {
         var metadata = GetMetadata(provider);
         var (activeEnvVar, activeValue) = ResolveActiveEnvVarAndValue(metadata);
@@ -314,15 +332,42 @@ public sealed partial class ApiKeyManagementService
                     persistedBaseUrl: persistedOpenAiBaseUrl,
                     explicitWireApi: explicitOpenAiWireApi,
                     persistedWireApi: persistedOpenAiWireApi);
+                var endpointMode = openAiConfig.IsCustomBaseUrl ? "custom" : "default";
                 detail = !openAiConfig.IsValidBaseUrl
                     ? openAiConfig.ValidationError!
                     : isConfigured
-                        ? $"{activeEnvVar} [{maskedKey}] @ {openAiConfig.BaseUrl} ({openAiConfig.WireApiCode})"
-                        : $"Set {metadata.PrimaryEnvVar} @ {openAiConfig.BaseUrl} ({openAiConfig.WireApiCode})";
+                        ? $"{activeEnvVar} [{maskedKey}] @ {openAiConfig.BaseUrl} ({endpointMode} • {openAiConfig.WireApiCode})"
+                        : $"Set {metadata.PrimaryEnvVar} @ {openAiConfig.BaseUrl} ({endpointMode} • {openAiConfig.WireApiCode})";
                 if (!openAiConfig.IsValidBaseUrl)
                 {
                     companionWarning = true;
                     companionNote = openAiConfig.ValidationError;
+                }
+                else if (string.Equals(openAiConfig.BaseUrlSource, $"Env {OpenAiGatewayClient.AzureEndpointEnvVar}", StringComparison.Ordinal))
+                {
+                    companionNote = $"Inheriting {OpenAiGatewayClient.AzureEndpointEnvVar}; configure OpenAI Gateway URL explicitly to use api.openai.com/v1 or a custom gateway.";
+                }
+
+                break;
+            }
+
+            case AiProviderType.XaiGrok:
+            {
+                var xaiConfig = OpenAiGatewayClient.ResolveXaiGrokConfiguration(
+                    environmentReader: _environmentStore.Read,
+                    explicitBaseUrl: explicitOpenAiBaseUrl,
+                    persistedXaiBaseUrl: persistedXaiBaseUrl,
+                    explicitWireApi: explicitOpenAiWireApi,
+                    persistedWireApi: persistedOpenAiWireApi);
+                detail = !xaiConfig.IsValidBaseUrl
+                    ? xaiConfig.ValidationError!
+                    : isConfigured
+                        ? $"{activeEnvVar} [{maskedKey}] @ {xaiConfig.BaseUrl} ({xaiConfig.WireApiCode})"
+                        : $"Set {metadata.PrimaryEnvVar} @ {xaiConfig.BaseUrl} ({xaiConfig.WireApiCode}) | {metadata.KeyPortalUrl}";
+                if (!xaiConfig.IsValidBaseUrl)
+                {
+                    companionWarning = true;
+                    companionNote = xaiConfig.ValidationError;
                 }
 
                 break;
@@ -596,7 +641,7 @@ public sealed partial class ApiKeyManagementService
                     AccessibleModelCount: null,
                     Summary: $"No {metadata.DisplayName} API key is currently configured.",
                     ErrorMessage: $"No API key configured for '{metadata.Code}' ({metadata.PrimaryEnvVar}).",
-                    ActionableHint: $"Run 'backlog keys set {metadata.Code}' or Workspace & Settings -> [K] Manage AI Provider API Keys.");
+                    ActionableHint: $"Run 'backlog keys set {metadata.Code}' or Workspace & Settings -> [1] AI Providers Management.");
             }
         }
 
@@ -621,6 +666,7 @@ public sealed partial class ApiKeyManagementService
 
         var sw = Stopwatch.StartNew();
         var endpointChecked = metadata.KeyPortalUrl;
+        var isCustomOpenAiGateway = false;
 
         try
         {
@@ -651,6 +697,7 @@ public sealed partial class ApiKeyManagementService
                         explicitApiKey: trimmed,
                         explicitBaseUrl: explicitOpenAiBaseUrl,
                         persistedBaseUrl: persistedOpenAiBaseUrl);
+                    isCustomOpenAiGateway = config.IsCustomBaseUrl;
                     endpointChecked = config.IsValidBaseUrl
                         ? OpenAiGatewayClient.BuildModelsEndpointUri(config.BaseUrl, config.AzureApiVersion).GetLeftPart(UriPartial.Path)
                         : config.BaseUrl;
@@ -672,6 +719,38 @@ public sealed partial class ApiKeyManagementService
                         HttpStatusCode: 200,
                         AccessibleModelCount: catalog.SupportedModels.Count,
                         Summary: $"Verified {metadata.DisplayName} key [{maskedKey}] at {config.BaseUrl} ({catalog.SupportedModels.Count} model(s) accessible).",
+                        ErrorMessage: null,
+                        ActionableHint: null);
+                }
+
+                case AiProviderType.XaiGrok:
+                {
+                    var xaiConfig = OpenAiGatewayClient.ResolveXaiGrokConfiguration(
+                        environmentReader: _environmentStore.Read,
+                        explicitApiKey: trimmed,
+                        explicitBaseUrl: explicitOpenAiBaseUrl,
+                        persistedXaiBaseUrl: persistedOpenAiBaseUrl);
+                    endpointChecked = xaiConfig.IsValidBaseUrl
+                        ? OpenAiGatewayClient.BuildModelsEndpointUri(xaiConfig.BaseUrl, xaiConfig.AzureApiVersion).GetLeftPart(UriPartial.Path)
+                        : xaiConfig.BaseUrl;
+                    if (!xaiConfig.IsValidBaseUrl)
+                    {
+                        throw new ApiKeyValidationException(
+                            xaiConfig.ValidationError ?? "Invalid xAI Grok URL.",
+                            $"Pass a valid http:// or https:// base URL via --gateway-url or {OpenAiGatewayClient.XaiBaseUrlEnvVar}.");
+                    }
+
+                    var catalog = _openAiGatewayClient.ListModelCatalog(xaiConfig);
+                    sw.Stop();
+                    LogEvents.ApiKeyLiveVerificationSucceeded(_logger, metadata.Code, maskedKey, endpointChecked, sw.ElapsedMilliseconds);
+                    return new ApiKeyLiveVerificationResult(
+                        Succeeded: true,
+                        Provider: provider,
+                        MaskedKey: maskedKey,
+                        EndpointChecked: endpointChecked,
+                        HttpStatusCode: 200,
+                        AccessibleModelCount: catalog.SupportedModels.Count,
+                        Summary: $"Verified {metadata.DisplayName} key [{maskedKey}] at {xaiConfig.BaseUrl} ({catalog.SupportedModels.Count} model(s) accessible).",
                         ErrorMessage: null,
                         ActionableHint: null);
                 }
@@ -791,7 +870,7 @@ public sealed partial class ApiKeyManagementService
             var statusCode = TryExtractHttpStatusCode(redactedError);
             var hint = ex is ApiKeyValidationException customEx && !string.IsNullOrWhiteSpace(customEx.ActionableHint)
                 ? customEx.ActionableHint
-                : BuildLiveVerificationHint(provider, statusCode);
+                : BuildLiveVerificationHint(provider, statusCode, isCustomOpenAiGateway);
 
             LogEvents.ApiKeyLiveVerificationFailed(_logger, metadata.Code, maskedKey, endpointChecked, redactedError);
             return new ApiKeyLiveVerificationResult(
@@ -866,11 +945,15 @@ public sealed partial class ApiKeyManagementService
         string? guidanceNote = null;
         if (scope == ApiKeyStorageScope.User && !persistedToUser)
         {
-            guidanceNote = $"Active session updated. OS User registry persistence is Windows-only; persist across POSIX shells via: export {metadata.PrimaryEnvVar}=\"<your-key>\"";
+            guidanceNote = $"Active session updated. Persistent user storage is unavailable in this environment; persist across POSIX shells via: export {metadata.PrimaryEnvVar}=\"<your-key>\"";
+        }
+        else if (scope == ApiKeyStorageScope.User && persistedToUser && !_environmentStore.IsWindowsHost)
+        {
+            guidanceNote = $"Stored in encrypted Linux User Memory (tmpfs RAM under '{_environmentStore.LinuxUserMemoryDirectory ?? "tmpfs"}'); persists for your UID until logout/reboot.";
         }
 
         var scopeLabel = persistedToUser
-            ? "Active Session + OS User Env"
+            ? $"Active Session + {_environmentStore.UserScopeLabel}"
             : "Active Runtime Session";
         LogEvents.ApiKeySaved(_logger, metadata.Code, metadata.PrimaryEnvVar, formatResult.MaskedKey, scopeLabel, persistedToUser);
 
@@ -916,21 +999,22 @@ public sealed partial class ApiKeyManagementService
             }
         }
 
+        var userScopeLabel = _environmentStore.UserScopeLabel;
         var remainingUserValue = _environmentStore.ReadFromScope(metadata.PrimaryEnvVar, EnvironmentVariableTarget.User);
         string? guidanceNote = null;
         if (scope == ApiKeyStorageScope.Session && !string.IsNullOrWhiteSpace(remainingUserValue))
         {
-            guidanceNote = $"{metadata.PrimaryEnvVar} is cleared from the active session; OS User env persistence remains (clear with '--scope all').";
+            guidanceNote = $"{metadata.PrimaryEnvVar} is cleared from the active session; {userScopeLabel} persistence remains (clear with '--scope all').";
         }
         else if (provider == AiProviderType.GitHubCopilot &&
                  clearUser &&
                  (!string.IsNullOrWhiteSpace(_environmentStore.ReadFromScope(GitHubCopilotSdkGateway.GitHubTokenEnvVar, EnvironmentVariableTarget.User)) ||
                   !string.IsNullOrWhiteSpace(_environmentStore.ReadFromScope(GitHubCopilotSdkGateway.GhTokenEnvVar, EnvironmentVariableTarget.User))))
         {
-            guidanceNote = "Cleared COPILOT_GITHUB_TOKEN and active session tokens; OS User GITHUB_TOKEN/GH_TOKEN was left untouched for 'gh' CLI compatibility.";
+            guidanceNote = $"Cleared COPILOT_GITHUB_TOKEN and active session tokens; {userScopeLabel} GITHUB_TOKEN/GH_TOKEN was left untouched for 'gh' CLI compatibility.";
         }
 
-        var scopeLabel = clearedUserTargets > 0 ? "Active Session + OS User Env" : "Active Runtime Session";
+        var scopeLabel = clearedUserTargets > 0 ? $"Active Session + {userScopeLabel}" : "Active Runtime Session";
         LogEvents.ApiKeyCleared(_logger, metadata.Code, maskedExisting, scopeLabel);
 
         return new ApiKeyMutationResult(
@@ -967,7 +1051,7 @@ public sealed partial class ApiKeyManagementService
         }
 
         var persisted = _environmentStore.Write(OpenAiGatewayClient.AzureEndpointEnvVar, normalizedUrl, scope);
-        var scopeLabel = persisted ? "Active Session + OS User Env" : "Active Runtime Session";
+        var scopeLabel = persisted ? $"Active Session + {_environmentStore.UserScopeLabel}" : "Active Runtime Session";
         return new ApiKeyMutationResult(
             Succeeded: true,
             Provider: AiProviderType.AzureOpenAi,
@@ -1153,7 +1237,26 @@ public sealed partial class ApiKeyManagementService
                     persistedBaseUrl: persistedOpenAiBaseUrl);
                 if (!gatewayConfig.IsCustomBaseUrl && !trimmed.StartsWith("sk-", StringComparison.Ordinal))
                 {
-                    return $"Invalid OpenAI API key [{maskedKey}]: standard OpenAI keys start with 'sk-' (e.g. 'sk-proj-...'). Configure --gateway-url / OPENAI_BASE_URL if using a non-OpenAI proxy key.";
+                    return $"Invalid OpenAI API key [{maskedKey}]: standard OpenAI keys start with 'sk-' (e.g. 'sk-proj-...'). Configure a custom gateway URL (e.g. https://openai.vocareum.com/v1 via --gateway-url, OPENAI_BASE_URL, or AI Providers Management) if using a non-OpenAI proxy key.";
+                }
+
+                return null;
+            }
+
+            case AiProviderType.XaiGrok:
+            {
+                if (trimmed.Length < 12 || !OpenAiTokenRegex().IsMatch(trimmed))
+                {
+                    return $"Malformed xAI Grok API key [{maskedKey}]: expected at least 12 valid token characters without whitespace.";
+                }
+
+                var xaiConfig = OpenAiGatewayClient.ResolveXaiGrokConfiguration(
+                    environmentReader: _environmentStore.Read,
+                    explicitBaseUrl: explicitOpenAiBaseUrl,
+                    persistedXaiBaseUrl: persistedOpenAiBaseUrl);
+                if (!xaiConfig.IsCustomBaseUrl && !trimmed.StartsWith("xai-", StringComparison.Ordinal))
+                {
+                    return $"Invalid xAI Grok API key [{maskedKey}]: standard xAI API keys start with 'xai-' (case-sensitive). Get a key at {XaiApiKeysUrl}, or configure --gateway-url / {OpenAiGatewayClient.XaiBaseUrlEnvVar} if using a proxy key.";
                 }
 
                 return null;
@@ -1177,6 +1280,11 @@ public sealed partial class ApiKeyManagementService
         if (trimmed.StartsWith("AIza", StringComparison.Ordinal))
         {
             return AiProviderType.GoogleGemini;
+        }
+
+        if (trimmed.StartsWith("xai-", StringComparison.OrdinalIgnoreCase))
+        {
+            return AiProviderType.XaiGrok;
         }
 
         if (trimmed.StartsWith("sk-ant-", StringComparison.OrdinalIgnoreCase))
@@ -1390,7 +1498,10 @@ public sealed partial class ApiKeyManagementService
             : null;
     }
 
-    private static string BuildLiveVerificationHint(AiProviderType provider, int? statusCode)
+    private static string BuildLiveVerificationHint(
+        AiProviderType provider,
+        int? statusCode,
+        bool isCustomOpenAiGateway = false)
     {
         var meta = GetMetadata(provider);
         if (statusCode == 429)
@@ -1398,10 +1509,16 @@ public sealed partial class ApiKeyManagementService
             return $"Provider rate limit reached for '{meta.Code}'. Wait briefly and re-verify.";
         }
 
+        if (provider == AiProviderType.OpenAiGateway && isCustomOpenAiGateway && statusCode is 404 or 405 or 501)
+        {
+            return $"Custom gateway returned HTTP {statusCode} on /models (some OpenAI-compatible gateways such as https://openai.vocareum.com/v1 only expose /chat/completions). Save the key and test with 'backlog draft --preview'.";
+        }
+
         return provider switch
         {
             AiProviderType.GoogleGemini => $"Verify your Gemini key at {meta.KeyPortalUrl} and confirm Generative Language API access.",
-            AiProviderType.OpenAiGateway => $"Verify {meta.PrimaryEnvVar} and gateway URL (--gateway-url / {OpenAiGatewayClient.BaseUrlEnvVar}).",
+            AiProviderType.OpenAiGateway => $"Verify {meta.PrimaryEnvVar} and gateway URL (https://api.openai.com/v1 default, or custom URL e.g. https://openai.vocareum.com/v1 via --gateway-url / {OpenAiGatewayClient.BaseUrlEnvVar}).",
+            AiProviderType.XaiGrok => $"Verify {meta.PrimaryEnvVar} at {meta.KeyPortalUrl} and confirm model permissions ({ModelCatalogService.XaiModelsDocsUrl}).",
             AiProviderType.AzureOpenAi => $"Verify {meta.PrimaryEnvVar} and {OpenAiGatewayClient.AzureEndpointEnvVar} in Azure Portal / Foundry ({meta.KeyPortalUrl}).",
             AiProviderType.AnthropicClaude => $"Verify {meta.PrimaryEnvVar} at {meta.KeyPortalUrl}.",
             AiProviderType.GitHubCopilot => $"Verify your GitHub token scopes/expiration at {meta.KeyPortalUrl} or run 'copilot login'.",

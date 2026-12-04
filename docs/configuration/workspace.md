@@ -6,7 +6,7 @@ Default input/output directories, native Linux overrides, and persisted settings
 
 * **Windows Default Root:** `c:\workspace\smart-backlog-assistant\{in,out}`
 * **WSL2 Default Root:** `/mnt/c/workspace/smart-backlog-assistant/{in,out}` (automatic when running on WSL2 where `/mnt/c` mounts `C:\`)
-* **Native Linux / Container Root (`SBA_WORKSPACE_ROOT`):** Because non-Windows builds default to `/mnt/c/workspace` for WSL2 interoperability, native Linux hosts without `/mnt/c/workspace` should export `SBA_WORKSPACE_ROOT` or pass `-w, --workspace <path>`:
+* **Native Linux / Container Root (`SBA_WORKSPACE_ROOT`):** Because non-Windows builds default to `/mnt/c/workspace` for WSL2 interoperability, native Linux hosts without `/mnt/c/workspace` should export `SBA_WORKSPACE_ROOT` or pass `-w, --workspace <path>`.
 * **Custom Input/Output Overrides (`backlog config`):** Use `backlog config --in <dir> --out <dir>` (or `/config` in the REPL) to point `./in` and `./out` to custom directories; pass `default` to reset.
 * **Secret-Free Settings Persistence:** Workspace preferences persist in `<workspace>/smart-backlog-assistant/settings.json`. Plaintext API keys and tokens are **never** written to `settings.json`.
 
@@ -29,7 +29,7 @@ backlog config --in default --out default
 ## Seeding & Inspecting Queue Files
 
 * **Supported Input Formats:** Place `.txt` or `.md` discovery notes inside `./in` (`$SBA_WORKSPACE_ROOT/smart-backlog-assistant/in`).
-* **Generated Artifacts:** Processed and drafted backlog items are written to `./out` as `jira-backlog-item.md` plus slugged files (`type01-<slug>.md`, `type02-<slug>.md`, and optional `.json` when `--json on` is enabled).
+* **Generated Artifacts:** Processed and drafted backlog items are written to `./out` using standardized timestamped filenames `yyyy-MM-dd_HHmm-<concise-name>-goal.md` (and optional `.json` when `--json on` is enabled, automatically disambiguating `--type both` without overwrites; this new naming covers the legacy `jira-backlog-item.md` and `type01-<slug>.md` / `type02-<slug>.md` formats archived in [archive.md](../archive.md)).
 
 ```bash
 # Seed a discovery note in ./in and verify queue count in status
@@ -47,4 +47,25 @@ backlog status
 backlog process linux-note.txt --dry-run --offline
 ```
 
-See also: [install-binary.md](../getting-started/install-binary.md) · [cli.md](../usage/cli.md) · [logging-and-secrets.md](logging-and-secrets.md) · [environment-variables.md](environment-variables.md)
+## Untracked `settings.json`, Schema & Setup Guidance ([Issue #78](https://github.com/aleon1220/fde-sharp-backlog/issues/78))
+
+* **Excluded from Git (`.gitignore`):** Repository rules exclude `settings.json` and `**/smart-backlog-assistant/settings.json` from version control while keeping shared editor defaults (`!.vscode/settings.json`) tracked so local workspace paths, custom endpoints, and user preferences never leak into commits.
+* **Schema & Template Files:**
+  * [`schemas/settings.schema.json`](../../schemas/settings.schema.json) defines every persisted setting (`jsonFileOut`, `theme`, `modelName`, `geminiLive`, `customInputDirectory`, `customOutputDirectory`, `preferredProvider`, `defaultVerbosity`, `logLevel`, `logFormat`, `openAiBaseUrl`, `openAiWireApi`, `xaiBaseUrl`), allowed camelCase enum values, and defaults (`additionalProperties: false`).
+  * [`schemas/settings.example.json`](../../schemas/settings.example.json) provides a secret-free template with `$schema` wiring ready for local setup and IDE validation.
+* **Setup Steps (Automatic or Manual):**
+  * **Option A — Guided CLI / REPL Setup (Recommended):** Run `backlog config ...` (or `[4] Workspace & Settings` inside the interactive REPL) to generate `<workspace>/smart-backlog-assistant/settings.json` automatically with validated values.
+  * **Option B — Copy Starter Template:** Copy `schemas/settings.example.json` to `<workspace>/smart-backlog-assistant/settings.json` and update `"$schema"` to point to your checkout path for IDE autocomplete; keep API keys strictly in OS environment variables, GCP Secret Manager, or `backlog keys` (never in `settings.json`).
+
+```bash
+# Option A: Generate settings.json automatically via CLI
+export SBA_WORKSPACE_ROOT="$HOME/workspace"
+backlog config --provider grok --model grok-4.7 --theme agy --verbosity bal --json off
+backlog config --show
+
+# Option B: Initialize manually from template (untracked by git)
+mkdir -p "$SBA_WORKSPACE_ROOT/smart-backlog-assistant"
+cp schemas/settings.example.json "$SBA_WORKSPACE_ROOT/smart-backlog-assistant/settings.json"
+```
+
+See also: [install-binary.md](../getting-started/install-binary.md) · [cli.md](../usage/cli.md) · [logging-and-secrets.md](logging-and-secrets.md) · [environment-variables.md](environment-variables.md) · [settings.schema.json](../../schemas/settings.schema.json)

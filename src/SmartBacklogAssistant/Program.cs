@@ -251,7 +251,7 @@ public static class Program
             var promptService = new PromptTemplateService();
             var formatter = new JiraBacklogFormatter();
 
-            var workflow = new AsIsV1Workflow(
+            var workflow = new AiUserStoryWorkItemFlow(
                 collector,
                 promptService,
                 modelOrchestrator,
@@ -340,7 +340,7 @@ public static class Program
         var (subcommand, subcommandArg) = ParseSubcommand(args);
 
         var inputPath = GetArgValue(args, "--input", "-i") ?? "samples/raw-notes.txt";
-        var promptPath = GetArgValue(args, "--prompt", "-p") ?? "prompts/as-is-v1-prompt.md";
+        var promptPath = GetArgValue(args, "--prompt", "-p") ?? PromptTemplateService.DefaultPromptFilePath;
         var provider = GetArgValue(args, "--provider");
         var apiKey = GetArgValue(args, "--api-key");
         var backlogType = GetArgValue(args, "--type", "-t");
@@ -800,9 +800,12 @@ public static class Program
 
             if (TryGetRequiredFlagValue(args, out var gatewayUrlValue, "--gateway-url", "--base-url", "--openai-base-url"))
             {
+                var targetProviderForGateway = updated.PreferredProvider ?? currentSettings.PreferredProvider ?? AiProviderType.GoogleGemini;
                 if (IsResetToken(gatewayUrlValue))
                 {
-                    updated = updated with { OpenAiBaseUrl = null };
+                    updated = targetProviderForGateway == AiProviderType.XaiGrok
+                        ? updated with { XaiBaseUrl = null }
+                        : updated with { OpenAiBaseUrl = null };
                 }
                 else
                 {
@@ -811,7 +814,9 @@ public static class Program
                         throw new ArgumentException(urlError ?? $"Invalid OpenAI Gateway URL '{gatewayUrlValue}'.");
                     }
 
-                    updated = updated with { OpenAiBaseUrl = normalizedGatewayUrl };
+                    updated = targetProviderForGateway == AiProviderType.XaiGrok
+                        ? updated with { XaiBaseUrl = normalizedGatewayUrl }
+                        : updated with { OpenAiBaseUrl = normalizedGatewayUrl };
                 }
 
                 changed = true;
@@ -1030,8 +1035,8 @@ public static class Program
         AiProviderType? singleProvider)
     {
         var statuses = singleProvider is { } target
-            ? [apiKeyService.GetProviderStatus(target, options.OpenAiBaseUrl, settings.OpenAiBaseUrl, options.OpenAiWireApi, settings.OpenAiWireApi)]
-            : apiKeyService.GetAllProviderStatuses(options.OpenAiBaseUrl, settings.OpenAiBaseUrl, options.OpenAiWireApi, settings.OpenAiWireApi);
+            ? [apiKeyService.GetProviderStatus(target, options.OpenAiBaseUrl, settings.OpenAiBaseUrl, options.OpenAiWireApi, settings.OpenAiWireApi, settings.XaiBaseUrl)]
+            : apiKeyService.GetAllProviderStatuses(options.OpenAiBaseUrl, settings.OpenAiBaseUrl, options.OpenAiWireApi, settings.OpenAiWireApi, settings.XaiBaseUrl);
 
         if (options.JsonFileOut == true)
         {
@@ -1053,16 +1058,18 @@ public static class Program
             return 0;
         }
 
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode();
         var rows = new List<(string Section, string Setting, string Value, ConsoleColor ValueColor)>(statuses.Count);
         foreach (var status in statuses)
         {
+            var badgeGlyph = ProviderBadgeService.FormatCliBadge(status.Metadata.Provider, includeDisplayName: false, preferUnicode: preferUnicodeBadges);
             var valueText = status.IsConfigured
                 ? $"{status.MaskedKey} ({status.ScopeSummary}) — {status.Detail}"
                 : status.Detail;
             var valueColor = status.IsConfigured
                 ? (status.HasCompanionConfigWarning ? ConsoleColor.Yellow : ConsoleColor.Green)
                 : ConsoleColor.Yellow;
-            rows.Add((status.Metadata.Code, status.Metadata.PrimaryEnvVar, valueText, valueColor));
+            rows.Add(($"{badgeGlyph} {status.Metadata.Code}", status.Metadata.PrimaryEnvVar, valueText, valueColor));
         }
 
         TerminalUx.WriteDiagnosticTable(
@@ -1089,14 +1096,14 @@ public static class Program
         {
             throw new ApiKeyValidationException(
                 "Missing AI provider for 'backlog keys set'. Usage: backlog keys set <provider> [--api-key <key>] [--scope session|user] [--verify]",
-                "Supported providers: gemini, openai, azure, claude, copilot-sdk.");
+                "Supported providers: gemini, openai, grok, azure, claude, copilot-sdk.");
         }
 
         if (!ApiKeyManagementService.TryResolveKeyProvider(positionals[1], out var provider))
         {
             throw new ApiKeyValidationException(
                 $"Unsupported provider '{positionals[1]}' for API key management.",
-                "Supported providers: gemini, openai, azure, claude, copilot-sdk.");
+                "Supported providers: gemini, openai, grok, azure, claude, copilot-sdk.");
         }
 
         var scope = ParseKeyScopeFlag(args, allowAll: false);
@@ -1158,14 +1165,17 @@ public static class Program
 
         secretRedactor.RegisterSecret(rawKey);
         var verifyLive = (HasFlag(args, "--verify") || options.GeminiLive == true) && options.GeminiLive != false;
+        var persistedProviderUrl = provider == AiProviderType.XaiGrok
+            ? settings.XaiBaseUrl
+            : settings.OpenAiBaseUrl;
 
         var sw = Stopwatch.StartNew();
         var result = verifyLive
             ? TerminalUx.RunWithSpinner(
                 $"Validating & verifying {metadata.DisplayName} API key...",
-                () => apiKeyService.SetKey(provider, rawKey, scope, verifyLive: true, options.OpenAiBaseUrl, settings.OpenAiBaseUrl),
+                () => apiKeyService.SetKey(provider, rawKey, scope, verifyLive: true, options.OpenAiBaseUrl, persistedProviderUrl),
                 color)
-            : apiKeyService.SetKey(provider, rawKey, scope, verifyLive: false, options.OpenAiBaseUrl, settings.OpenAiBaseUrl);
+            : apiKeyService.SetKey(provider, rawKey, scope, verifyLive: false, options.OpenAiBaseUrl, persistedProviderUrl);
         sw.Stop();
 
         if (!result.Succeeded)
@@ -1212,7 +1222,7 @@ public static class Program
             {
                 throw new ApiKeyValidationException(
                     $"Unsupported provider '{targetToken}' for API key validation.",
-                    "Supported providers: gemini, openai, azure, claude, copilot-sdk, or 'all'.");
+                    "Supported providers: gemini, openai, grok, azure, claude, copilot-sdk, or 'all'.");
             }
 
             return ValidateSingleProviderKeyCli(
@@ -1252,7 +1262,10 @@ public static class Program
 
         foreach (var provider in ApiKeyManagementService.SupportedProviders)
         {
-            var status = apiKeyService.GetProviderStatus(provider, options.OpenAiBaseUrl, settings.OpenAiBaseUrl);
+            var persistedProviderUrl = provider == AiProviderType.XaiGrok
+                ? settings.XaiBaseUrl
+                : settings.OpenAiBaseUrl;
+            var status = apiKeyService.GetProviderStatus(provider, options.OpenAiBaseUrl, persistedProviderUrl);
             if (!status.IsConfigured)
             {
                 color.WriteMuted($"  [ ] {status.Metadata.Code,-12} not configured ({status.Metadata.PrimaryEnvVar})");
@@ -1264,7 +1277,7 @@ public static class Program
                 provider,
                 apiKeyService.EnvironmentStore.Read(status.ActiveEnvVar!),
                 options.OpenAiBaseUrl,
-                settings.OpenAiBaseUrl);
+                persistedProviderUrl);
 
             if (!formatResult.IsValid)
             {
@@ -1286,7 +1299,7 @@ public static class Program
 
             var liveResult = TerminalUx.RunWithSpinner(
                 $"Verifying {status.Metadata.DisplayName} [{formatResult.MaskedKey}]...",
-                () => apiKeyService.VerifyKeyLive(provider, null, options.OpenAiBaseUrl, settings.OpenAiBaseUrl),
+                () => apiKeyService.VerifyKeyLive(provider, null, options.OpenAiBaseUrl, persistedProviderUrl),
                 color);
             if (liveResult.Succeeded)
             {
@@ -1307,7 +1320,7 @@ public static class Program
         {
             throw new ApiKeyValidationException(
                 "No AI provider API keys are currently configured.",
-                "Run 'backlog keys set <provider>' or open Workspace & Settings -> [K] Manage AI Provider API Keys.");
+                "Run 'backlog keys set <provider>' or open Workspace & Settings -> [1] AI Providers Management.");
         }
 
         if (failureCount > 0)
@@ -1330,10 +1343,13 @@ public static class Program
         ConsoleColorWriter color)
     {
         var metadata = ApiKeyManagementService.GetMetadata(provider);
+        var persistedProviderUrl = provider == AiProviderType.XaiGrok
+            ? settings.XaiBaseUrl
+            : settings.OpenAiBaseUrl;
         string? keyToCheck = explicitKey;
         if (string.IsNullOrWhiteSpace(keyToCheck))
         {
-            var status = apiKeyService.GetProviderStatus(provider, options.OpenAiBaseUrl, settings.OpenAiBaseUrl);
+            var status = apiKeyService.GetProviderStatus(provider, options.OpenAiBaseUrl, persistedProviderUrl);
             if (!status.IsConfigured)
             {
                 throw new ApiKeyValidationException(
@@ -1348,7 +1364,7 @@ public static class Program
             provider,
             keyToCheck,
             options.OpenAiBaseUrl,
-            settings.OpenAiBaseUrl);
+            persistedProviderUrl);
         if (!formatResult.IsValid)
         {
             throw new ApiKeyValidationException(
@@ -1366,7 +1382,7 @@ public static class Program
         var sw = Stopwatch.StartNew();
         var liveResult = TerminalUx.RunWithSpinner(
             $"Verifying {metadata.DisplayName} [{formatResult.MaskedKey}]...",
-            () => apiKeyService.VerifyKeyLive(provider, keyToCheck, options.OpenAiBaseUrl, settings.OpenAiBaseUrl),
+            () => apiKeyService.VerifyKeyLive(provider, keyToCheck, options.OpenAiBaseUrl, persistedProviderUrl),
             color);
         sw.Stop();
 
@@ -1391,7 +1407,7 @@ public static class Program
         {
             throw new ApiKeyValidationException(
                 "Missing provider for 'backlog keys clear'. Usage: backlog keys clear <provider|all> [--scope session|user|all]",
-                "Supported providers: gemini, openai, azure, claude, copilot-sdk, or 'all'.");
+                "Supported providers: gemini, openai, grok, azure, claude, copilot-sdk, or 'all'.");
         }
 
         var scope = ParseKeyScopeFlag(args, allowAll: true);
@@ -1416,7 +1432,7 @@ public static class Program
         {
             throw new ApiKeyValidationException(
                 $"Unsupported provider '{targetToken}' for 'backlog keys clear'.",
-                "Supported providers: gemini, openai, azure, claude, copilot-sdk, or 'all'.");
+                "Supported providers: gemini, openai, grok, azure, claude, copilot-sdk, or 'all'.");
         }
 
         var result = apiKeyService.ClearKey(singleProvider, scope);
@@ -1443,7 +1459,7 @@ public static class Program
             "all" when allowAll => ApiKeyStorageScope.All,
             _ => throw new ApiKeyValidationException(
                 $"Invalid --scope '{rawScope}'. Valid values: {(allowAll ? "session, user, all" : "session, user")}.",
-                "Use '--scope session' for active runtime only or '--scope user' for OS User persistence.")
+                "Use '--scope session' for active runtime only or '--scope user' for user-scoped persistence (Windows User env or Linux in-memory tmpfs).")
         };
     }
 
@@ -1553,6 +1569,44 @@ public static class Program
             oaSw.Stop();
             TerminalUx.WriteStepDone(color, "Listed", $"{openAiModels.Count} OpenAI Gateway model(s)", oaSw.Elapsed);
             foreach (var model in openAiModels)
+            {
+                output.WriteLine(string.IsNullOrWhiteSpace(model.OwnedBy)
+                    ? model.ModelId
+                    : $"{model.ModelId}\t{model.OwnedBy}");
+            }
+
+            return 0;
+        }
+
+        if (activeProvider == AiProviderType.XaiGrok)
+        {
+            var xaiConfig = providerOrchestrator.ResolveXaiGrokConfig(
+                explicitApiKey: options.ApiKey,
+                explicitBaseUrl: options.OpenAiBaseUrl,
+                persistedXaiBaseUrl: settings.XaiBaseUrl,
+                explicitWireApi: options.OpenAiWireApi,
+                persistedWireApi: settings.OpenAiWireApi);
+
+            if (options.GeminiLive == false || (!xaiConfig.HasApiKey && options.NonInteractive))
+            {
+                var recs = ModelCatalogService.GetRecommendations(AiProviderType.XaiGrok);
+                color.WriteHeader($"Recommended xAI Grok Models ({xaiConfig.BaseUrl}):");
+                foreach (var rec in recs)
+                {
+                    output.WriteLine($"{rec.ModelId}\t{rec.DisplayName}\t{rec.Reason}");
+                }
+
+                return 0;
+            }
+
+            var xaiSw = Stopwatch.StartNew();
+            var xaiModels = TerminalUx.RunWithSpinner(
+                $"Discovering xAI Grok models ({xaiConfig.BaseUrl})...",
+                () => providerOrchestrator.OpenAiGateway.ListModels(xaiConfig),
+                color);
+            xaiSw.Stop();
+            TerminalUx.WriteStepDone(color, "Listed", $"{xaiModels.Count} xAI Grok model(s)", xaiSw.Elapsed);
+            foreach (var model in xaiModels)
             {
                 output.WriteLine(string.IsNullOrWhiteSpace(model.OwnedBy)
                     ? model.ModelId
@@ -1684,10 +1738,10 @@ public static class Program
                 output.WriteLine("  --no-json               Write .md artifacts only for this run");
                 output.WriteLine("  -i, --input <path>      Explicit input file or directory override");
                 output.WriteLine("  --output-dir <path>     Explicit output directory override");
-                output.WriteLine("  --provider <name>       AI provider: gemini, copilot-sdk, openai, azure, claude, manual");
+                output.WriteLine("  --provider <name>       AI provider: gemini, copilot-sdk, openai, grok, azure, claude, manual");
                 output.WriteLine("  -m, --model <name>      Target model ID override");
-                output.WriteLine("  --gateway-url <url>     OpenAI-compatible gateway base URL override (env: OPENAI_BASE_URL)");
-                output.WriteLine("  --wire-api <chat|responses> OpenAI Gateway wire API override (default: chat)");
+                output.WriteLine("  --gateway-url <url>     OpenAI/xAI-compatible gateway base URL override (env: OPENAI_BASE_URL / XAI_BASE_URL)");
+                output.WriteLine("  --wire-api <chat|responses> OpenAI/xAI wire API override (default: chat for openai, responses for grok)");
                 output.WriteLine("  --offline               Use local deterministic draft without live API calls");
                 output.WriteLine("  -w, --workspace <path>  Workspace root override");
                 output.WriteLine();
@@ -1695,7 +1749,7 @@ public static class Program
                 output.WriteLine("  backlog process all --dry-run");
                 output.WriteLine("  backlog process notes.txt --type both --json");
                 output.WriteLine("  backlog process all --provider openai --gateway-url https://api.openai.com/v1");
-                output.WriteLine("  backlog process all --provider copilot-sdk --offline");
+                output.WriteLine("  backlog process all --provider grok --offline");
                 return;
 
             case "draft":
@@ -1713,16 +1767,16 @@ public static class Program
                 output.WriteLine("  --search, --web            Run live Google Search grounding first (Gemini Live mode)");
                 output.WriteLine("  --preview, --dry-run       Preview generated Jira draft in terminal without writing files");
                 output.WriteLine("  --json [on|off]            Write .json alongside .md output");
-                output.WriteLine("  --provider <name>          AI provider: gemini, copilot-sdk, openai, azure, claude, manual");
+                output.WriteLine("  --provider <name>          AI provider: gemini, copilot-sdk, openai, grok, azure, claude, manual");
                 output.WriteLine("  -m, --model <name>         Target model ID override");
-                output.WriteLine("  --gateway-url <url>        OpenAI-compatible gateway base URL override (env: OPENAI_BASE_URL)");
-                output.WriteLine("  --wire-api <chat|responses> OpenAI Gateway wire API override (default: chat)");
+                output.WriteLine("  --gateway-url <url>        OpenAI/xAI-compatible gateway base URL override (env: OPENAI_BASE_URL / XAI_BASE_URL)");
+                output.WriteLine("  --wire-api <chat|responses> OpenAI/xAI wire API override (default: chat for openai, responses for grok)");
                 output.WriteLine("  --offline                  Draft deterministically without live API calls");
                 output.WriteLine();
                 output.WriteLine("EXAMPLES:");
                 output.WriteLine("  backlog draft \"Implement OAuth2 PKCE Login\" --type 01 --preview");
                 output.WriteLine("  backlog draft \"Check Geocaching 2026 hiding movie theme\" -t 02 -d \"Include rules and dates\" --search");
-                output.WriteLine("  backlog draft \"Implement API Rate Limiter\" --provider openai -m gpt-4.1-mini --preview");
+                output.WriteLine("  backlog draft \"Implement API Rate Limiter\" --provider grok -m grok-4.7 --preview");
                 output.WriteLine("  backlog draft \"Migrate Redis Cache\" --type both --json");
                 return;
 
@@ -1734,10 +1788,10 @@ public static class Program
                 output.WriteLine("  --json <on|off>         Enable/disable persistent .json + .md dual export");
                 output.WriteLine("  --in <path|default>     Set custom input directory (./in) or reset to default");
                 output.WriteLine("  --out <path|default>    Set custom output directory (./out) or reset to default");
-                output.WriteLine("  --provider <name>       Set default AI provider (gemini, copilot-sdk, openai, azure, claude, manual)");
+                output.WriteLine("  --provider <name>       Set default AI provider (gemini, copilot-sdk, openai, grok, azure, claude, manual)");
                 output.WriteLine("  -m, --model <name|auto> Pin a model ID or reset to automatic selection");
-                output.WriteLine("  --gateway-url <url|default> Persist OpenAI-compatible gateway base URL (or reset to env/default)");
-                output.WriteLine("  --wire-api <chat|responses|default> Persist OpenAI Gateway wire API (default: chat)");
+                output.WriteLine("  --gateway-url <url|default> Persist OpenAI/xAI gateway base URL (or reset to env/default)");
+                output.WriteLine("  --wire-api <chat|responses|default> Persist OpenAI/xAI Gateway wire API (default: chat for openai, responses for grok)");
                 output.WriteLine("  --live <on|off>         Enable/disable live AI generation by default");
                 output.WriteLine("  --theme <agy|uv|kubectl> Set interactive CLI theme palette");
                 output.WriteLine("  --verbosity <min|bal|det> Set default outcome verbosity (Minimalistic, Balanced, Detailed)");
@@ -1748,7 +1802,8 @@ public static class Program
                 output.WriteLine();
                 output.WriteLine("EXAMPLES:");
                 output.WriteLine("  backlog config --json on --in ./in --out ./out");
-                output.WriteLine("  backlog config --provider openai --gateway-url https://gateway.internal/v1 --model gpt-4.1-mini");
+                output.WriteLine("  backlog config --provider grok --model grok-4.7");
+                output.WriteLine("  backlog config --provider openai --gateway-url https://openai.vocareum.com/v1 --model gpt-4o");
                 output.WriteLine("  backlog config --provider copilot-sdk --theme uv --log-level debug --log-format json");
                 return;
 
@@ -1757,14 +1812,14 @@ public static class Program
                 color.WriteMuted("USAGE: backlog keys [status | set | validate | verify | clear] [ARGS] [OPTIONS]");
                 output.WriteLine();
                 output.WriteLine("ACTIONS:");
-                output.WriteLine("  status | list            Display masked (****last4) readiness across all 5 AI providers");
+                output.WriteLine("  status | list            Display masked (****last4) readiness across all 6 key-managed AI providers");
                 output.WriteLine("  set <provider>           Securely prompt (* masked) or inject key into runtime/OS env");
                 output.WriteLine("  validate [<provider>|all] Check key syntax, placeholders, & cross-provider mismatch (offline)");
                 output.WriteLine("  verify [<provider>|all]  Run format check + live authentication verification against provider");
                 output.WriteLine("  clear <provider|all>     Remove provider API key from active session (and optional OS User env)");
                 output.WriteLine();
                 output.WriteLine("PROVIDERS:");
-                output.WriteLine("  gemini | openai | azure | claude | copilot-sdk");
+                output.WriteLine("  gemini | openai | grok | azure | claude | copilot-sdk");
                 output.WriteLine();
                 output.WriteLine("OPTIONS:");
                 output.WriteLine("  --api-key <key>          Supply key non-interactively (never written to settings.json)");
@@ -1772,13 +1827,15 @@ public static class Program
                 output.WriteLine("  --scope <session|user|all> Storage scope (default: session; 'user' persists on Windows; 'all' for clear)");
                 output.WriteLine("  --verify                 Execute live API authentication check before saving/confirming");
                 output.WriteLine("  --offline                Skip live API verification (format validation only)");
-                output.WriteLine("  --gateway-url <url>      Custom OpenAI Gateway or Azure OpenAI endpoint URL");
+                output.WriteLine("  --gateway-url <url>      Custom OpenAI/xAI Gateway or Azure OpenAI endpoint URL (e.g. https://openai.vocareum.com/v1)");
                 output.WriteLine("  --json                   Emit masked key readiness as JSON (never includes plaintext)");
                 output.WriteLine();
                 output.WriteLine("EXAMPLES:");
                 output.WriteLine("  backlog keys status");
+                output.WriteLine("  backlog keys set grok --verify                       # Set XAI_API_KEY from https://console.x.ai");
                 output.WriteLine("  backlog keys set gemini --verify");
                 output.WriteLine("  backlog keys set openai --api-key sk-proj-... --scope user");
+                output.WriteLine("  backlog keys set openai --gateway-url https://openai.vocareum.com/v1 --verify");
                 output.WriteLine("  backlog keys validate all");
                 output.WriteLine("  backlog keys verify claude");
                 output.WriteLine("  backlog keys clear openai --scope all");
@@ -1789,22 +1846,22 @@ public static class Program
                 color.WriteMuted("USAGE: backlog status [OPTIONS]");
                 output.WriteLine();
                 output.WriteLine("Displays a diagnostic table of WSL2/Windows resolved paths, queued ./in file count,");
-                output.WriteLine("active log level/format, export mode (.md / .json), active AI model, Gemini API key status, OpenAI Gateway, and Copilot SDK runtime readiness.");
+                output.WriteLine("active log level/format, export mode (.md / .json), active AI model, Gemini, OpenAI, xAI Grok, and Copilot SDK readiness.");
                 output.WriteLine();
                 output.WriteLine("OPTIONS:");
                 output.WriteLine("  -w, --workspace <path>  Inspect a custom workspace root");
                 output.WriteLine("  --provider <name>       Inspect readiness with a specific provider selected");
-                output.WriteLine("  --gateway-url <url>     Inspect readiness with a custom OpenAI Gateway base URL");
-                output.WriteLine("  --wire-api <chat|responses> Inspect readiness with a specific OpenAI Gateway wire API");
+                output.WriteLine("  --gateway-url <url>     Inspect readiness with a custom OpenAI/xAI Gateway base URL");
+                output.WriteLine("  --wire-api <chat|responses> Inspect readiness with a specific OpenAI/xAI wire API");
                 output.WriteLine("  --log-level <level>     Override effective log level for inspection");
                 output.WriteLine("  --theme <agy|uv|kubectl> Override table color palette");
                 return;
 
             case "models":
                 color.WriteHeader("List Supported AI Models");
-                color.WriteMuted("USAGE: backlog models [--provider <gemini|copilot-sdk|openai|azure|claude>]");
+                color.WriteMuted("USAGE: backlog models [--provider <gemini|copilot-sdk|openai|grok|azure|claude>]");
                 output.WriteLine();
-                output.WriteLine("Lists models available to your active provider (Google Gemini, GitHub Copilot SDK, OpenAI Gateway, Azure OpenAI, or Anthropic Claude).");
+                output.WriteLine("Lists models available to your active provider (Google Gemini, GitHub Copilot SDK, OpenAI Gateway, xAI Grok, Azure OpenAI, or Anthropic Claude).");
                 return;
 
             case "preview":
@@ -1824,8 +1881,9 @@ public static class Program
                 return;
         }
 
-        color.WriteHeader("Smart Backlog Assistant — Hybrid Ergonomic CLI & Interactive REPL");
-        color.WriteMuted("Astral uv subcommands for headless speed + Gemini CLI / Agy REPL for interactive workflows");
+        color.WriteEmphasizedSection(
+            "Smart Backlog Assistant — Hybrid Ergonomic CLI & Interactive REPL",
+            () => color.WriteMuted("  Astral uv subcommands for headless speed + Gemini CLI / Agy REPL for interactive workflows"));
         output.WriteLine();
         output.WriteLine("USAGE:");
         output.WriteLine("  backlog [command] [options]");
@@ -1849,15 +1907,15 @@ public static class Program
         output.WriteLine("  universal submenu [b]ack/[q]uit navigation, theme-matched option highlights, and @filename context mentions.");
         output.WriteLine();
         output.WriteLine("AI PROVIDERS (--provider):");
-        output.WriteLine("  gemini (default) | copilot-sdk (Microsoft.Copilot.SDK) | openai (OpenAI Gateway API) | azure | claude | manual");
+        output.WriteLine("  gemini (default) | copilot-sdk (Microsoft.Copilot.SDK) | openai (OpenAI Gateway API) | grok (xAI Grok) | azure | claude | manual");
         output.WriteLine();
         output.WriteLine("GLOBAL OPTIONS:");
         output.WriteLine("  -w, --workspace <path>       Workspace root override (c:\\workspace on Win, /mnt/c/workspace on WSL)");
         output.WriteLine("  -p, --prompt <path>          Markdown prompt template path override");
         output.WriteLine("  --api-key <key>              Provider API key or GitHub token");
         output.WriteLine("  -m, --model <name>           Model ID override");
-        output.WriteLine("  --gateway-url <url>          OpenAI-compatible gateway base URL (env: OPENAI_BASE_URL)");
-        output.WriteLine("  --wire-api <chat|responses>  OpenAI Gateway wire API: chat (default) or responses (env: OPENAI_WIRE_API)");
+        output.WriteLine("  --gateway-url <url>          OpenAI/xAI-compatible gateway base URL (env: OPENAI_BASE_URL / XAI_BASE_URL)");
+        output.WriteLine("  --wire-api <chat|responses>  Wire API: chat (default for openai) or responses (default for grok; env: OPENAI_WIRE_API / XAI_WIRE_API)");
         output.WriteLine("  -d, --details <text>         Additional context/requirements for goal drafts");
         output.WriteLine("  --search, --web              Run Google Search grounding on goal drafts (Gemini Live)");
         output.WriteLine("  --offline / --live           Toggle live AI generation vs local deterministic drafting");
@@ -2082,7 +2140,8 @@ public static class Program
                 ? options.Verbosity
                 : persistedSettings.DefaultVerbosity ?? options.Verbosity,
             PersistedOpenAiBaseUrl = persistedSettings.OpenAiBaseUrl,
-            PersistedOpenAiWireApi = persistedSettings.OpenAiWireApi
+            PersistedOpenAiWireApi = persistedSettings.OpenAiWireApi,
+            PersistedXaiBaseUrl = persistedSettings.XaiBaseUrl
         };
     }
 

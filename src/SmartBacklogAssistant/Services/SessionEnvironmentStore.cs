@@ -13,6 +13,7 @@ public sealed class SessionEnvironmentStore
     private readonly Action<string, string?, EnvironmentVariableTarget>? _externalScopedWriter;
     private readonly Func<string, EnvironmentVariableTarget, string?>? _externalScopedReader;
     private readonly bool _isWindows;
+    private readonly LinuxUserMemoryKeyStore? _linuxUserStore;
     private readonly Dictionary<string, string> _sessionOverrides = new(StringComparer.Ordinal);
     private readonly HashSet<string> _sessionCleared = new(StringComparer.Ordinal);
 
@@ -20,15 +21,28 @@ public sealed class SessionEnvironmentStore
         Func<string, string?>? externalReader = null,
         Action<string, string?, EnvironmentVariableTarget>? externalScopedWriter = null,
         Func<string, EnvironmentVariableTarget, string?>? externalScopedReader = null,
-        bool? isWindowsOverride = null)
+        bool? isWindowsOverride = null,
+        LinuxUserMemoryKeyStore? linuxUserStore = null)
     {
         _externalReader = externalReader;
         _externalScopedWriter = externalScopedWriter;
         _externalScopedReader = externalScopedReader;
         _isWindows = isWindowsOverride ?? OperatingSystem.IsWindows();
+        _linuxUserStore = linuxUserStore ??
+            (!_isWindows && _externalReader is null && _externalScopedWriter is null
+                ? LinuxUserMemoryKeyStore.Shared
+                : null);
     }
 
     public bool IsWindowsHost => _isWindows;
+
+    public bool IsLinuxUserMemorySupported => !_isWindows && (_linuxUserStore?.IsAvailable ?? false);
+
+    public bool SupportsUserPersistence => _isWindows || IsLinuxUserMemorySupported;
+
+    public string UserScopeLabel => _isWindows ? "OS User Env" : "Linux User Memory";
+
+    public string? LinuxUserMemoryDirectory => _linuxUserStore?.StorageDirectory;
 
     /// <summary>
     /// Reads the effective runtime value of an environment variable, honoring active session
@@ -53,7 +67,16 @@ public sealed class SessionEnvironmentStore
 
         if (_externalReader is not null)
         {
-            return _externalReader(variableName);
+            var ext = _externalReader(variableName);
+            if (!string.IsNullOrWhiteSpace(ext) || _isWindows || _linuxUserStore is null)
+            {
+                return ext;
+            }
+
+            return _linuxUserStore.TryRead(variableName, out var linuxValue) &&
+                   !string.IsNullOrWhiteSpace(linuxValue)
+                ? linuxValue
+                : null;
         }
 
         if (_externalScopedReader is not null)
@@ -78,6 +101,12 @@ public sealed class SessionEnvironmentStore
                     return mach;
                 }
             }
+            else if (_linuxUserStore is not null &&
+                     _linuxUserStore.TryRead(variableName, out var linuxUsr) &&
+                     !string.IsNullOrWhiteSpace(linuxUsr))
+            {
+                return linuxUsr;
+            }
 
             return null;
         }
@@ -101,6 +130,12 @@ public sealed class SessionEnvironmentStore
             {
                 return machineValue;
             }
+        }
+        else if (_linuxUserStore is not null &&
+                 _linuxUserStore.TryRead(variableName, out var linuxUserValue) &&
+                 !string.IsNullOrWhiteSpace(linuxUserValue))
+        {
+            return linuxUserValue;
         }
 
         return null;
@@ -139,6 +174,11 @@ public sealed class SessionEnvironmentStore
             }
 
             return Environment.GetEnvironmentVariable(variableName, EnvironmentVariableTarget.Process);
+        }
+
+        if (!_isWindows && _linuxUserStore is not null && target == EnvironmentVariableTarget.User)
+        {
+            return _linuxUserStore.TryRead(variableName, out var linuxValue) ? linuxValue : null;
         }
 
         if (_externalScopedReader is not null)
@@ -192,10 +232,19 @@ public sealed class SessionEnvironmentStore
         if (_externalReader is null)
         {
             Environment.SetEnvironmentVariable(variableName, value, EnvironmentVariableTarget.Process);
-            if (scope == ApiKeyStorageScope.User && _isWindows)
+        }
+
+        if (scope == ApiKeyStorageScope.User)
+        {
+            if (_externalReader is null && _isWindows)
             {
                 Environment.SetEnvironmentVariable(variableName, value, EnvironmentVariableTarget.User);
                 return true;
+            }
+
+            if (!_isWindows && _linuxUserStore is not null)
+            {
+                return _linuxUserStore.TryWrite(variableName, value);
             }
         }
 
@@ -237,10 +286,19 @@ public sealed class SessionEnvironmentStore
         if (_externalReader is null)
         {
             Environment.SetEnvironmentVariable(variableName, null, EnvironmentVariableTarget.Process);
-            if (clearUserTarget && scope is ApiKeyStorageScope.User or ApiKeyStorageScope.All && _isWindows)
+        }
+
+        if (clearUserTarget && scope is ApiKeyStorageScope.User or ApiKeyStorageScope.All)
+        {
+            if (_externalReader is null && _isWindows)
             {
                 Environment.SetEnvironmentVariable(variableName, null, EnvironmentVariableTarget.User);
                 return true;
+            }
+
+            if (!_isWindows && _linuxUserStore is not null)
+            {
+                return _linuxUserStore.TryDelete(variableName);
             }
         }
 
@@ -268,10 +326,11 @@ public sealed class SessionEnvironmentStore
         var hasProcess = !string.IsNullOrWhiteSpace(ReadFromScope(variableName, EnvironmentVariableTarget.Process));
         var hasUser = !string.IsNullOrWhiteSpace(ReadFromScope(variableName, EnvironmentVariableTarget.User));
         var hasMachine = !string.IsNullOrWhiteSpace(ReadFromScope(variableName, EnvironmentVariableTarget.Machine));
+        var userLabel = UserScopeLabel;
 
         if (hasProcess && hasUser)
         {
-            return ("Session + OS User Env", false, true);
+            return ($"Session + {userLabel}", false, true);
         }
 
         if (hasProcess)
@@ -281,7 +340,7 @@ public sealed class SessionEnvironmentStore
 
         if (hasUser)
         {
-            return ("OS User Env", false, true);
+            return (userLabel, false, true);
         }
 
         if (hasMachine)

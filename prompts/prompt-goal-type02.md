@@ -1,4 +1,4 @@
-# As-Is v1 — Schedule Item (Type 02)
+# AI User Story Work Item Flow — Schedule Item (Type 02)
 
 You are a senior product manager and forward deployed engineer. Transform the input below into a crisp, actionable Jira schedule item (`Title` + `Description`).
 

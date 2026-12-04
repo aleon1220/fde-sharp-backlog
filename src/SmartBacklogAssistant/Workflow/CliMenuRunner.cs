@@ -23,6 +23,7 @@ public sealed class CliMenuRunner
         ProcessFiles,
         DraftItem,
         Settings,
+        AiProvidersManagement,
         ThemeSelector,
         ProviderSelector,
         ModelSelector,
@@ -32,7 +33,7 @@ public sealed class CliMenuRunner
         Exit
     }
 
-    private readonly AsIsV1Workflow _workflow;
+    private readonly AiUserStoryWorkItemFlow _workflow;
     private readonly WorkspacePathService _workspaceService;
     private readonly RuntimeEnvironmentService _runtimeEnvService;
     private readonly GeminiSecretProvider _secretProvider;
@@ -51,16 +52,20 @@ public sealed class CliMenuRunner
     private string? _lastSupplementalDescription;
     private MenuState _subMenuReturnState = MenuState.Main;
     private MenuState _createBacklogReturnState = MenuState.Main;
-    private MenuState _apiKeyManagerReturnState = MenuState.Settings;
+    private MenuState _aiProvidersReturnState = MenuState.Settings;
+    private MenuState _providerSelectorReturnState = MenuState.AiProvidersManagement;
+    private MenuState _modelSelectorReturnState = MenuState.AiProvidersManagement;
+    private MenuState _apiKeyManagerReturnState = MenuState.AiProvidersManagement;
     private bool _previewReturnToOrchestrator;
     private string _lastSelectedMainKey = "1";
     private string _lastSelectedOrchestratorKey = "1";
     private string _lastSelectedCreateKey = "1";
     private string _lastSelectedProcessKey = "1";
     private string _lastSelectedSettingsKey = "1";
+    private string _lastSelectedAiProvidersKey = "1";
 
     public CliMenuRunner(
-        AsIsV1Workflow workflow,
+        AiUserStoryWorkItemFlow workflow,
         WorkspacePathService? workspaceService = null,
         RuntimeEnvironmentService? runtimeEnvService = null,
         GeminiSecretProvider? secretProvider = null,
@@ -178,7 +183,8 @@ public sealed class CliMenuRunner
             ProviderInput = RuntimeEnvironmentService.FormatProviderCode(resolvedProvider),
             Verbosity = resolvedVerbosity,
             PersistedOpenAiBaseUrl = currentSettings.OpenAiBaseUrl,
-            PersistedOpenAiWireApi = currentSettings.OpenAiWireApi
+            PersistedOpenAiWireApi = currentSettings.OpenAiWireApi,
+            PersistedXaiBaseUrl = currentSettings.XaiBaseUrl
         };
 
         SyncActiveLogging(sessionOptions, currentSettings);
@@ -193,9 +199,10 @@ public sealed class CliMenuRunner
                 MenuState.CreateBacklog => ShowCreateGenerateBacklogMenu(baseWorkspace, workspace, ref sessionOptions, ref currentSettings, input, output, color, _createBacklogReturnState),
                 MenuState.ProcessFiles => ShowProcessFilesMenu(workspace, ref sessionOptions, ref currentSettings, baseWorkspace, input, output, color, _subMenuReturnState),
                 MenuState.DraftItem => RunGuidedDraftWizard(workspace, ref sessionOptions, ref currentSettings, baseWorkspace, input, output, color, _subMenuReturnState),
-                MenuState.Settings => ShowSettingsMenu(baseWorkspace, ref workspace, ref sessionOptions, ref currentSettings, input, color, _subMenuReturnState),
+                MenuState.Settings => ShowSettingsMenu(baseWorkspace, ref workspace, ref sessionOptions, ref currentSettings, input, output, color, _subMenuReturnState),
+                MenuState.AiProvidersManagement => ShowAiProvidersManagementMenu(baseWorkspace, ref workspace, ref sessionOptions, ref currentSettings, input, output, color, _aiProvidersReturnState),
                 MenuState.ThemeSelector => ShowThemeMenu(baseWorkspace, ref sessionOptions, ref currentSettings, input, color),
-                MenuState.ProviderSelector => ShowProviderMenu(baseWorkspace, ref sessionOptions, ref currentSettings, input, color),
+                MenuState.ProviderSelector => ShowProviderMenu(baseWorkspace, ref sessionOptions, ref currentSettings, input, color, _providerSelectorReturnState),
                 MenuState.ModelSelector => ShowModelMenu(baseWorkspace, ref sessionOptions, ref currentSettings, input, color),
                 MenuState.LogLevelSelector => ShowLogLevelMenu(baseWorkspace, ref sessionOptions, ref currentSettings, input, color),
                 MenuState.ApiKeyManager => ShowApiKeyManagerMenu(baseWorkspace, ref sessionOptions, ref currentSettings, input, output, color, _apiKeyManagerReturnState),
@@ -232,29 +239,19 @@ public sealed class CliMenuRunner
             "./out");
         var jsonStatus = currentSettings.JsonFileOut ? "ON" : "OFF";
         var statusLine = $"  In: {inDisplay} ({files.Count} files)   │   Out: {outDisplay}   │   Export: .md (JSON: {jsonStatus})";
-        var boxInnerWidth = Math.Max(70, statusLine.Length + 2);
-
-        const string titleText = "SHARP BACKLOG ASSISTANT";
-        var leftPad = Math.Max(0, (boxInnerWidth - titleText.Length) / 2);
-        var rightPad = Math.Max(0, boxInnerWidth - titleText.Length - leftPad);
-        var titleLine = new string(' ', leftPad) + titleText + new string(' ', rightPad);
-
-        var headerColor = color.GetHeaderColor();
-        var borderColor = color.GetSubHeaderColor();
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
+        var providerBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
+        var providerLine = $"  Provider: {providerCode} ({providerBadge} | {modelLabel}) │ Live: {(currentSettings.GeminiLive == true ? "ON" : "OFF")} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity)} │ Theme: {themeCode}";
+        const string tipLine = "  Tip: ↑/↓ + Enter or [0-4] │ Shortcuts [w/g/d/p/v/s/c/?/q] │ /commands │ @filename";
+        var bannerWidth = color.ResolveRuleWidth(Math.Max(76, Math.Max(statusLine.Length, providerLine.Length) + 2));
 
         color.WriteLine();
-        color.WriteLineColored($"┌{new string('─', boxInnerWidth)}┐", borderColor);
-        color.WriteColored("│", borderColor);
-        color.WriteColored(titleLine, headerColor);
-        color.WriteLineColored("│", borderColor);
-        color.WriteLineColored($"├{new string('─', boxInnerWidth)}┤", borderColor);
-        color.WriteColored("│", borderColor);
-        color.WriteColored(statusLine.PadRight(boxInnerWidth), ConsoleColor.White);
-        color.WriteLineColored("│", borderColor);
-        color.WriteLineColored($"└{new string('─', boxInnerWidth)}┘", borderColor);
-
-        color.WriteMuted($"  Provider: {providerCode} ({modelLabel}) │ Live: {(currentSettings.GeminiLive == true ? "ON" : "OFF")} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity)} │ Theme: {themeCode}");
-        color.WriteMuted("  Tip: ↑/↓ + Enter or [0-4] │ Shortcuts [w/g/d/p/v/s/c/?/q] │ /commands │ @filename");
+        color.WriteHorizontalRule(bannerWidth);
+        color.WriteHeader("  SHARP BACKLOG ASSISTANT");
+        color.WriteLineColored(statusLine, ConsoleColor.White);
+        color.WriteMuted(providerLine);
+        color.WriteMuted(tipLine);
+        color.WriteHorizontalRule(bannerWidth);
         color.WriteLine();
 
         var (valueBadgeFg, valueBadgeBg) = color.GetValueBadgeColors();
@@ -269,7 +266,7 @@ public sealed class CliMenuRunner
             new("1", "Backlog Assisted Orchestrator", "recommended", ConsoleColor.Black, ConsoleColor.Yellow, "All-in-one: Draft, Process, Preview, Copy & Settings (/wizard)", IsSelectedValue: string.Equals(_lastSelectedMainKey, "1", StringComparison.Ordinal)),
             new("2", "Create / Generate Backlog", $"{files.Count} in ./in", valueBadgeFg, valueBadgeBg, "Draft from Goal/Title or process ./in files (/generate)", IsSelectedValue: string.Equals(_lastSelectedMainKey, "2", StringComparison.Ordinal)),
             new("3", "Preview", previewBadge, valueBadgeFg, valueBadgeBg, "Active draft, ./out/*.md, .json & ./in notes (/preview)", IsSelectedValue: string.Equals(_lastSelectedMainKey, "3", StringComparison.Ordinal)),
-            new("4", "Workspace & Settings", $"{providerCode} • {modelLabel}", valueBadgeFg, valueBadgeBg, "Provider, model, live AI, verbosity, JSON & theme (/settings)", IsSelectedValue: string.Equals(_lastSelectedMainKey, "4", StringComparison.Ordinal)),
+            new("4", "Workspace & Settings", $"{providerCode} • {modelLabel}", valueBadgeFg, valueBadgeBg, "AI providers, live AI, verbosity, JSON & theme (/settings)", IsSelectedValue: string.Equals(_lastSelectedMainKey, "4", StringComparison.Ordinal)),
             new("0", "Exit", null, null, null, "Close CLI session (/exit)")
         };
 
@@ -372,11 +369,15 @@ public sealed class CliMenuRunner
         var providerCode = RuntimeEnvironmentService.FormatProviderCode(activeProvider);
         var modelLabel = currentSettings.ModelName ?? ResolveDefaultModelLabel(activeProvider);
 
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
+        var providerBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
         var activeLogging = ResolveActiveLogging(sessionOptions, currentSettings);
+        var sectionWidth = color.ResolveRuleWidth();
         color.WriteLine();
+        color.WriteHorizontalRule(sectionWidth);
         color.WriteHeader("=== Backlog Assisted Orchestrator ===");
         color.WriteMuted($"  Workspace : In ./in ({inputFiles.Count} queued) │ Out ./out ({savedFiles.Count} saved) │ JSON: {(currentSettings.JsonFileOut ? "ON" : "OFF")}");
-        color.WriteMuted($"  Pipeline  : {providerCode} ({modelLabel}) │ Live: {(currentSettings.GeminiLive == true ? "ON" : "OFF")} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity)} │ Log: {CliLogLevelResolver.FormatLogLevelDisplay(activeLogging.Level)} │ Theme: {ConsoleColorWriter.GetThemeCode(currentSettings.Theme)}");
+        color.WriteMuted($"  Pipeline  : {providerBadge} ({providerCode} | {modelLabel}) │ Live: {(currentSettings.GeminiLive == true ? "ON" : "OFF")} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity)} │ Log: {CliLogLevelResolver.FormatLogLevelDisplay(activeLogging.Level)} │ Theme: {ConsoleColorWriter.GetThemeCode(currentSettings.Theme)}");
         if (_lastMarkdownDocuments.Count > 0)
         {
             var lastParsed = MarkdownOutcomeRenderer.ParseMarkdown(_lastMarkdownDocuments[0]);
@@ -387,6 +388,7 @@ public sealed class CliMenuRunner
         }
 
         color.WriteMuted("  Tip: ↑/↓ + Enter or [0-6] [d/p/v/c/s/?/q] │ '@filename' to review file │ '/command'");
+        color.WriteHorizontalRule(sectionWidth);
         color.WriteLine();
 
         var (valueBadgeFg, valueBadgeBg) = color.GetValueBadgeColors();
@@ -396,7 +398,7 @@ public sealed class CliMenuRunner
             new("2", "Process Input Files (./in)", $"{inputFiles.Count} queued", valueBadgeFg, valueBadgeBg, "All files, Single (Review), or Dry Run", IsSelectedValue: string.Equals(_lastSelectedOrchestratorKey, "2", StringComparison.Ordinal)),
             new("3", "Preview Workspace & Outcomes", $"{savedFiles.Count} saved", valueBadgeFg, valueBadgeBg, "Active draft, ./out/*.md, .json & ./in notes", IsSelectedValue: string.Equals(_lastSelectedOrchestratorKey, "3", StringComparison.Ordinal)),
             new("4", "Quick Copy Last Outcome", _lastMarkdownDocuments.Count > 0 ? "ready" : null, ConsoleColor.Black, ConsoleColor.Green, "Simple [N], Markdown, Raw Table, Clean, or Field", IsSelectedValue: string.Equals(_lastSelectedOrchestratorKey, "4", StringComparison.Ordinal)),
-            new("5", "Workspace & Settings", $"{providerCode} • {modelLabel}", valueBadgeFg, valueBadgeBg, "Provider, model, verbosity, JSON, theme & files", IsSelectedValue: string.Equals(_lastSelectedOrchestratorKey, "5", StringComparison.Ordinal)),
+            new("5", "Workspace & Settings", $"{providerCode} • {modelLabel}", valueBadgeFg, valueBadgeBg, "AI providers, models, keys, verbosity, JSON & theme", IsSelectedValue: string.Equals(_lastSelectedOrchestratorKey, "5", StringComparison.Ordinal)),
             new("6", "Status & AI Diagnostics", null, null, null, "WSL2/Windows paths & AI Provider Matrix (/status)", IsSelectedValue: string.Equals(_lastSelectedOrchestratorKey, "6", StringComparison.Ordinal)),
             new("0", "Back to Main Menu", null, null, null, "Return to root prompt (or [q]uit)")
         };
@@ -530,9 +532,13 @@ public sealed class CliMenuRunner
         var modelLabel = currentSettings.ModelName ?? ResolveDefaultModelLabel(activeProvider);
 
         color.WriteLine();
-        color.WriteHeader("=== Create / Generate Backlog ===");
-        color.WriteMuted($"  Source    : In ./in ({files.Count} file(s)) │ Out ./out │ Provider: {providerCode} ({modelLabel})");
-        color.WriteMuted("  Tip: ↑/↓ + Enter or [1-3, d=draft, p=process, @filename, 0/b=back]");
+        color.WriteEmphasizedSection(
+            "=== Create / Generate Backlog ===",
+            () =>
+            {
+                color.WriteMuted($"  Source    : In ./in ({files.Count} file(s)) │ Out ./out │ Provider: {providerCode} ({modelLabel})");
+                color.WriteMuted("  Tip: ↑/↓ + Enter or [1-3, d=draft, p=process, @filename, 0/b=back]");
+            });
         color.WriteLine();
 
         var (valueBadgeFg, valueBadgeBg) = color.GetValueBadgeColors();
@@ -639,6 +645,8 @@ public sealed class CliMenuRunner
         MenuState.BacklogOrchestrator => "Back to Backlog Assisted Orchestrator",
         MenuState.CreateBacklog => "Back to Create / Generate Backlog",
         MenuState.Settings => "Back to Workspace & Settings",
+        MenuState.AiProvidersManagement => "Back to AI Providers Management",
+        MenuState.ProviderSelector => "Back to Select AI",
         _ => "Back to Main Menu"
     };
 
@@ -744,11 +752,15 @@ public sealed class CliMenuRunner
                     return returnState;
                 }
 
-                case "/provider":
+                case "/providers" when args.Length == 0:
+                    _aiProvidersReturnState = returnState;
+                    return MenuState.AiProvidersManagement;
+
+                case "/provider" or "/providers":
                 {
                     if (args.Length == 0)
                     {
-                        _subMenuReturnState = returnState;
+                        _providerSelectorReturnState = returnState;
                         return MenuState.ProviderSelector;
                     }
 
@@ -958,7 +970,7 @@ public sealed class CliMenuRunner
                         return MenuState.ApiKeyManager;
                     }
 
-                    return ExecuteInlineKeysCommand(args, ref sessionOptions, currentSettings, input, color, returnState);
+                    return ExecuteInlineKeysCommand(args, baseWorkspace, ref sessionOptions, ref currentSettings, input, color, returnState);
                 }
 
                 default:
@@ -1383,6 +1395,7 @@ public sealed class CliMenuRunner
             Verbosity = currentSettings.DefaultVerbosity ?? OutcomeVerbosity.Balanced,
             PersistedOpenAiBaseUrl = currentSettings.OpenAiBaseUrl,
             PersistedOpenAiWireApi = currentSettings.OpenAiWireApi,
+            PersistedXaiBaseUrl = currentSettings.XaiBaseUrl,
             LogLevelInput = resetRequested
                 ? null
                 : !string.IsNullOrWhiteSpace(updatedLogLevelArg)
@@ -1426,19 +1439,22 @@ public sealed class CliMenuRunner
         var files = _workspaceService.GetInputFiles(workspace.InputDirectory);
 
         color.WriteLine();
-        color.WriteHeader("=== Process Input Files ===");
-        color.WriteMuted($"Queued files in {workspace.InputDirectory}: {files.Count}");
-        for (var index = 0; index < files.Count; index++)
-        {
-            var size = new FileInfo(files[index]).Length;
-            color.WriteLine($"  {Path.GetFileName(files[index])} ({size:N0} bytes)");
-        }
+        color.WriteEmphasizedSection(
+            "=== Process Input Files ===",
+            () =>
+            {
+                color.WriteMuted($"  Queued files in {workspace.InputDirectory}: {files.Count}");
+                for (var index = 0; index < files.Count; index++)
+                {
+                    var size = new FileInfo(files[index]).Length;
+                    color.WriteLine($"    {Path.GetFileName(files[index])} ({size:N0} bytes)");
+                }
 
-        if (files.Count == 0)
-        {
-            color.WriteMuted("  No .txt or .md files are queued.");
-        }
-
+                if (files.Count == 0)
+                {
+                    color.WriteMuted("    No .txt or .md files are queued.");
+                }
+            });
         color.WriteLine();
         var (valueBadgeFg, valueBadgeBg) = color.GetValueBadgeColors();
         var options = new List<HighlightedMenuOption>
@@ -1871,49 +1887,48 @@ public sealed class CliMenuRunner
                 runWebSearchThisPass = false;
             }
 
-            var lastDecisionKey = "A";
-            while (true)
+            var lastDecisionKey = "1";
+            var lastMoreOptionKey = "A";
+            var hasCopiedOutcome = false;
+            var regenerateDraft = false;
+            while (!regenerateDraft)
             {
                 color.WriteLine();
-                color.WriteHeader($"[4/5 Review Decision] (Verbosity: {DescriptionFormatter.FormatVerbosityLabel(verbosity)})");
-                var hasAlternatives = latestOutcome?.Alternatives is { Count: > 0 };
-                var (valBadgeFg, valBadgeBg) = color.GetValueBadgeColors();
-                var decisionOptions = new List<HighlightedMenuOption>();
-                if (hasAlternatives)
+                color.WriteHeader("[4/5 Review Decision]");
+                var decisionOptions = new List<HighlightedMenuOption>
                 {
-                    for (var altIdx = 0; altIdx < latestOutcome!.Alternatives!.Count; altIdx++)
-                    {
-                        var alt = latestOutcome.Alternatives[altIdx];
-                        decisionOptions.Add(new HighlightedMenuOption(
-                            (altIdx + 1).ToString(),
-                            $"Adopt Alternative #{altIdx + 1} ({alt.Angle})",
-                            Description: alt.Title));
-                    }
-                }
-
-                decisionOptions.Add(new("A", $"Accept & Save to '{sessionOptions.OutputDirectory}'", "default", ConsoleColor.Black, ConsoleColor.Green, "Save artifacts to workspace", IsSelectedValue: true));
-                decisionOptions.Add(new("N", "Copy Simple Text", null, null, null, "No format: Title / --- / Description"));
-                decisionOptions.Add(new("M", "Copy Markdown to clipboard"));
-                decisionOptions.Add(new("W", "Copy Raw Text (table) to clipboard"));
-                decisionOptions.Add(new("S", "Select & Copy field / Clean Text", null, null, null, "Title, Story, Desc, AC"));
-                decisionOptions.Add(new("V", "Outcome Verbosity", DescriptionFormatter.FormatVerbosityLabel(verbosity), valBadgeFg, valBadgeBg, "Minimalistic / Balanced / Detailed", IsSelectedValue: true));
-                decisionOptions.Add(new("R", "Refine Title / Description with feedback"));
-                decisionOptions.Add(new("T", "Switch format (Type01 / Type02 / Both)", combinedOutput ? "Both" : backlogType, valBadgeFg, valBadgeBg, IsSelectedValue: true));
-                decisionOptions.Add(new("P", "Preview only", null, null, null, "Finish without writing files"));
-                decisionOptions.Add(new("C", "Cancel / Back"));
+                    new(
+                        "1",
+                        "Copy full outcome from table (Simple Text)",
+                        Description: "No format: Title / --- / Description",
+                        IsSelectedValue: !hasCopiedOutcome),
+                    new(
+                        "2",
+                        "Select & Copy a field",
+                        Description: "Title, User Story, Description, Acceptance Criteria"),
+                    new(
+                        "3",
+                        "More options",
+                        Description: "Alternatives, refine, verbosity, format, markdown/raw, save"),
+                    new(
+                        "4",
+                        "Next: Complete & Save (Step 5/5)",
+                        BadgeText: hasCopiedOutcome ? "recommended next" : null,
+                        BadgeForeground: hasCopiedOutcome ? ConsoleColor.Black : null,
+                        BadgeBackground: hasCopiedOutcome ? ConsoleColor.Cyan : null,
+                        Description: $"Go to [5/5 Process Completion] to save to '{sessionOptions.OutputDirectory}' or finish preview-only",
+                        IsSelectedValue: hasCopiedOutcome)
+                };
 
                 var initialDecisionIndex = InteractiveSelector.FindOptionIndexByKey(
                     decisionOptions,
                     lastDecisionKey,
-                    fallbackIndex: hasAlternatives ? latestOutcome!.Alternatives!.Count : 0);
-                var actionPrompt = hasAlternatives
-                    ? $"Choose action (1-{latestOutcome!.Alternatives!.Count}/A/N/M/W/S/V/R/T/P/C, ↑/↓) [A]: "
-                    : "Choose action (A/N/M/W/S/V/R/T/P/C, ↑/↓) [A]: ";
+                    fallbackIndex: 0);
 
                 var action = InteractiveSelector.SelectMenuOptionWithHighlight(
                     decisionOptions,
                     initialDecisionIndex,
-                    actionPrompt,
+                    $"Choose action (1-4, ↑/↓, b=back, q=quit) [{lastDecisionKey}]: ",
                     input,
                     color);
                 if (action is null)
@@ -1927,25 +1942,12 @@ public sealed class CliMenuRunner
                     return MenuState.Exit;
                 }
 
-                if (int.TryParse(normalizedAction, out var altChoice) &&
-                    latestOutcome?.Alternatives is { Count: > 0 } availableAlternatives &&
-                    altChoice >= 1 &&
-                    altChoice <= availableAlternatives.Count)
-                {
-                    lastDecisionKey = altChoice.ToString();
-                    var chosenAlt = availableAlternatives[altChoice - 1];
-                    latestOutcome = ApplyAlternativeToOutcome(latestOutcome, chosenAlt, verbosity);
-                    baseFullDescription = latestOutcome.Description;
-                    latestTickets = _workflow.ReformatOutcome(latestOutcome, backlogType, combinedOutput, verbosity);
-                    color.WriteSuccess($"  ✓ Adopted Alternative #{altChoice} ({chosenAlt.Angle}): '{chosenAlt.Title}'");
-                    RenderAndCacheWizardTickets(latestOutcome, latestTickets, combinedOutput, color, verbosity != OutcomeVerbosity.Minimalistic);
+                var effectiveAction = string.IsNullOrEmpty(normalizedAction)
+                    ? lastDecisionKey
+                    : normalizedAction;
 
-                    continue;
-                }
-
-                if (normalizedAction is "n" or "simple" or "noformat" or "no-format")
+                if (effectiveAction is "1" or "n" or "simple" or "noformat" or "no-format")
                 {
-                    lastDecisionKey = "N";
                     CacheWizardTickets(latestOutcome!, latestTickets!, combinedOutput);
                     MarkdownOutcomeRenderer.CopySimpleUnformattedToClipboard(
                         _clipboardService,
@@ -1953,178 +1955,579 @@ public sealed class CliMenuRunner
                         _lastSupplementalUserStory,
                         _lastSupplementalDescription,
                         color);
+                    hasCopiedOutcome = true;
+                    lastDecisionKey = "4";
                     continue;
                 }
 
-                if (normalizedAction is "m" or "md" or "markdown")
+                if (effectiveAction is "2" or "s" or "select" or "field" or "fields")
                 {
-                    lastDecisionKey = "M";
-                    CopyCurrentOutcomeToClipboard(asMarkdown: true, color);
-                    continue;
-                }
-
-                if (normalizedAction is "w" or "raw" or "text")
-                {
-                    lastDecisionKey = "W";
-                    CopyCurrentOutcomeToClipboard(asMarkdown: false, color);
-                    continue;
-                }
-
-                if (normalizedAction is "s" or "select")
-                {
-                    lastDecisionKey = "S";
                     CacheWizardTickets(latestOutcome!, latestTickets!, combinedOutput);
-                    var selectResult = PromptCopyFormatLoop(input, color, returnState: MenuState.Main, allowWizardPromotion: false);
+                    var selectResult = PromptCopyFormatLoop(
+                        input,
+                        color,
+                        returnState: MenuState.Main,
+                        allowWizardPromotion: false,
+                        initialHighlightId: "title",
+                        headerTitle: "Select & Copy a Field or Output Format:");
                     if (selectResult == MenuState.Exit)
                     {
                         return MenuState.Exit;
                     }
 
+                    hasCopiedOutcome = true;
+                    lastDecisionKey = "4";
                     continue;
                 }
 
-                if (normalizedAction is "v" or "verbosity" or "min" or "minimal" or "minimalistic" or "bal" or "balanced" or "det" or "detailed")
+                if (effectiveAction is "4" or "5" or "next" or "step5" or "done" or "finish" or "complete")
                 {
-                    lastDecisionKey = "V";
-                    OutcomeVerbosity nextVerbosity;
-                    if (normalizedAction is "v" or "verbosity")
+                    lastDecisionKey = "4";
+                    var step5Result = ShowProcessCompletionStep(
+                        combinedOutput,
+                        verbosity,
+                        hasCopiedOutcome,
+                        latestOutcome!,
+                        latestTickets!,
+                        ref sessionOptions,
+                        currentSettings,
+                        input,
+                        output,
+                        color,
+                        returnState);
+                    if (step5Result.HasValue)
+                    {
+                        return step5Result.Value;
+                    }
+
+                    continue;
+                }
+
+                if (effectiveAction is "3" or "o" or "more" or "options")
+                {
+                    lastDecisionKey = hasCopiedOutcome ? "4" : "3";
+                    while (true)
                     {
                         color.WriteLine();
-                        color.WriteSubHeader("Select Outcome Verbosity:");
-                        var vChoice = InteractiveSelector.SelectMenuOptionWithHighlight(
-                            BuildVerbosityOptions(verbosity),
-                            ResolveVerbosityCursorIndex(verbosity),
-                            "Choose verbosity (1-3, ↑/↓): ",
+                        color.WriteSubHeader($"[4/5 Review Decision — More Options] (Verbosity: {DescriptionFormatter.FormatVerbosityLabel(verbosity)})");
+                        var hasAlternatives = latestOutcome?.Alternatives is { Count: > 0 };
+                        var (valBadgeFg, valBadgeBg) = color.GetValueBadgeColors();
+                        var moreOptions = new List<HighlightedMenuOption>
+                        {
+                            new("A", $"Accept & Save to '{sessionOptions.OutputDirectory}'", "default", ConsoleColor.Black, ConsoleColor.Green, "Save artifacts to workspace", IsSelectedValue: true)
+                        };
+                        if (hasAlternatives)
+                        {
+                            for (var altIdx = 0; altIdx < latestOutcome!.Alternatives!.Count; altIdx++)
+                            {
+                                var alt = latestOutcome.Alternatives[altIdx];
+                                moreOptions.Add(new HighlightedMenuOption(
+                                    (altIdx + 1).ToString(),
+                                    $"Adopt Alternative #{altIdx + 1} ({alt.Angle})",
+                                    Description: alt.Title));
+                            }
+                        }
+
+                        moreOptions.Add(new("M", "Copy Markdown to clipboard"));
+                        moreOptions.Add(new("W", "Copy Raw Text (table) to clipboard"));
+                        moreOptions.Add(new("V", "Outcome Verbosity", DescriptionFormatter.FormatVerbosityLabel(verbosity), valBadgeFg, valBadgeBg, "Minimalistic / Balanced / Detailed", IsSelectedValue: true));
+                        moreOptions.Add(new("R", "Refine Title / Description with feedback"));
+                        moreOptions.Add(new("T", "Switch format (Type01 / Type02 / Both)", combinedOutput ? "Both" : backlogType, valBadgeFg, valBadgeBg, IsSelectedValue: true));
+                        moreOptions.Add(new("P", "Preview only", null, null, null, "Finish without writing files"));
+                        moreOptions.Add(new("C", "Cancel / Discard draft"));
+                        moreOptions.Add(new("N", "Next: Complete & Save (Step 5/5)", "Step 5/5", ConsoleColor.Black, ConsoleColor.Cyan, "Proceed to [5/5 Process Completion] summary & finalize"));
+                        moreOptions.Add(new("0", "Back to [4/5 Review Decision]"));
+
+                        var initialMoreIndex = InteractiveSelector.FindOptionIndexByKey(
+                            moreOptions,
+                            lastMoreOptionKey,
+                            fallbackIndex: 0);
+                        var morePrompt = hasAlternatives
+                            ? $"More options (A, 1-{latestOutcome!.Alternatives!.Count}, M/W/V/R/T/P/C/N, 0=back, ↑/↓) [A]: "
+                            : "More options (A/M/W/V/R/T/P/C/N, 0=back, ↑/↓) [A]: ";
+
+                        var moreAction = InteractiveSelector.SelectMenuOptionWithHighlight(
+                            moreOptions,
+                            initialMoreIndex,
+                            morePrompt,
                             input,
                             color);
-                        if (vChoice is null)
+                        if (moreAction is null)
                         {
                             return MenuState.Exit;
                         }
 
-                        nextVerbosity = DescriptionFormatter.ResolveVerbosity(vChoice, verbosity);
-                    }
-                    else
-                    {
-                        nextVerbosity = DescriptionFormatter.ResolveVerbosity(normalizedAction, verbosity);
-                    }
-
-                    verbosity = nextVerbosity;
-                    sessionOptions = sessionOptions with { Verbosity = verbosity };
-                    var sourceDesc = baseFullDescription ?? latestOutcome!.Description;
-                    latestOutcome = latestOutcome! with
-                    {
-                        Description = DescriptionFormatter.FormatWithVerbosity(sourceDesc, verbosity)
-                    };
-                    latestTickets = _workflow.ReformatOutcome(latestOutcome, backlogType, combinedOutput, verbosity);
-                    color.WriteSuccess($"  ✓ Outcome verbosity set to {DescriptionFormatter.FormatVerbosityLabel(verbosity)}.");
-                    RenderAndCacheWizardTickets(
-                        latestOutcome,
-                        latestTickets,
-                        combinedOutput,
-                        color,
-                        includeAlternatives: verbosity != OutcomeVerbosity.Minimalistic);
-                    continue;
-                }
-
-                if (normalizedAction is "" or "a" or "accept" or "save")
-                {
-                    if (!string.IsNullOrWhiteSpace(sessionOptions.OutputDirectory))
-                    {
-                        var savedPaths = _workflow.PersistTickets(
-                            latestTickets!,
-                            sessionOptions.OutputDirectory,
-                            currentSettings.JsonFileOut,
-                            output,
-                            sessionOptions.CliTheme);
-                        if (savedPaths.Count > 0)
+                        var normalizedMore = moreAction.Trim().ToLowerInvariant();
+                        if (normalizedMore is "q" or "quit" or "/exit" or "/quit")
                         {
-                            _lastMarkdownDocuments = savedPaths.Select(File.ReadAllText).ToArray();
+                            return MenuState.Exit;
+                        }
+
+                        if (normalizedMore is "0" or "b" or "back" or "/back")
+                        {
+                            break;
+                        }
+
+                        if (normalizedMore is "n" or "next" or "step5" or "done" or "finish" or "complete")
+                        {
+                            var moreStep5Result = ShowProcessCompletionStep(
+                                combinedOutput,
+                                verbosity,
+                                hasCopiedOutcome,
+                                latestOutcome!,
+                                latestTickets!,
+                                ref sessionOptions,
+                                currentSettings,
+                                input,
+                                output,
+                                color,
+                                returnState);
+                            if (moreStep5Result.HasValue)
+                            {
+                                return moreStep5Result.Value;
+                            }
+
+                            break;
+                        }
+
+                        if (int.TryParse(normalizedMore, out var altChoice) &&
+                            latestOutcome?.Alternatives is { Count: > 0 } availableAlternatives &&
+                            altChoice >= 1 &&
+                            altChoice <= availableAlternatives.Count)
+                        {
+                            lastMoreOptionKey = altChoice.ToString();
+                            var chosenAlt = availableAlternatives[altChoice - 1];
+                            latestOutcome = ApplyAlternativeToOutcome(latestOutcome, chosenAlt, verbosity);
+                            baseFullDescription = latestOutcome.Description;
+                            latestTickets = _workflow.ReformatOutcome(latestOutcome, backlogType, combinedOutput, verbosity);
+                            color.WriteSuccess($"  ✓ Adopted Alternative #{altChoice} ({chosenAlt.Angle}): '{chosenAlt.Title}'");
+                            RenderAndCacheWizardTickets(latestOutcome, latestTickets, combinedOutput, color, verbosity == OutcomeVerbosity.Detailed);
+                            continue;
+                        }
+
+                        if (normalizedMore is "m" or "md" or "markdown" or "w" or "raw" or "text")
+                        {
+                            hasCopiedOutcome = true;
+                        }
+
+                        var handledMore = HandleSecondaryReviewAction(
+                            normalizedMore,
+                            moreAction,
+                            allowEmptyAccept: true,
+                            allowVerbosityInline: true,
+                            ref lastMoreOptionKey,
+                            ref backlogType,
+                            ref combinedOutput,
+                            ref verbosity,
+                            ref baseFullDescription,
+                            ref latestOutcome,
+                            ref latestTickets,
+                            ref previousDraft,
+                            ref refinementFeedback,
+                            preservedWebFindings,
+                            ref sessionOptions,
+                            currentSettings,
+                            input,
+                            output,
+                            color,
+                            returnState,
+                            out var moreNextState,
+                            out var shouldRegenerateFromMore);
+                        if (moreNextState.HasValue)
+                        {
+                            return moreNextState.Value;
+                        }
+
+                        if (shouldRegenerateFromMore)
+                        {
+                            regenerateDraft = true;
+                            break;
+                        }
+
+                        if (!handledMore)
+                        {
+                            color.WriteWarning($"  [!] Unknown option '{moreAction.Trim()}'. Choose A, 1-3, M, W, V, R, T, P, C, N, or 0.");
                         }
                     }
 
-                    var savedSummary = combinedOutput ? "Type01 and Type02 items" : $"{latestTickets![0].BacklogType} item";
-                    color.WriteSuccess($"[✓] Ready-to-add {savedSummary} '{latestTickets![0].Title}' saved to '{sessionOptions.OutputDirectory}'.");
-                    return returnState;
+                    continue;
                 }
 
-                if (normalizedAction is "p" or "preview")
-                {
-                    var previewSummary = combinedOutput ? "Type01 and Type02 items" : $"{latestTickets![0].BacklogType} item";
-                    color.WriteSuccess($"[Preview] {previewSummary} '{latestTickets![0].Title}' generated. No files written.");
-                    return returnState;
-                }
-
-                if (normalizedAction is "0" or "c" or "cancel" or "b" or "back" or "/back")
+                if (normalizedAction is "0" or "b" or "back" or "/back" or "c" or "cancel")
                 {
                     color.WriteMuted("  Draft cancelled. No files written.");
                     return returnState;
                 }
 
-                if (normalizedAction is "r" or "refine")
+                var handledDirect = HandleSecondaryReviewAction(
+                    normalizedAction,
+                    action,
+                    allowEmptyAccept: false,
+                    allowVerbosityInline: true,
+                    ref lastMoreOptionKey,
+                    ref backlogType,
+                    ref combinedOutput,
+                    ref verbosity,
+                    ref baseFullDescription,
+                    ref latestOutcome,
+                    ref latestTickets,
+                    ref previousDraft,
+                    ref refinementFeedback,
+                    preservedWebFindings,
+                    ref sessionOptions,
+                    currentSettings,
+                    input,
+                    output,
+                    color,
+                    returnState,
+                    out var directNextState,
+                    out var shouldRegenerateDirect);
+                if (directNextState.HasValue)
                 {
-                    lastDecisionKey = "R";
-                    color.WriteColored("What info should be added, changed, or emphasized? ", ConsoleColor.Yellow);
-                    var feedback = input.ReadLine();
-                    if (feedback is null)
-                    {
-                        return MenuState.Exit;
-                    }
+                    return directNextState.Value;
+                }
 
-                    if (string.IsNullOrWhiteSpace(feedback))
-                    {
-                        color.WriteWarning("  [!] Refinement instructions cannot be empty.");
-                        continue;
-                    }
-
-                    previousDraft = AsIsV1Workflow.FormatOutcomeContext(latestOutcome!, preservedWebFindings);
-                    refinementFeedback = feedback.Trim();
+                if (shouldRegenerateDirect)
+                {
+                    regenerateDraft = true;
                     break;
                 }
 
-                if (normalizedAction is "t" or "type")
+                if (!handledDirect)
                 {
-                    lastDecisionKey = "T";
-                    color.WriteLine();
-                    color.WriteSubHeader("Switch Backlog Format:");
-                    var formatOptions = new List<HighlightedMenuOption>
-                    {
-                        BuildSelectableValueOption("1", "Type01 Complete User Story", "User story + Given/When/Then scenarios", !combinedOutput && !backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase)),
-                        BuildSelectableValueOption("2", "Type02 Schedule Item", "Concise Title + Objective/Checklist description", !combinedOutput && backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase)),
-                        BuildSelectableValueOption("3", "Both (Type01 + Type02)", "Generate both story and schedule outputs", combinedOutput)
-                    };
-                    var currentFmtIdx = combinedOutput ? 2 : backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-                    var switchChoice = InteractiveSelector.SelectMenuOptionWithHighlight(
-                        formatOptions,
-                        currentFmtIdx,
-                        "Switch format (1-3, ↑/↓): ",
-                        input,
-                        color);
-                    if (switchChoice is null)
-                    {
-                        return MenuState.Exit;
-                    }
-
-                    (backlogType, combinedOutput) = ParseGuidedFormatChoice(switchChoice);
-                    var needsScenarioGeneration = !backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase) &&
-                                                  latestOutcome!.Scenarios.Count == 0;
-
-                    if (needsScenarioGeneration)
-                    {
-                        previousDraft = AsIsV1Workflow.FormatOutcomeContext(latestOutcome!, preservedWebFindings);
-                        refinementFeedback = "Convert this draft into Type 01 format with a clear User Story and observable Given/When/Then scenarios while keeping the verified Title and Description.";
-                        break;
-                    }
-
-                    latestTickets = _workflow.ReformatOutcome(latestOutcome!, backlogType, combinedOutput, verbosity);
-                    RenderAndCacheWizardTickets(latestOutcome!, latestTickets, combinedOutput, color, verbosity != OutcomeVerbosity.Minimalistic);
-
-                    continue;
+                    color.WriteWarning($"  [!] Unknown decision '{action.Trim()}'. Choose 1-4, b=back, or q=quit.");
                 }
-
-                color.WriteWarning($"  [!] Unknown decision '{action.Trim()}'. Choose 1-3, A, N, M, W, S, V, R, T, P, or C.");
             }
         }
+    }
+
+    private MenuState? ShowProcessCompletionStep(
+        bool combinedOutput,
+        OutcomeVerbosity verbosity,
+        bool hasCopiedOutcome,
+        ProcessedOutcome latestOutcome,
+        IReadOnlyList<JiraBacklogTicket> latestTickets,
+        ref WorkflowOptions sessionOptions,
+        CliSettings currentSettings,
+        TextReader input,
+        TextWriter output,
+        ConsoleColorWriter color,
+        MenuState returnState)
+    {
+        const string lastStep5Key = "1";
+        while (true)
+        {
+            var formatDisplay = combinedOutput ? "Type01 + Type02 (Both)" : latestTickets[0].BacklogType.ToString();
+            var outputTarget = string.IsNullOrWhiteSpace(sessionOptions.OutputDirectory)
+                ? "(none)"
+                : sessionOptions.OutputDirectory;
+            var clipboardBadge = hasCopiedOutcome ? "copied in Step 4" : "not yet copied";
+
+            color.WriteLine();
+            color.WriteEmphasizedSection(
+                "[5/5 Process Completion]",
+                () =>
+                {
+                    color.WriteMuted($"  Outcome    : {latestTickets[0].Title}");
+                    color.WriteMuted($"  Format     : {formatDisplay} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(verbosity)} │ Clipboard: {clipboardBadge}");
+                    color.WriteMuted($"  Output Dir : {outputTarget} │ JSON Export: {(currentSettings.JsonFileOut ? "ON (.md + .json)" : "OFF (.md only)")}");
+                });
+            color.WriteLine();
+
+            var step5Options = new List<HighlightedMenuOption>
+            {
+                new(
+                    "1",
+                    $"Accept, Save & Finish ('{outputTarget}')",
+                    "default",
+                    ConsoleColor.Black,
+                    ConsoleColor.Green,
+                    $"Write .md{(currentSettings.JsonFileOut ? " + .json" : "")} artifact(s) to '{outputTarget}' and complete",
+                    IsSelectedValue: true),
+                new(
+                    "2",
+                    "Complete Preview Only (No Files Written)",
+                    null,
+                    null,
+                    null,
+                    "Keep outcome in session memory for Quick Copy / Preview without saving files"),
+                new(
+                    "3",
+                    "Copy Simple Text & Save",
+                    null,
+                    null,
+                    null,
+                    "Copy unformatted Title / --- / Description to clipboard, save files, and complete"),
+                new(
+                    "0",
+                    "Back to [4/5 Review Decision]",
+                    null,
+                    null,
+                    null,
+                    "Return to Step 4 to copy, adopt alternatives, change verbosity, or refine")
+            };
+
+            var initialIdx = InteractiveSelector.FindOptionIndexByKey(step5Options, lastStep5Key, fallbackIndex: 0);
+            var step5Choice = InteractiveSelector.SelectMenuOptionWithHighlight(
+                step5Options,
+                initialIdx,
+                "Finalize Step 5 (1-3, ↑/↓, 0/b=back to Step 4, q=quit) [1]: ",
+                input,
+                color);
+            if (step5Choice is null)
+            {
+                return MenuState.Exit;
+            }
+
+            var normalized = step5Choice.Trim().ToLowerInvariant();
+            if (normalized is "q" or "quit" or "/exit" or "/quit")
+            {
+                return MenuState.Exit;
+            }
+
+            if (normalized is "0" or "b" or "back" or "/back")
+            {
+                return null;
+            }
+
+            if (normalized is "" or "1" or "a" or "accept" or "save" or "finish" or "done")
+            {
+                CompleteAndPersistDraft(latestTickets, combinedOutput, ref sessionOptions, currentSettings, output, color);
+                return returnState;
+            }
+
+            if (normalized is "2" or "p" or "preview")
+            {
+                CacheWizardTickets(latestOutcome, latestTickets, combinedOutput);
+                CompletePreviewOnlyDraft(latestTickets, combinedOutput, color);
+                return returnState;
+            }
+
+            if (normalized is "3" or "c" or "copy")
+            {
+                CacheWizardTickets(latestOutcome, latestTickets, combinedOutput);
+                MarkdownOutcomeRenderer.CopySimpleUnformattedToClipboard(
+                    _clipboardService,
+                    _lastMarkdownDocuments,
+                    _lastSupplementalUserStory,
+                    _lastSupplementalDescription,
+                    color);
+                CompleteAndPersistDraft(latestTickets, combinedOutput, ref sessionOptions, currentSettings, output, color);
+                return returnState;
+            }
+
+            color.WriteWarning($"  [!] Unknown Step 5 option '{step5Choice.Trim()}'. Choose 1-3, 0/b=back to Step 4, or q=quit.");
+        }
+    }
+
+    private void CompleteAndPersistDraft(
+        IReadOnlyList<JiraBacklogTicket> latestTickets,
+        bool combinedOutput,
+        ref WorkflowOptions sessionOptions,
+        CliSettings currentSettings,
+        TextWriter output,
+        ConsoleColorWriter color)
+    {
+        if (!string.IsNullOrWhiteSpace(sessionOptions.OutputDirectory))
+        {
+            var savedPaths = _workflow.PersistTickets(
+                latestTickets,
+                sessionOptions.OutputDirectory,
+                currentSettings.JsonFileOut,
+                output,
+                sessionOptions.CliTheme);
+            if (savedPaths.Count > 0)
+            {
+                _lastMarkdownDocuments = savedPaths.Select(File.ReadAllText).ToArray();
+            }
+        }
+
+        var savedSummary = combinedOutput ? "Type01 and Type02 items" : $"{latestTickets[0].BacklogType} item";
+        color.WriteSuccess($"[✓] Ready-to-add {savedSummary} '{latestTickets[0].Title}' saved to '{sessionOptions.OutputDirectory}'.");
+    }
+
+    private static void CompletePreviewOnlyDraft(
+        IReadOnlyList<JiraBacklogTicket> latestTickets,
+        bool combinedOutput,
+        ConsoleColorWriter color)
+    {
+        var previewSummary = combinedOutput ? "Type01 and Type02 items" : $"{latestTickets[0].BacklogType} item";
+        color.WriteSuccess($"[Preview] {previewSummary} '{latestTickets[0].Title}' generated. No files written.");
+    }
+
+    private bool HandleSecondaryReviewAction(
+        string normalizedAction,
+        string rawAction,
+        bool allowEmptyAccept,
+        bool allowVerbosityInline,
+        ref string lastOptionKey,
+        ref string backlogType,
+        ref bool combinedOutput,
+        ref OutcomeVerbosity verbosity,
+        ref string? baseFullDescription,
+        ref ProcessedOutcome? latestOutcome,
+        ref IReadOnlyList<JiraBacklogTicket>? latestTickets,
+        ref string? previousDraft,
+        ref string? refinementFeedback,
+        string? preservedWebFindings,
+        ref WorkflowOptions sessionOptions,
+        CliSettings currentSettings,
+        TextReader input,
+        TextWriter output,
+        ConsoleColorWriter color,
+        MenuState returnState,
+        out MenuState? completedState,
+        out bool shouldRegenerate)
+    {
+        completedState = null;
+        shouldRegenerate = false;
+
+        if (normalizedAction is "m" or "md" or "markdown")
+        {
+            lastOptionKey = "M";
+            CopyCurrentOutcomeToClipboard(asMarkdown: true, color);
+            return true;
+        }
+
+        if (normalizedAction is "w" or "raw" or "text")
+        {
+            lastOptionKey = "W";
+            CopyCurrentOutcomeToClipboard(asMarkdown: false, color);
+            return true;
+        }
+
+        if (normalizedAction is "v" or "verbosity" ||
+            (allowVerbosityInline && normalizedAction is "min" or "minimal" or "minimalistic" or "bal" or "balanced" or "det" or "detailed"))
+        {
+            lastOptionKey = "V";
+            OutcomeVerbosity nextVerbosity;
+            if (normalizedAction is "v" or "verbosity")
+            {
+                color.WriteLine();
+                color.WriteSubHeader("Select Outcome Verbosity:");
+                var vChoice = InteractiveSelector.SelectMenuOptionWithHighlight(
+                    BuildVerbosityOptions(verbosity),
+                    ResolveVerbosityCursorIndex(verbosity),
+                    "Choose verbosity (1-3, ↑/↓): ",
+                    input,
+                    color);
+                if (vChoice is null)
+                {
+                    completedState = MenuState.Exit;
+                    return true;
+                }
+
+                nextVerbosity = DescriptionFormatter.ResolveVerbosity(vChoice, verbosity);
+            }
+            else
+            {
+                nextVerbosity = DescriptionFormatter.ResolveVerbosity(normalizedAction, verbosity);
+            }
+
+            verbosity = nextVerbosity;
+            sessionOptions = sessionOptions with { Verbosity = verbosity };
+            var sourceDesc = baseFullDescription ?? latestOutcome!.Description;
+            latestOutcome = latestOutcome! with
+            {
+                Description = DescriptionFormatter.FormatWithVerbosity(sourceDesc, verbosity)
+            };
+            latestTickets = _workflow.ReformatOutcome(latestOutcome, backlogType, combinedOutput, verbosity);
+            color.WriteSuccess($"  ✓ Outcome verbosity set to {DescriptionFormatter.FormatVerbosityLabel(verbosity)}.");
+            RenderAndCacheWizardTickets(
+                latestOutcome,
+                latestTickets,
+                combinedOutput,
+                color,
+                includeAlternatives: verbosity == OutcomeVerbosity.Detailed);
+            return true;
+        }
+
+        if ((allowEmptyAccept && normalizedAction == "") || normalizedAction is "a" or "accept" or "save")
+        {
+            CompleteAndPersistDraft(latestTickets!, combinedOutput, ref sessionOptions, currentSettings, output, color);
+            completedState = returnState;
+            return true;
+        }
+
+        if (normalizedAction is "p" or "preview")
+        {
+            CompletePreviewOnlyDraft(latestTickets!, combinedOutput, color);
+            completedState = returnState;
+            return true;
+        }
+
+        if (normalizedAction is "c" or "cancel")
+        {
+            color.WriteMuted("  Draft cancelled. No files written.");
+            completedState = returnState;
+            return true;
+        }
+
+        if (normalizedAction is "r" or "refine")
+        {
+            lastOptionKey = "R";
+            color.WriteColored("What info should be added, changed, or emphasized? ", ConsoleColor.Yellow);
+            var feedback = input.ReadLine();
+            if (feedback is null)
+            {
+                completedState = MenuState.Exit;
+                return true;
+            }
+
+            if (string.IsNullOrWhiteSpace(feedback))
+            {
+                color.WriteWarning("  [!] Refinement instructions cannot be empty.");
+                return true;
+            }
+
+            previousDraft = AiUserStoryWorkItemFlow.FormatOutcomeContext(latestOutcome!, preservedWebFindings);
+            refinementFeedback = feedback.Trim();
+            shouldRegenerate = true;
+            return true;
+        }
+
+        if (normalizedAction is "t" or "type")
+        {
+            lastOptionKey = "T";
+            color.WriteLine();
+            color.WriteSubHeader("Switch Backlog Format:");
+            var formatOptions = new List<HighlightedMenuOption>
+            {
+                BuildSelectableValueOption("1", "Type01 Complete User Story", "User story + Given/When/Then scenarios", !combinedOutput && !backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase)),
+                BuildSelectableValueOption("2", "Type02 Schedule Item", "Concise Title + Objective/Checklist description", !combinedOutput && backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase)),
+                BuildSelectableValueOption("3", "Both (Type01 + Type02)", "Generate both story and schedule outputs", combinedOutput)
+            };
+            var currentFmtIdx = combinedOutput ? 2 : backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            var switchChoice = InteractiveSelector.SelectMenuOptionWithHighlight(
+                formatOptions,
+                currentFmtIdx,
+                "Switch format (1-3, ↑/↓): ",
+                input,
+                color);
+            if (switchChoice is null)
+            {
+                completedState = MenuState.Exit;
+                return true;
+            }
+
+            (backlogType, combinedOutput) = ParseGuidedFormatChoice(switchChoice);
+            var needsScenarioGeneration = !backlogType.Equals("Type02", StringComparison.OrdinalIgnoreCase) &&
+                                          latestOutcome!.Scenarios.Count == 0;
+
+            if (needsScenarioGeneration)
+            {
+                previousDraft = AiUserStoryWorkItemFlow.FormatOutcomeContext(latestOutcome!, preservedWebFindings);
+                refinementFeedback = "Convert this draft into Type 01 format with a clear User Story and observable Given/When/Then scenarios while keeping the verified Title and Description.";
+                shouldRegenerate = true;
+                return true;
+            }
+
+            latestTickets = _workflow.ReformatOutcome(latestOutcome!, backlogType, combinedOutput, verbosity);
+            RenderAndCacheWizardTickets(latestOutcome!, latestTickets, combinedOutput, color, verbosity == OutcomeVerbosity.Detailed);
+            return true;
+        }
+
+        return false;
     }
 
     private static ProcessedOutcome ApplyAlternativeToOutcome(
@@ -2166,16 +2569,16 @@ public sealed class CliMenuRunner
         ref WorkflowOptions sessionOptions,
         ref CliSettings currentSettings,
         TextReader input,
+        TextWriter output,
         ConsoleColorWriter color,
         MenuState returnState = MenuState.Main)
     {
         WriteSettingsHeader(baseWorkspace, workspace, sessionOptions, currentSettings, color);
         var activeProvider = _diagnosticService.ResolveEffectiveProvider(sessionOptions, currentSettings);
+        var providerCode = RuntimeEnvironmentService.FormatProviderCode(activeProvider);
         var (jsonBadgeFg, jsonBadgeBg) = ConsoleColorWriter.GetToggleBadgeColors(currentSettings.JsonFileOut);
-        var liveEnabled = currentSettings.GeminiLive == true;
-        var (liveBadgeFg, liveBadgeBg) = ConsoleColorWriter.GetToggleBadgeColors(liveEnabled);
+        var liveEnabled = currentSettings.GeminiLive != false;
         var (valueBadgeFg, valueBadgeBg) = color.GetValueBadgeColors();
-        var providerModelBadge = $"{RuntimeEnvironmentService.FormatProviderCode(activeProvider)} • {currentSettings.ModelName ?? "automatic"}";
 
         var activeLogging = ResolveActiveLogging(sessionOptions, currentSettings);
         var logLevelBadge = $"{CliLogLevelResolver.FormatLogLevelDisplay(activeLogging.Level)} • {CliLogLevelResolver.FormatLogFormatCode(activeLogging.Format)}";
@@ -2185,21 +2588,18 @@ public sealed class CliMenuRunner
             sessionOptions.OpenAiWireApi,
             currentSettings.OpenAiWireApi);
         var configuredKeyCount = keyStatuses.Count(s => s.IsConfigured);
-        var (keyBadgeFg, keyBadgeBg) = ConsoleColorWriter.GetToggleBadgeColors(configuredKeyCount > 0);
-        var keyBadgeText = $"{configuredKeyCount}/{keyStatuses.Count} set";
+        var aiBadgeText = $"{providerCode} • {currentSettings.ModelName ?? "automatic"} • {(liveEnabled ? "Live" : "Offline")} • {configuredKeyCount}/{keyStatuses.Count} keys";
 
         var options = new List<HighlightedMenuOption>
         {
-            new("1", "Select AI Provider", providerModelBadge, ConsoleColor.Black, ConsoleColor.Cyan, "Choose AI provider & model submenu (with recommendations)", IsSelectedValue: true),
-            new("2", "Toggle Live AI API", liveEnabled ? "ON" : "OFF", liveBadgeFg, liveBadgeBg, "Live provider calls vs offline draft", IsSelectedValue: liveEnabled),
-            new("3", "Default Outcome Verbosity", DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity), valueBadgeFg, valueBadgeBg, "Minimalistic (<=25w) / Balanced / Detailed", IsSelectedValue: true),
-            new("4", "Toggle JSON Export", currentSettings.JsonFileOut ? "ON" : "OFF", jsonBadgeFg, jsonBadgeBg, "Write .md + .json vs .md only", IsSelectedValue: currentSettings.JsonFileOut),
-            new("5", "Select CLI Theme", ConsoleColorWriter.GetThemeCode(currentSettings.Theme), valueBadgeFg, valueBadgeBg, "Switch agy, uv, or kubectl palette", IsSelectedValue: true),
-            new("6", "Inspect Directories", null, null, null, "List files & byte sizes in ./in and ./out"),
-            new("7", "Runtime & AI Diagnostics", null, null, null, "Windows/WSL paths, env vars, & status table"),
-            new("8", "View settings.json", null, null, null, "Show persisted JSON configuration"),
-            new("9", "Select Log Level", logLevelBadge, valueBadgeFg, valueBadgeBg, "Trace..None (Quiet) & stderr text/json (/log-level)", IsSelectedValue: true),
-            new("K", "Manage AI Provider API Keys", keyBadgeText, keyBadgeFg, keyBadgeBg, "Masked input, format/live check, & clear (/keys)", IsSelectedValue: configuredKeyCount > 0),
+            new("1", "AI Providers Management", aiBadgeText, ConsoleColor.Black, ConsoleColor.Cyan, "Select AI, API keys, models, OpenAI URL & Live AI (/providers)", IsSelectedValue: true),
+            new("2", "Default Outcome Verbosity", DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity), valueBadgeFg, valueBadgeBg, "Minimalistic (<=25w) / Balanced / Detailed", IsSelectedValue: true),
+            new("3", "Toggle JSON Export", currentSettings.JsonFileOut ? "ON" : "OFF", jsonBadgeFg, jsonBadgeBg, "Write .md + .json vs .md only", IsSelectedValue: currentSettings.JsonFileOut),
+            new("4", "Select CLI Theme", ConsoleColorWriter.GetThemeCode(currentSettings.Theme), valueBadgeFg, valueBadgeBg, "Switch agy, uv, or kubectl palette", IsSelectedValue: true),
+            new("5", "Inspect Directories", null, null, null, "List files & byte sizes in ./in and ./out"),
+            new("6", "Runtime & AI Diagnostics", null, null, null, "Windows/WSL paths, env vars, & status table"),
+            new("7", "View settings.json", null, null, null, "Show persisted JSON configuration"),
+            new("8", "Select Log Level", logLevelBadge, valueBadgeFg, valueBadgeBg, "Trace..None (Quiet) & stderr text/json (/log-level)", IsSelectedValue: true),
             new("0", BackToLabel(returnState))
         };
 
@@ -2208,7 +2608,7 @@ public sealed class CliMenuRunner
         var choice = InteractiveSelector.SelectMenuOptionWithHighlight(
             options,
             initialIndex,
-            "Select option (0-9, K=keys, ↑/↓, b=back, q=quit): ",
+            "Select option (0-8, ↑/↓, b=back, q=quit): ",
             input,
             color);
         if (choice is null)
@@ -2216,7 +2616,22 @@ public sealed class CliMenuRunner
             return MenuState.Exit;
         }
 
-        var normalized = choice.Trim().ToLowerInvariant();
+        var trimmedChoice = choice.Trim();
+        if (trimmedChoice.StartsWith('/'))
+        {
+            return ExecuteSlashCommand(
+                trimmedChoice,
+                baseWorkspace,
+                ref workspace,
+                ref sessionOptions,
+                ref currentSettings,
+                input,
+                output,
+                color,
+                returnState: MenuState.Settings);
+        }
+
+        var normalized = trimmedChoice.ToLowerInvariant();
         if (normalized is "0" or "b" or "back" or "/back")
         {
             return returnState;
@@ -2227,26 +2642,20 @@ public sealed class CliMenuRunner
             return MenuState.Exit;
         }
 
-        if (normalized is "m" or "model" or "models")
+        if (normalized is "ai" or "provider" or "providers")
         {
             _lastSelectedSettingsKey = "1";
-            return MenuState.ModelSelector;
+            _aiProvidersReturnState = MenuState.Settings;
+            return MenuState.AiProvidersManagement;
         }
 
         if (normalized is "l" or "log" or "log-level" or "logging")
         {
-            _lastSelectedSettingsKey = "9";
+            _lastSelectedSettingsKey = "8";
             return MenuState.LogLevelSelector;
         }
 
-        if (normalized is "k" or "key" or "keys" or "api-key" or "api-keys" or "apikey" or "apikeys")
-        {
-            _lastSelectedSettingsKey = "K";
-            _apiKeyManagerReturnState = MenuState.Settings;
-            return MenuState.ApiKeyManager;
-        }
-
-        if (normalized is "1" or "2" or "3" or "4" or "5" or "6" or "7" or "8" or "9")
+        if (normalized is "1" or "2" or "3" or "4" or "5" or "6" or "7" or "8")
         {
             _lastSelectedSettingsKey = normalized;
         }
@@ -2254,14 +2663,9 @@ public sealed class CliMenuRunner
         switch (normalized)
         {
             case "1":
-                return MenuState.ProviderSelector;
+                _aiProvidersReturnState = MenuState.Settings;
+                return MenuState.AiProvidersManagement;
             case "2":
-                currentSettings = currentSettings with { GeminiLive = currentSettings.GeminiLive != true };
-                sessionOptions = sessionOptions with { GeminiLive = currentSettings.GeminiLive };
-                var liveSettingsPath = _settingsService.Save(baseWorkspace, currentSettings);
-                color.WriteSuccess($"Live Gemini API is now {(currentSettings.GeminiLive == true ? "ON" : "OFF")}. Saved settings to '{liveSettingsPath}'.");
-                return MenuState.Settings;
-            case "3":
                 color.WriteLine();
                 color.WriteSubHeader("Select Default Outcome Verbosity:");
                 var vSelection = InteractiveSelector.SelectMenuOptionWithHighlight(
@@ -2285,28 +2689,191 @@ public sealed class CliMenuRunner
                 }
 
                 return MenuState.Settings;
-            case "4":
+            case "3":
                 currentSettings = currentSettings with { JsonFileOut = !currentSettings.JsonFileOut };
                 sessionOptions = sessionOptions with { JsonFileOut = currentSettings.JsonFileOut };
                 var savedPath = _settingsService.Save(baseWorkspace, currentSettings);
                 color.WriteSuccess($"JSON Export is now {(currentSettings.JsonFileOut ? "ON" : "OFF")}. Saved settings to '{savedPath}'.");
                 return MenuState.Settings;
-            case "5":
+            case "4":
                 return MenuState.ThemeSelector;
-            case "6":
+            case "5":
                 InspectDirectoryContents("Input", workspace.InputDirectory, color);
                 InspectDirectoryContents("Output", sessionOptions.OutputDirectory ?? workspace.OutputDirectory, color);
                 return MenuState.Settings;
-            case "7":
+            case "6":
                 WriteRuntimeDiagnostics(workspace, sessionOptions, currentSettings, color);
                 return MenuState.Settings;
-            case "8":
+            case "7":
                 DisplayPersistedSettingsJson(baseWorkspace, color);
                 return MenuState.Settings;
-            case "9":
+            case "8":
                 return MenuState.LogLevelSelector;
             default:
-                return WarnAndStay(color, choice, "0-9, K=keys, b=back, or q=quit", MenuState.Settings);
+                return WarnAndStay(color, choice, "0-8, b=back, or q=quit", MenuState.Settings);
+        }
+    }
+
+    private MenuState ShowAiProvidersManagementMenu(
+        WorkspaceDirectories baseWorkspace,
+        ref WorkspaceDirectories workspace,
+        ref WorkflowOptions sessionOptions,
+        ref CliSettings currentSettings,
+        TextReader input,
+        TextWriter output,
+        ConsoleColorWriter color,
+        MenuState returnState = MenuState.Settings)
+    {
+        var activeProvider = _diagnosticService.ResolveEffectiveProvider(sessionOptions, currentSettings);
+        var providerCode = RuntimeEnvironmentService.FormatProviderCode(activeProvider);
+        var modelLabel = currentSettings.ModelName ?? ResolveDefaultModelLabel(activeProvider);
+        var liveEnabled = currentSettings.GeminiLive != false;
+        var (liveBadgeFg, liveBadgeBg) = ConsoleColorWriter.GetToggleBadgeColors(liveEnabled);
+        var (valueBadgeFg, valueBadgeBg) = color.GetValueBadgeColors();
+
+        var keyStatuses = _apiKeyService.GetAllProviderStatuses(
+            sessionOptions.OpenAiBaseUrl,
+            currentSettings.OpenAiBaseUrl,
+            sessionOptions.OpenAiWireApi,
+            currentSettings.OpenAiWireApi);
+        var configuredKeyCount = keyStatuses.Count(s => s.IsConfigured);
+        var (keyBadgeFg, keyBadgeBg) = ConsoleColorWriter.GetToggleBadgeColors(configuredKeyCount > 0);
+
+        var openAiConfig = _workflow.ProviderOrchestrator.ResolveOpenAiGatewayConfig(
+            explicitApiKey: activeProvider == AiProviderType.OpenAiGateway ? sessionOptions.ApiKey : null,
+            explicitBaseUrl: sessionOptions.OpenAiBaseUrl,
+            persistedBaseUrl: currentSettings.OpenAiBaseUrl,
+            explicitWireApi: sessionOptions.OpenAiWireApi,
+            persistedWireApi: currentSettings.OpenAiWireApi);
+        var xaiConfig = _workflow.ProviderOrchestrator.ResolveXaiGrokConfig(
+            explicitApiKey: activeProvider == AiProviderType.XaiGrok ? sessionOptions.ApiKey : null,
+            explicitBaseUrl: activeProvider == AiProviderType.XaiGrok ? sessionOptions.OpenAiBaseUrl : null,
+            persistedXaiBaseUrl: currentSettings.XaiBaseUrl,
+            explicitWireApi: activeProvider == AiProviderType.XaiGrok ? sessionOptions.OpenAiWireApi : null,
+            persistedWireApi: currentSettings.OpenAiWireApi);
+
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
+        var providerBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
+        var showXaiHeader = activeProvider == AiProviderType.XaiGrok || currentSettings.XaiBaseUrl is not null;
+
+        color.WriteLine();
+        color.WriteEmphasizedSection(
+            "=== AI Providers Management ===",
+            () =>
+            {
+                color.WriteMuted($"  Active AI  : {providerBadge} ({providerCode}) │ Model: {modelLabel} │ Live AI: {(liveEnabled ? "ON" : "OFF")}");
+                if (activeProvider == AiProviderType.OpenAiGateway || openAiConfig.IsCustomBaseUrl || openAiConfig.HasApiKey)
+                {
+                    var mode = openAiConfig.IsCustomBaseUrl ? "custom" : "default";
+                    color.WriteMuted($"  OpenAI URL : {openAiConfig.BaseUrl} ({mode} • {openAiConfig.WireApiCode}) │ Key: {(openAiConfig.HasApiKey ? openAiConfig.MaskedApiKey : "not set")}");
+                }
+
+                if (showXaiHeader)
+                {
+                    color.WriteMuted($"  xAI Grok   : {xaiConfig.BaseUrl} ({xaiConfig.WireApiCode}) │ Key: {(xaiConfig.HasApiKey ? xaiConfig.MaskedApiKey : "not set")}");
+                }
+
+                color.WriteMuted($"  API Keys   : {configuredKeyCount}/{keyStatuses.Count} provider key(s) ready │ Secrets never saved to settings.json");
+            });
+        color.WriteLine();
+
+        var openAiEndpointBadge = !string.IsNullOrWhiteSpace(currentSettings.OpenAiBaseUrl)
+            ? $"custom ({currentSettings.OpenAiBaseUrl})"
+            : "default (api.openai.com/v1)";
+        var (verifyFg, verifyBg) = ConsoleColorWriter.GetToggleBadgeColors(configuredKeyCount > 0);
+
+        var options = new List<HighlightedMenuOption>
+        {
+            new("1", "Select AI", $"{providerCode} • {modelLabel}", ConsoleColor.Black, ConsoleColor.Cyan, "Choose active provider (Gemini, Copilot, OpenAI, Grok, Azure, Claude, Manual)", IsSelectedValue: true),
+            new("2", "Manage AI Provider API Keys", $"{configuredKeyCount}/{keyStatuses.Count} set", keyBadgeFg, keyBadgeBg, "Masked entry, format/live verification, endpoints & clear (/keys)", IsSelectedValue: configuredKeyCount > 0),
+            new("3", "Select Model", currentSettings.ModelName ?? "automatic", valueBadgeFg, valueBadgeBg, $"Configure model for '{providerCode}', recommendations & docs (/models)", IsSelectedValue: !string.IsNullOrWhiteSpace(currentSettings.ModelName)),
+            new("4", "OpenAI Endpoint & Gateway API", openAiEndpointBadge, ConsoleColor.Black, openAiConfig.IsCustomBaseUrl ? ConsoleColor.Cyan : ConsoleColor.DarkCyan, "Use OpenAI Direct default or paste custom URL (e.g. https://openai.vocareum.com/v1)", IsSelectedValue: openAiConfig.IsCustomBaseUrl),
+            new("5", "Toggle Live AI API", liveEnabled ? "ON" : "OFF", liveBadgeFg, liveBadgeBg, "Live provider API calls vs deterministic offline fallback (/live)", IsSelectedValue: liveEnabled),
+            new("6", "Verify All Configured Keys (Live)", configuredKeyCount > 0 ? $"{configuredKeyCount} ready" : "none set", verifyFg, verifyBg, "Run live authentication verification across configured providers", IsSelectedValue: configuredKeyCount > 0),
+            new("0", BackToLabel(returnState))
+        };
+
+        var initialIndex = InteractiveSelector.FindOptionIndexByKey(options, _lastSelectedAiProvidersKey);
+        var choice = InteractiveSelector.SelectMenuOptionWithHighlight(
+            options,
+            initialIndex,
+            "Select AI option (0-6, ↑/↓, b=back, q=quit): ",
+            input,
+            color);
+        if (choice is null)
+        {
+            return MenuState.Exit;
+        }
+
+        var trimmedChoice = choice.Trim();
+        if (trimmedChoice.StartsWith('/'))
+        {
+            return ExecuteSlashCommand(
+                trimmedChoice,
+                baseWorkspace,
+                ref workspace,
+                ref sessionOptions,
+                ref currentSettings,
+                input,
+                output,
+                color,
+                returnState: MenuState.AiProvidersManagement);
+        }
+
+        var normalized = trimmedChoice.ToLowerInvariant();
+        if (normalized is "0" or "b" or "back" or "/back")
+        {
+            return returnState;
+        }
+
+        if (normalized is "q" or "quit" or "/exit" or "/quit")
+        {
+            return MenuState.Exit;
+        }
+
+        if (normalized is "1" or "2" or "3" or "4" or "5" or "6")
+        {
+            _lastSelectedAiProvidersKey = normalized;
+        }
+
+        switch (normalized)
+        {
+            case "1" or "ai" or "provider" or "select":
+                _lastSelectedAiProvidersKey = "1";
+                _providerSelectorReturnState = MenuState.AiProvidersManagement;
+                return MenuState.ProviderSelector;
+            case "2" or "k" or "key" or "keys" or "api-key" or "api-keys":
+                _lastSelectedAiProvidersKey = "2";
+                _apiKeyManagerReturnState = MenuState.AiProvidersManagement;
+                return MenuState.ApiKeyManager;
+            case "3" or "m" or "model" or "models":
+                _lastSelectedAiProvidersKey = "3";
+                _modelSelectorReturnState = MenuState.AiProvidersManagement;
+                return MenuState.ModelSelector;
+            case "4" or "g" or "gateway" or "url" or "endpoint":
+                _lastSelectedAiProvidersKey = "4";
+                return ConfigureOpenAiGatewayInteractive(
+                    baseWorkspace,
+                    ref sessionOptions,
+                    ref currentSettings,
+                    input,
+                    color,
+                    returnState: MenuState.AiProvidersManagement,
+                    allowXaiContext: false);
+            case "5" or "live":
+                _lastSelectedAiProvidersKey = "5";
+                var nextLive = !(currentSettings.GeminiLive ?? true);
+                currentSettings = currentSettings with { GeminiLive = nextLive };
+                sessionOptions = sessionOptions with { GeminiLive = nextLive };
+                var liveSettingsPath = _settingsService.Save(baseWorkspace, currentSettings);
+                color.WriteSuccess($"Live AI API is now {(nextLive ? "ON" : "OFF")}. Saved settings to '{liveSettingsPath}'.");
+                return MenuState.AiProvidersManagement;
+            case "6" or "v" or "verify":
+                _lastSelectedAiProvidersKey = "6";
+                VerifyAllConfiguredKeysInteractive(sessionOptions, currentSettings, color);
+                return MenuState.AiProvidersManagement;
+            default:
+                return WarnAndStay(color, choice, "0-6, b=back, or q=quit", MenuState.AiProvidersManagement);
         }
     }
 
@@ -2317,14 +2884,21 @@ public sealed class CliMenuRunner
         TextReader input,
         TextWriter output,
         ConsoleColorWriter color,
-        MenuState returnState = MenuState.Settings)
+        MenuState returnState = MenuState.AiProvidersManagement)
     {
         color.WriteLine();
-        color.WriteHeader("=== AI Provider API Key Manager ===");
-        color.WriteMuted("  Secrets stay in runtime session or optional OS User env (NEVER written to settings.json or stderr logs).");
-        color.WriteMuted(_apiKeyService.EnvironmentStore.IsWindowsHost
-            ? "  Scopes: Active Runtime Session (default) or Active Session + OS User Environment."
-            : "  Scopes: Active Runtime Session (default); OS User registry persistence is Windows-only (POSIX shows export guidance).");
+        color.WriteEmphasizedSection(
+            "=== AI Provider API Key Manager ===",
+            () =>
+            {
+                color.WriteMuted("  Secrets stay in runtime session, Linux User Memory (encrypted tmpfs RAM), or Windows User env (NEVER written to settings.json or stderr logs).");
+                var keyScopeSummary = _apiKeyService.EnvironmentStore.IsWindowsHost
+                    ? "  Scopes: Active Runtime Session (default) or Active Session + OS User Environment."
+                    : _apiKeyService.EnvironmentStore.IsLinuxUserMemorySupported
+                        ? "  Scopes: Active Runtime Session (default) or Active Session + Linux User Memory (encrypted tmpfs RAM across CLI runs)."
+                        : "  Scopes: Active Runtime Session (default); user-scoped persistence unavailable (POSIX shows export guidance).";
+                color.WriteMuted(keyScopeSummary);
+            });
         color.WriteLine();
 
         var statuses = _apiKeyService.GetAllProviderStatuses(
@@ -2335,7 +2909,8 @@ public sealed class CliMenuRunner
         var activeProvider = _diagnosticService.ResolveEffectiveProvider(sessionOptions, currentSettings);
         var configuredCount = statuses.Count(s => s.IsConfigured);
 
-        var options = new List<HighlightedMenuOption>(statuses.Count + 4);
+        var options = new List<HighlightedMenuOption>(statuses.Count + 5);
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
         for (var i = 0; i < statuses.Count; i++)
         {
             var status = statuses[i];
@@ -2344,9 +2919,13 @@ public sealed class CliMenuRunner
             var badgeText = status.IsConfigured
                 ? $"{status.MaskedKey} • {status.ScopeSummary}"
                 : "not set";
+            var providerGlyph = ProviderBadgeService.FormatCliBadge(
+                status.Metadata.Provider,
+                includeDisplayName: false,
+                preferUnicode: preferUnicodeBadges);
             var label = status.Metadata.Provider == activeProvider
-                ? $"{status.Metadata.DisplayName} [ACTIVE]"
-                : status.Metadata.DisplayName;
+                ? $"{providerGlyph} {status.Metadata.DisplayName} [ACTIVE]"
+                : $"{providerGlyph} {status.Metadata.DisplayName}";
             options.Add(new HighlightedMenuOption(
                 keyNum,
                 label,
@@ -2366,6 +2945,16 @@ public sealed class CliMenuRunner
             verifyBg,
             "Run live endpoint authentication check on all configured providers",
             IsSelectedValue: configuredCount > 0));
+
+        var hasCustomOpenAiUrl = !string.IsNullOrWhiteSpace(currentSettings.OpenAiBaseUrl);
+        options.Add(new HighlightedMenuOption(
+            "G",
+            "Configure OpenAI Endpoint (Default / Custom URL)",
+            hasCustomOpenAiUrl ? currentSettings.OpenAiBaseUrl : "default (api.openai.com/v1)",
+            ConsoleColor.Black,
+            hasCustomOpenAiUrl ? ConsoleColor.Cyan : ConsoleColor.DarkCyan,
+            "Use OpenAI Direct default or paste custom URL (e.g. https://openai.vocareum.com/v1)",
+            IsSelectedValue: hasCustomOpenAiUrl));
 
         var azureEndpoint = _apiKeyService.EnvironmentStore.Read(OpenAiGatewayClient.AzureEndpointEnvVar);
         var hasAzureEndpoint = !string.IsNullOrWhiteSpace(azureEndpoint);
@@ -2394,7 +2983,7 @@ public sealed class CliMenuRunner
         var choice = InteractiveSelector.SelectMenuOptionWithHighlight(
             options,
             0,
-            "Select provider/action (1-5, V=verify, E=azure-endpoint, C=clear, 0/b=back, q=quit): ",
+            "Select provider/action (1-6, V=verify, G=openai-url, E=azure-endpoint, C=clear, 0/b=back, q=quit): ",
             input,
             color);
         if (choice is null)
@@ -2419,6 +3008,18 @@ public sealed class CliMenuRunner
             return MenuState.ApiKeyManager;
         }
 
+        if (normalized is "g" or "gateway" or "url" or "openai-url")
+        {
+            return ConfigureOpenAiGatewayInteractive(
+                baseWorkspace,
+                ref sessionOptions,
+                ref currentSettings,
+                input,
+                color,
+                returnState: MenuState.ApiKeyManager,
+                allowXaiContext: false);
+        }
+
         if (normalized is "e" or "endpoint" or "azure-endpoint")
         {
             return PromptScopedAzureEndpointInteractive(input, color);
@@ -2433,8 +3034,9 @@ public sealed class CliMenuRunner
         {
             return ManageSingleProviderApiKeyInteractive(
                 selectedProvider,
+                baseWorkspace,
                 ref sessionOptions,
-                currentSettings,
+                ref currentSettings,
                 input,
                 output,
                 color);
@@ -2443,14 +3045,15 @@ public sealed class CliMenuRunner
         return WarnAndStay(
             color,
             choice,
-            "1-5, V=verify, E=azure-endpoint, C=clear, 0/b=back, or q=quit",
+            "1-6, V=verify, G=openai-url, E=azure-endpoint, C=clear, 0/b=back, or q=quit",
             MenuState.ApiKeyManager);
     }
 
     private MenuState ManageSingleProviderApiKeyInteractive(
         AiProviderType provider,
+        WorkspaceDirectories baseWorkspace,
         ref WorkflowOptions sessionOptions,
-        CliSettings currentSettings,
+        ref CliSettings currentSettings,
         TextReader input,
         TextWriter output,
         ConsoleColorWriter color)
@@ -2466,8 +3069,9 @@ public sealed class CliMenuRunner
         {
             return PromptAndSaveProviderKeyInteractive(
                 provider,
+                baseWorkspace,
                 ref sessionOptions,
-                currentSettings,
+                ref currentSettings,
                 input,
                 output,
                 color);
@@ -2490,7 +3094,17 @@ public sealed class CliMenuRunner
             new("3", "Clear API Key", null, null, null, $"Remove {status.Metadata.PrimaryEnvVar} from active session (and optional OS User env)")
         };
 
-        if (provider == AiProviderType.AzureOpenAi)
+        if (provider == AiProviderType.OpenAiGateway)
+        {
+            subOptions.Add(new HighlightedMenuOption(
+                "4",
+                "Configure OpenAI Endpoint (Default / Custom URL)",
+                currentSettings.OpenAiBaseUrl ?? "default (api.openai.com/v1)",
+                ConsoleColor.Black,
+                !string.IsNullOrWhiteSpace(currentSettings.OpenAiBaseUrl) ? ConsoleColor.Cyan : ConsoleColor.DarkCyan,
+                "Switch between OpenAI Direct default or custom gateway URL (e.g. https://openai.vocareum.com/v1)"));
+        }
+        else if (provider == AiProviderType.AzureOpenAi)
         {
             subOptions.Add(new HighlightedMenuOption(
                 "4",
@@ -2503,7 +3117,8 @@ public sealed class CliMenuRunner
 
         subOptions.Add(new HighlightedMenuOption("0", "Back to AI Provider API Key Manager"));
 
-        var maxOption = provider == AiProviderType.AzureOpenAi ? "0-4" : "0-3";
+        var hasEndpointOption = provider is AiProviderType.AzureOpenAi or AiProviderType.OpenAiGateway;
+        var maxOption = hasEndpointOption ? "0-4" : "0-3";
         var subChoice = InteractiveSelector.SelectMenuOptionWithHighlight(
             subOptions,
             0,
@@ -2531,21 +3146,23 @@ public sealed class CliMenuRunner
             case "1" or "set" or "update" or "replace":
                 return PromptAndSaveProviderKeyInteractive(
                     provider,
+                    baseWorkspace,
                     ref sessionOptions,
-                    currentSettings,
+                    ref currentSettings,
                     input,
                     output,
                     color);
             case "2" or "v" or "verify":
             {
                 var verifyBaseUrl = sessionOptions.OpenAiBaseUrl;
+                var persistedOpenAiUrl = currentSettings.OpenAiBaseUrl;
                 var verifyResult = TerminalUx.RunWithSpinner(
                     $"Verifying {status.Metadata.DisplayName} key [{status.MaskedKey}]...",
                     () => _apiKeyService.VerifyKeyLive(
                         provider,
                         rawKey: null,
                         explicitOpenAiBaseUrl: verifyBaseUrl,
-                        persistedOpenAiBaseUrl: currentSettings.OpenAiBaseUrl),
+                        persistedOpenAiBaseUrl: persistedOpenAiUrl),
                     color);
                 if (verifyResult.Succeeded)
                 {
@@ -2591,6 +3208,15 @@ public sealed class CliMenuRunner
 
                 return MenuState.ApiKeyManager;
             }
+            case "4" or "g" or "url" or "endpoint" when provider == AiProviderType.OpenAiGateway:
+                return ConfigureOpenAiGatewayInteractive(
+                    baseWorkspace,
+                    ref sessionOptions,
+                    ref currentSettings,
+                    input,
+                    color,
+                    returnState: MenuState.ApiKeyManager,
+                    allowXaiContext: false);
             case "4" or "e" or "endpoint" when provider == AiProviderType.AzureOpenAi:
                 return PromptScopedAzureEndpointInteractive(input, color);
             default:
@@ -2600,8 +3226,9 @@ public sealed class CliMenuRunner
 
     private MenuState PromptAndSaveProviderKeyInteractive(
         AiProviderType provider,
+        WorkspaceDirectories baseWorkspace,
         ref WorkflowOptions sessionOptions,
-        CliSettings currentSettings,
+        ref CliSettings currentSettings,
         TextReader input,
         TextWriter output,
         ConsoleColorWriter color,
@@ -2619,7 +3246,21 @@ public sealed class CliMenuRunner
 
         color.WriteMuted($"  Expected Format : {metadata.ExpectedFormatHint}");
         color.WriteMuted($"  Key Portal      : {metadata.KeyPortalUrl}");
-        if (provider == AiProviderType.AzureOpenAi)
+        if (provider == AiProviderType.OpenAiGateway)
+        {
+            var openAiConfig = OpenAiGatewayClient.ResolveConfiguration(
+                environmentReader: _apiKeyService.EnvironmentStore.Read,
+                explicitBaseUrl: sessionOptions.OpenAiBaseUrl,
+                persistedBaseUrl: currentSettings.OpenAiBaseUrl,
+                explicitWireApi: sessionOptions.OpenAiWireApi,
+                persistedWireApi: currentSettings.OpenAiWireApi);
+            var modeDisplay = openAiConfig.IsCustomBaseUrl
+                ? $"Custom Gateway ({openAiConfig.BaseUrl})"
+                : $"OpenAI Direct Default ({openAiConfig.BaseUrl})";
+            color.WriteMuted($"  Endpoint Mode   : {modeDisplay} ({openAiConfig.WireApiCode})");
+            color.WriteMuted("  Tip             : Type 'url' to switch between OpenAI Direct default and custom gateway (e.g. https://openai.vocareum.com/v1).");
+        }
+        else if (provider == AiProviderType.AzureOpenAi)
         {
             var azureEndpoint = _apiKeyService.EnvironmentStore.Read(OpenAiGatewayClient.AzureEndpointEnvVar);
             color.WriteMuted($"  Azure Endpoint  : {(string.IsNullOrWhiteSpace(azureEndpoint) ? $"not set ({OpenAiGatewayClient.AzureEndpointEnvVar})" : azureEndpoint.Trim())}");
@@ -2627,7 +3268,10 @@ public sealed class CliMenuRunner
 
         while (true)
         {
-            color.WriteColored($"Enter {metadata.PrimaryEnvVar} (input masked, Enter/b=cancel): ", ConsoleColor.Yellow);
+            var keyPrompt = provider == AiProviderType.OpenAiGateway
+                ? $"Enter {metadata.PrimaryEnvVar} (input masked, 'url'=endpoint, Enter/b=cancel): "
+                : $"Enter {metadata.PrimaryEnvVar} (input masked, Enter/b=cancel): ";
+            color.WriteColored(keyPrompt, ConsoleColor.Yellow);
             var rawKey = _secretProvider.ReadMaskedInput(input, output);
             if (rawKey is null)
             {
@@ -2647,11 +3291,99 @@ public sealed class CliMenuRunner
                 return MenuState.Exit;
             }
 
+            if (provider == AiProviderType.OpenAiGateway &&
+                trimmed.ToLowerInvariant() is "url" or "gateway" or "endpoint")
+            {
+                var gwState = ConfigureOpenAiGatewayInteractive(
+                    baseWorkspace,
+                    ref sessionOptions,
+                    ref currentSettings,
+                    input,
+                    color,
+                    returnState: MenuState.ApiKeyManager,
+                    allowXaiContext: false);
+                if (gwState == MenuState.Exit)
+                {
+                    return MenuState.Exit;
+                }
+
+                continue;
+            }
+
             var formatResult = _apiKeyService.ValidateKeyFormat(
                 provider,
                 rawKey,
                 sessionOptions.OpenAiBaseUrl,
                 currentSettings.OpenAiBaseUrl);
+
+            if (!formatResult.IsValid &&
+                provider == AiProviderType.OpenAiGateway &&
+                !formatResult.IsCrossProviderMismatch &&
+                !formatResult.IsPlaceholder)
+            {
+                var currentOpenAiConfig = OpenAiGatewayClient.ResolveConfiguration(
+                    environmentReader: _apiKeyService.EnvironmentStore.Read,
+                    explicitBaseUrl: sessionOptions.OpenAiBaseUrl,
+                    persistedBaseUrl: currentSettings.OpenAiBaseUrl);
+                if (!currentOpenAiConfig.IsCustomBaseUrl &&
+                    _apiKeyService.ValidateKeyFormat(provider, rawKey, explicitOpenAiBaseUrl: "https://custom-gateway.example/v1").IsValid)
+                {
+                    color.WriteWarning("  [!] Standard OpenAI Direct keys start with 'sk-'. Custom gateway keys (such as Vocareum) require a custom Gateway URL.");
+                    color.WriteColored("Configure a custom OpenAI Gateway URL now (e.g. https://openai.vocareum.com/v1)? [y/N]: ", ConsoleColor.Yellow);
+                    var configureGwAnswer = input.ReadLine();
+                    if (configureGwAnswer is null)
+                    {
+                        return MenuState.Exit;
+                    }
+
+                    var gwChoice = configureGwAnswer.Trim().ToLowerInvariant();
+                    if (gwChoice is "q" or "quit" or "/exit" or "/quit")
+                    {
+                        return MenuState.Exit;
+                    }
+
+                    if (gwChoice is "y" or "yes")
+                    {
+                        while (true)
+                        {
+                            color.WriteColored("Enter Custom OpenAI Gateway URL (e.g. https://openai.vocareum.com/v1, 0/b=cancel): ", ConsoleColor.Yellow);
+                            var customUrlInput = input.ReadLine();
+                            if (customUrlInput is null)
+                            {
+                                return MenuState.Exit;
+                            }
+
+                            var trimmedCustomUrl = customUrlInput.Trim();
+                            var lowerCustomUrl = trimmedCustomUrl.ToLowerInvariant();
+                            if (string.IsNullOrEmpty(trimmedCustomUrl) || lowerCustomUrl is "0" or "b" or "back" or "cancel")
+                            {
+                                break;
+                            }
+
+                            if (lowerCustomUrl is "q" or "quit" or "/exit" or "/quit")
+                            {
+                                return MenuState.Exit;
+                            }
+
+                            if (OpenAiGatewayClient.TryNormalizeBaseUrl(trimmedCustomUrl, out var normalizedCustomUrl, out var customUrlErr))
+                            {
+                                currentSettings = currentSettings with { OpenAiBaseUrl = normalizedCustomUrl };
+                                sessionOptions = sessionOptions with { PersistedOpenAiBaseUrl = normalizedCustomUrl };
+                                var savedCustomPath = _settingsService.Save(baseWorkspace, currentSettings);
+                                color.WriteSuccess($"  ✓ Custom OpenAI Gateway set to '{normalizedCustomUrl}'. Saved to '{savedCustomPath}'.");
+                                formatResult = _apiKeyService.ValidateKeyFormat(
+                                    provider,
+                                    rawKey,
+                                    sessionOptions.OpenAiBaseUrl,
+                                    currentSettings.OpenAiBaseUrl);
+                                break;
+                            }
+
+                            color.WriteWarning($"  [!] {customUrlErr}");
+                        }
+                    }
+                }
+            }
 
             if (!formatResult.IsValid)
             {
@@ -2715,13 +3447,14 @@ public sealed class CliMenuRunner
                 }
 
                 var verifyBaseUrl = sessionOptions.OpenAiBaseUrl;
+                var persistedOpenAiUrl = currentSettings.OpenAiBaseUrl;
                 var verifyResult = TerminalUx.RunWithSpinner(
                     $"Verifying {metadata.DisplayName} key [{formatResult.MaskedKey}]...",
                     () => _apiKeyService.VerifyKeyLive(
                         provider,
                         formatResult.NormalizedKey,
                         verifyBaseUrl,
-                        currentSettings.OpenAiBaseUrl),
+                        persistedOpenAiUrl),
                     color);
 
                 if (verifyResult.Succeeded)
@@ -2825,9 +3558,12 @@ public sealed class CliMenuRunner
         color.WriteLine();
         color.WriteSubHeader("Select API Key Storage Scope:");
         color.WriteLine("  [1] Active Runtime Session only (default, in-memory process environment)");
-        color.WriteLine(_apiKeyService.EnvironmentStore.IsWindowsHost
+        var setScopeOptionTwo = _apiKeyService.EnvironmentStore.IsWindowsHost
             ? $"  [2] Active Session + OS User Env ({envVarName} stored in Windows User environment; NEVER in settings.json)"
-            : $"  [2] Active Session + POSIX export instruction (OS User registry persistence is Windows-only)");
+            : _apiKeyService.EnvironmentStore.IsLinuxUserMemorySupported
+                ? $"  [2] Active Session + Linux User Memory ({envVarName} encrypted in RAM tmpfs for your UID; NEVER in settings.json)"
+                : "  [2] Active Session + POSIX export instruction (user-scoped persistence unavailable)";
+        color.WriteLine(setScopeOptionTwo);
         color.WriteColored("Storage scope ([1] Session [default], [2] User, b=cancel): ", ConsoleColor.Yellow);
 
         var answer = input.ReadLine();
@@ -2854,7 +3590,7 @@ public sealed class CliMenuRunner
             : ApiKeyStorageScope.Session;
     }
 
-    private static ApiKeyStorageScope? PromptClearScopeInteractive(
+    private ApiKeyStorageScope? PromptClearScopeInteractive(
         string displayName,
         TextReader input,
         ConsoleColorWriter color,
@@ -2864,7 +3600,7 @@ public sealed class CliMenuRunner
         color.WriteLine();
         color.WriteSubHeader($"Select Clear Scope for {displayName}:");
         color.WriteLine("  [1] Active Runtime Session only (default)");
-        color.WriteLine("  [2] Active Session + OS User Env (clear persisted Windows User env if present)");
+        color.WriteLine($"  [2] Active Session + {_apiKeyService.EnvironmentStore.UserScopeLabel} (clear persisted user entry if present)");
         color.WriteColored("Clear scope ([1] Session [default], [2] Session + User, 0/b=cancel): ", ConsoleColor.Yellow);
 
         var answer = input.ReadLine();
@@ -2955,6 +3691,7 @@ public sealed class CliMenuRunner
             sessionOptions.OpenAiWireApi,
             currentSettings.OpenAiWireApi);
 
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
         color.WriteLine();
         color.WriteSubHeader("--- Clear AI Provider API Key ---");
         var options = new List<HighlightedMenuOption>(statuses.Count + 2);
@@ -2962,9 +3699,10 @@ public sealed class CliMenuRunner
         {
             var status = statuses[i];
             var (fg, bg) = ConsoleColorWriter.GetToggleBadgeColors(status.IsConfigured);
+            var glyph = ProviderBadgeService.FormatCliBadge(status.Metadata.Provider, includeDisplayName: false, preferUnicode: preferUnicodeBadges);
             options.Add(new HighlightedMenuOption(
                 $"{i + 1}",
-                status.Metadata.DisplayName,
+                $"{glyph} {status.Metadata.DisplayName}",
                 status.IsConfigured ? status.MaskedKey : "not set",
                 fg,
                 bg,
@@ -2978,7 +3716,7 @@ public sealed class CliMenuRunner
         var choice = InteractiveSelector.SelectMenuOptionWithHighlight(
             options,
             0,
-            "Select key to clear (1-5, A=all, 0/b=cancel): ",
+            "Select key to clear (1-6, A=all, 0/b=cancel): ",
             input,
             color);
         if (choice is null)
@@ -3052,7 +3790,7 @@ public sealed class CliMenuRunner
             return MenuState.ApiKeyManager;
         }
 
-        return WarnAndStay(color, choice, "1-5, A=all, or 0/b=cancel", MenuState.ApiKeyManager);
+        return WarnAndStay(color, choice, "1-6, A=all, or 0/b=cancel", MenuState.ApiKeyManager);
     }
 
     private MenuState PromptScopedAzureEndpointInteractive(TextReader input, ConsoleColorWriter color)
@@ -3120,8 +3858,9 @@ public sealed class CliMenuRunner
 
     private MenuState ExecuteInlineKeysCommand(
         string[] args,
+        WorkspaceDirectories baseWorkspace,
         ref WorkflowOptions sessionOptions,
-        CliSettings currentSettings,
+        ref CliSettings currentSettings,
         TextReader input,
         ConsoleColorWriter color,
         MenuState returnState)
@@ -3183,13 +3922,13 @@ public sealed class CliMenuRunner
             var providerToken = positional.Count > 1 ? positional[1] : null;
             if (string.IsNullOrWhiteSpace(providerToken))
             {
-                color.WriteWarning("  [!] Missing provider. Usage: /keys set <gemini|openai|azure|claude|copilot-sdk> [--verify] [--scope session|user]");
+                color.WriteWarning("  [!] Missing provider. Usage: /keys set <gemini|openai|grok|azure|claude|copilot-sdk> [--verify] [--scope session|user]");
                 return returnState;
             }
 
             if (!ApiKeyManagementService.TryResolveKeyProvider(providerToken, out var provider))
             {
-                color.WriteWarning($"  [!] Unsupported key provider '{providerToken}'. Supported: gemini, openai, azure, claude, copilot-sdk.");
+                color.WriteWarning($"  [!] Unsupported key provider '{providerToken}'. Supported: gemini, openai, grok, azure, claude, copilot-sdk.");
                 return returnState;
             }
 
@@ -3210,14 +3949,38 @@ public sealed class CliMenuRunner
 
                 color.WriteSuccess($"  ✓ {epResult.Message}");
             }
+            else if (!string.IsNullOrWhiteSpace(endpointFlag) && provider == AiProviderType.OpenAiGateway)
+            {
+                if (endpointFlag.Equals("default", StringComparison.OrdinalIgnoreCase) ||
+                    endpointFlag.Equals("reset", StringComparison.OrdinalIgnoreCase))
+                {
+                    currentSettings = currentSettings with { OpenAiBaseUrl = null };
+                    sessionOptions = sessionOptions with { OpenAiBaseUrl = null, PersistedOpenAiBaseUrl = null };
+                    var savedDefaultPath = _settingsService.Save(baseWorkspace, currentSettings);
+                    color.WriteSuccess($"  ✓ OpenAI Endpoint reset to default ({OpenAiGatewayClient.DefaultBaseUrl}). Saved to '{savedDefaultPath}'.");
+                }
+                else if (OpenAiGatewayClient.TryNormalizeBaseUrl(endpointFlag, out var normalizedGateway, out var gatewayError))
+                {
+                    currentSettings = currentSettings with { OpenAiBaseUrl = normalizedGateway };
+                    sessionOptions = sessionOptions with { PersistedOpenAiBaseUrl = normalizedGateway };
+                    var savedGwPath = _settingsService.Save(baseWorkspace, currentSettings);
+                    color.WriteSuccess($"  ✓ OpenAI Endpoint set to '{normalizedGateway}'. Saved to '{savedGwPath}'.");
+                }
+                else
+                {
+                    color.WriteWarning($"  [!] {gatewayError}");
+                    return returnState;
+                }
+            }
 
             var rawKey = inlineApiKey ?? (positional.Count > 2 ? positional[2] : null);
             if (string.IsNullOrWhiteSpace(rawKey))
             {
                 var nextState = PromptAndSaveProviderKeyInteractive(
                     provider,
+                    baseWorkspace,
                     ref sessionOptions,
-                    currentSettings,
+                    ref currentSettings,
                     input,
                     color.InnerWriter,
                     color,
@@ -3314,20 +4077,21 @@ public sealed class CliMenuRunner
 
             if (!ApiKeyManagementService.TryResolveKeyProvider(providerToken, out var provider))
             {
-                color.WriteWarning($"  [!] Unsupported key provider '{providerToken}'. Supported: gemini, openai, azure, claude, copilot-sdk, or all.");
+                color.WriteWarning($"  [!] Unsupported key provider '{providerToken}'. Supported: gemini, openai, grok, azure, claude, copilot-sdk, or all.");
                 return returnState;
             }
 
             var meta = ApiKeyManagementService.GetMetadata(provider);
             var keyOverride = inlineApiKey ?? (positional.Count > 2 ? positional[2] : null);
             var verifyBaseUrl = sessionOptions.OpenAiBaseUrl;
+            var persistedOpenAiUrl = currentSettings.OpenAiBaseUrl;
             var verifyResult = TerminalUx.RunWithSpinner(
                 $"Verifying {meta.DisplayName} key...",
                 () => _apiKeyService.VerifyKeyLive(
                     provider,
                     rawKey: keyOverride,
                     explicitOpenAiBaseUrl: verifyBaseUrl,
-                    persistedOpenAiBaseUrl: currentSettings.OpenAiBaseUrl),
+                    persistedOpenAiBaseUrl: persistedOpenAiUrl),
                 color);
             if (verifyResult.Succeeded)
             {
@@ -3396,8 +4160,9 @@ public sealed class CliMenuRunner
         {
             return ManageSingleProviderApiKeyInteractive(
                 directProvider,
+                baseWorkspace,
                 ref sessionOptions,
-                currentSettings,
+                ref currentSettings,
                 input,
                 color.InnerWriter,
                 color) == MenuState.Exit
@@ -3438,7 +4203,7 @@ public sealed class CliMenuRunner
         color.WriteSubHeader("/keys Commands:");
         color.WriteLine("  /keys                                Open interactive AI Provider API Key Manager");
         color.WriteLine("  /keys status                         List masked key status & scope across all providers");
-        color.WriteLine("  /keys set <provider> [--verify] [--scope session|user] [--endpoint <url>]");
+        color.WriteLine("  /keys set <provider> [--verify] [--scope session|user] [--gateway-url <url>]");
         color.WriteLine("  /keys validate <provider>            Validate format/prefix of a key or configured env var");
         color.WriteLine("  /keys verify [<provider>|all]        Verify configured key(s) live against provider endpoints");
         color.WriteLine("  /keys clear [<provider>|all] [--scope session|user|all]");
@@ -3480,9 +4245,13 @@ public sealed class CliMenuRunner
         var nextFormatLabel = active.Format == LogOutputFormat.Text ? "json" : "text";
 
         color.WriteLine();
-        color.WriteHeader("=== Diagnostic Logging Configuration (stderr) ===");
-        color.WriteMuted($"Active Level  : {CliLogLevelResolver.FormatLogLevelDisplay(active.Level)} ({active.LevelSource})");
-        color.WriteMuted($"Active Format : {CliLogLevelResolver.FormatLogFormatCode(active.Format)} ({active.FormatSource}) — routed to stderr (stdout stays clean)");
+        color.WriteEmphasizedSection(
+            "=== Diagnostic Logging Configuration (stderr) ===",
+            () =>
+            {
+                color.WriteMuted($"  Active Level  : {CliLogLevelResolver.FormatLogLevelDisplay(active.Level)} ({active.LevelSource})");
+                color.WriteMuted($"  Active Format : {CliLogLevelResolver.FormatLogFormatCode(active.Format)} ({active.FormatSource}) — routed to stderr (stdout stays clean)");
+            });
         color.WriteLine();
 
         var options = new List<HighlightedMenuOption>
@@ -3624,9 +4393,12 @@ public sealed class CliMenuRunner
         TextReader input,
         ConsoleColorWriter color)
     {
+        var themeRuleWidth = color.ResolveRuleWidth();
         color.WriteLine();
+        color.WriteHorizontalRule(themeRuleWidth);
         color.WriteHeader("=== CLI Theme Configuration ===");
-        color.WriteMuted($"Active Theme: {ConsoleColorWriter.FormatThemeDisplay(currentSettings.Theme)}");
+        color.WriteMuted($"  Active Theme: {ConsoleColorWriter.FormatThemeDisplay(currentSettings.Theme)}");
+        color.WriteHorizontalRule(themeRuleWidth);
         color.WriteLine();
 
         var options = new List<HighlightedMenuOption>
@@ -3693,7 +4465,8 @@ public sealed class CliMenuRunner
         ref WorkflowOptions sessionOptions,
         ref CliSettings currentSettings,
         TextReader input,
-        ConsoleColorWriter color)
+        ConsoleColorWriter color,
+        MenuState returnState = MenuState.AiProvidersManagement)
     {
         var activeProvider = _diagnosticService.ResolveEffectiveProvider(sessionOptions, currentSettings);
         var activeProviderCode = RuntimeEnvironmentService.FormatProviderCode(activeProvider);
@@ -3703,28 +4476,50 @@ public sealed class CliMenuRunner
             persistedBaseUrl: currentSettings.OpenAiBaseUrl,
             explicitWireApi: sessionOptions.OpenAiWireApi,
             persistedWireApi: currentSettings.OpenAiWireApi);
+        var xaiConfig = _workflow.ProviderOrchestrator.ResolveXaiGrokConfig(
+            explicitApiKey: activeProvider == AiProviderType.XaiGrok ? sessionOptions.ApiKey : null,
+            explicitBaseUrl: activeProvider == AiProviderType.XaiGrok ? sessionOptions.OpenAiBaseUrl : null,
+            persistedXaiBaseUrl: currentSettings.XaiBaseUrl,
+            explicitWireApi: activeProvider == AiProviderType.XaiGrok ? sessionOptions.OpenAiWireApi : null,
+            persistedWireApi: currentSettings.OpenAiWireApi);
+        var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
+        var activeBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
+        var providerRuleWidth = color.ResolveRuleWidth();
         color.WriteLine();
-        color.WriteHeader("=== AI Provider Orchestrator ===");
-        color.WriteMuted($"  Active Provider : {activeProviderCode} │ Model: {currentSettings.ModelName ?? ResolveDefaultModelLabel(activeProvider)}");
-        if (activeProvider == AiProviderType.OpenAiGateway || currentSettings.OpenAiBaseUrl is not null)
+        color.WriteHorizontalRule(providerRuleWidth);
+        color.WriteHeader("=== Select AI ===");
+        color.WriteMuted($"  Active AI       : {activeBadge} ({activeProviderCode}) │ Model: {currentSettings.ModelName ?? ResolveDefaultModelLabel(activeProvider)}");
+        if (activeProvider == AiProviderType.OpenAiGateway || openAiConfig.IsCustomBaseUrl || openAiConfig.HasApiKey)
         {
-            color.WriteMuted($"  OpenAI Gateway  : {openAiConfig.BaseUrl} ({openAiConfig.WireApiCode}) │ Key: {(openAiConfig.HasApiKey ? openAiConfig.MaskedApiKey : "not set")}");
+            var openAiMode = openAiConfig.IsCustomBaseUrl ? "custom" : "default";
+            color.WriteMuted($"  OpenAI Endpoint : {openAiConfig.BaseUrl} ({openAiMode} • {openAiConfig.WireApiCode}) │ Key: {(openAiConfig.HasApiKey ? openAiConfig.MaskedApiKey : "not set")}");
         }
 
-        color.WriteMuted("  Recommendation  : 'gemini' (AI Studio), 'copilot-sdk' (Copilot), or 'openai' (OpenAI Gateway API).");
+        if (activeProvider == AiProviderType.XaiGrok || currentSettings.XaiBaseUrl is not null)
+        {
+            color.WriteMuted($"  xAI Grok API    : {xaiConfig.BaseUrl} ({xaiConfig.WireApiCode}) │ Key: {(xaiConfig.HasApiKey ? xaiConfig.MaskedApiKey : $"not set ({ApiKeyManagementService.XaiApiKeysUrl})")}");
+        }
+
+        color.WriteMuted("  Recommendation  : 'gemini' (AI Studio), 'copilot-sdk' (Copilot), 'openai' (Direct/Custom URL), or 'grok' (xAI).");
+        color.WriteHorizontalRule(providerRuleWidth);
         color.WriteLine();
+
+        string BadgeDesc(AiProviderType p, string desc) =>
+            $"{ProviderBadgeService.FormatCliBadge(p, includeDisplayName: false, preferUnicode: preferUnicodeBadges)} {desc}";
 
         var options = new List<HighlightedMenuOption>
         {
-            BuildProviderOption("1", "Google Gemini (gemini)", "Live REST generateContent or offline deterministic mode", activeProvider == AiProviderType.GoogleGemini, isRecommended: true),
-            BuildProviderOption("2", "GitHub Copilot SDK (copilot-sdk)", "Official Microsoft.Copilot.SDK agent runtime & BYOK", activeProvider == AiProviderType.GitHubCopilot, isRecommended: true),
-            BuildProviderOption("3", "OpenAI Gateway API (openai)", "Direct HTTP /v1/chat/completions or /v1/responses + custom URL", activeProvider == AiProviderType.OpenAiGateway, isRecommended: true),
-            BuildProviderOption("4", "Azure OpenAI / Foundry (azure)", "Direct HTTP or Copilot SDK BYOK when configured, else mock fallback", activeProvider == AiProviderType.AzureOpenAi, isRecommended: false),
-            BuildProviderOption("5", "Anthropic Claude (claude)", "Copilot SDK BYOK when configured, else mock fallback", activeProvider == AiProviderType.AnthropicClaude, isRecommended: false),
-            BuildProviderOption("6", "Manual Prompt (manual)", "Render Markdown prompt for copy/paste into Copilot or any AI", activeProvider == AiProviderType.ManualPrompt, isRecommended: false),
+            BuildProviderOption("1", "Google Gemini (gemini)", BadgeDesc(AiProviderType.GoogleGemini, "Live REST generateContent or offline deterministic mode"), activeProvider == AiProviderType.GoogleGemini, isRecommended: true),
+            BuildProviderOption("2", "GitHub Copilot SDK (copilot-sdk)", BadgeDesc(AiProviderType.GitHubCopilot, "Official Microsoft.Copilot.SDK agent runtime & BYOK"), activeProvider == AiProviderType.GitHubCopilot, isRecommended: true),
+            BuildProviderOption("3", "OpenAI / Custom Gateway (openai)", BadgeDesc(AiProviderType.OpenAiGateway, "Default https://api.openai.com/v1 or custom URL (e.g. https://openai.vocareum.com/v1)"), activeProvider == AiProviderType.OpenAiGateway, isRecommended: true),
+            BuildProviderOption("4", "Azure OpenAI / Foundry (azure)", BadgeDesc(AiProviderType.AzureOpenAi, "Direct HTTP or Copilot SDK BYOK when configured, else mock fallback"), activeProvider == AiProviderType.AzureOpenAi, isRecommended: false),
+            BuildProviderOption("5", "Anthropic Claude (claude)", BadgeDesc(AiProviderType.AnthropicClaude, "Copilot SDK BYOK when configured, else mock fallback"), activeProvider == AiProviderType.AnthropicClaude, isRecommended: false),
+            BuildProviderOption("6", "xAI Grok API (grok)", BadgeDesc(AiProviderType.XaiGrok, "Direct HTTP https://api.x.ai/v1/responses with XAI_API_KEY (grok-4.7)"), activeProvider == AiProviderType.XaiGrok, isRecommended: true),
+            BuildProviderOption("7", "Manual Prompt (manual)", BadgeDesc(AiProviderType.ManualPrompt, "Render Markdown prompt for copy/paste into Copilot or any AI"), activeProvider == AiProviderType.ManualPrompt, isRecommended: false),
             new("M", $"Select Model for '{activeProviderCode}'", null, null, null, "Configure model, view recommendations & official docs"),
-            new("G", "Configure OpenAI Gateway URL / API", currentSettings.OpenAiBaseUrl ?? "default", ConsoleColor.Black, ConsoleColor.Cyan, "Set custom gateway base URL & chat/responses wire API"),
-            new("0", "Back to Workspace & Settings")
+            new("G", activeProvider == AiProviderType.XaiGrok ? "xAI Grok Endpoint URL / API" : "OpenAI Endpoint (Default / Custom URL)", openAiConfig.IsCustomBaseUrl ? openAiConfig.BaseUrl : "default (api.openai.com/v1)", ConsoleColor.Black, ConsoleColor.Cyan, "Use OpenAI Direct default or paste custom URL (e.g. https://openai.vocareum.com/v1)"),
+            new("K", "Manage AI Provider API Keys", null, null, null, "Set, verify, or clear masked provider API keys (/keys)"),
+            new("0", BackToLabel(returnState))
         };
 
         var activeProviderIndex = activeProvider switch
@@ -3733,14 +4528,15 @@ public sealed class CliMenuRunner
             AiProviderType.OpenAiGateway => 2,
             AiProviderType.AzureOpenAi => 3,
             AiProviderType.AnthropicClaude => 4,
-            AiProviderType.ManualPrompt => 5,
+            AiProviderType.XaiGrok => 5,
+            AiProviderType.ManualPrompt => 6,
             _ => 0
         };
 
         var choice = InteractiveSelector.SelectMenuOptionWithHighlight(
             options,
             activeProviderIndex,
-            "Select AI provider (0-6, M=model, G=gateway, ↑/↓, b=back, q=quit): ",
+            "Select AI (0-7, M=model, G=gateway, K=keys, ↑/↓, b=back, q=quit): ",
             input,
             color);
         if (choice is null)
@@ -3748,10 +4544,11 @@ public sealed class CliMenuRunner
             return MenuState.Exit;
         }
 
-        var normalized = choice.Trim().ToLowerInvariant();
+        var trimmedChoice = choice.Trim();
+        var normalized = trimmedChoice.ToLowerInvariant();
         if (normalized is "0" or "b" or "back" or "/back")
         {
-            return MenuState.Settings;
+            return returnState;
         }
 
         if (normalized is "q" or "quit" or "/exit" or "/quit")
@@ -3761,12 +4558,26 @@ public sealed class CliMenuRunner
 
         if (normalized is "m" or "model" or "models")
         {
+            _modelSelectorReturnState = MenuState.ProviderSelector;
             return MenuState.ModelSelector;
         }
 
-        if (normalized is "g" or "gateway")
+        if (normalized is "g" or "gateway" or "url")
         {
-            return ConfigureOpenAiGatewayInteractive(baseWorkspace, ref sessionOptions, ref currentSettings, input, color);
+            return ConfigureOpenAiGatewayInteractive(
+                baseWorkspace,
+                ref sessionOptions,
+                ref currentSettings,
+                input,
+                color,
+                returnState: MenuState.ProviderSelector,
+                allowXaiContext: true);
+        }
+
+        if (normalized is "k" or "key" or "keys")
+        {
+            _apiKeyManagerReturnState = MenuState.ProviderSelector;
+            return MenuState.ApiKeyManager;
         }
 
         AiProviderType? selected = normalized switch
@@ -3776,13 +4587,14 @@ public sealed class CliMenuRunner
             "3" or "openai" or "openai-gateway" or "gateway" => AiProviderType.OpenAiGateway,
             "4" or "azure" => AiProviderType.AzureOpenAi,
             "5" or "claude" or "anthropic" => AiProviderType.AnthropicClaude,
-            "6" or "manual" => AiProviderType.ManualPrompt,
+            "6" or "grok" or "xai" or "x.ai" => AiProviderType.XaiGrok,
+            "7" or "manual" => AiProviderType.ManualPrompt,
             _ => null
         };
 
         if (selected is null)
         {
-            return WarnAndStay(color, choice, "0-6, M=model, G=gateway", MenuState.ProviderSelector);
+            return WarnAndStay(color, choice, "0-7, M=model, G=gateway, K=keys", MenuState.ProviderSelector);
         }
 
         var providerCode = RuntimeEnvironmentService.FormatProviderCode(selected.Value);
@@ -3801,12 +4613,24 @@ public sealed class CliMenuRunner
         var savedPath = _settingsService.Save(baseWorkspace, currentSettings);
         color.WriteSuccess($"Active AI Provider set to '{providerCode}'. Saved settings to '{savedPath}'.");
 
+        if (selected.Value == AiProviderType.OpenAiGateway)
+        {
+            var effectiveOpenAi = _workflow.ProviderOrchestrator.ResolveOpenAiGatewayConfig(
+                explicitApiKey: sessionOptions.ApiKey,
+                explicitBaseUrl: sessionOptions.OpenAiBaseUrl,
+                persistedBaseUrl: currentSettings.OpenAiBaseUrl,
+                explicitWireApi: sessionOptions.OpenAiWireApi,
+                persistedWireApi: currentSettings.OpenAiWireApi);
+            color.WriteMuted($"  [i] OpenAI endpoint: {effectiveOpenAi.BaseUrl} ({(effectiveOpenAi.IsCustomBaseUrl ? "custom" : "default")} • {effectiveOpenAi.WireApiCode}). Use [4] in AI Providers Management or [G] to change URL.");
+        }
+
         if (selected.Value == AiProviderType.ManualPrompt)
         {
             color.WriteMuted($"  [i] {ModelCatalogService.GetProviderRecommendationSummary(AiProviderType.ManualPrompt)}");
-            return MenuState.Settings;
+            return returnState;
         }
 
+        _modelSelectorReturnState = returnState;
         return MenuState.ModelSelector;
     }
 
@@ -3815,81 +4639,250 @@ public sealed class CliMenuRunner
         ref WorkflowOptions sessionOptions,
         ref CliSettings currentSettings,
         TextReader input,
-        ConsoleColorWriter color)
+        ConsoleColorWriter color,
+        MenuState returnState = MenuState.AiProvidersManagement,
+        bool allowXaiContext = true)
     {
+        var activeProvider = _diagnosticService.ResolveEffectiveProvider(sessionOptions, currentSettings);
+        var isXaiGrok = allowXaiContext && activeProvider == AiProviderType.XaiGrok;
+        var hasCustomPersisted = isXaiGrok
+            ? !string.IsNullOrWhiteSpace(currentSettings.XaiBaseUrl)
+            : !string.IsNullOrWhiteSpace(currentSettings.OpenAiBaseUrl);
+
+        var resolvedConfig = isXaiGrok
+            ? _workflow.ProviderOrchestrator.ResolveXaiGrokConfig(
+                explicitBaseUrl: sessionOptions.OpenAiBaseUrl,
+                persistedXaiBaseUrl: currentSettings.XaiBaseUrl,
+                explicitWireApi: sessionOptions.OpenAiWireApi,
+                persistedWireApi: currentSettings.OpenAiWireApi)
+            : _workflow.ProviderOrchestrator.ResolveOpenAiGatewayConfig(
+                explicitBaseUrl: sessionOptions.OpenAiBaseUrl,
+                persistedBaseUrl: currentSettings.OpenAiBaseUrl,
+                explicitWireApi: sessionOptions.OpenAiWireApi,
+                persistedWireApi: currentSettings.OpenAiWireApi);
+
         color.WriteLine();
-        color.WriteSubHeader("--- OpenAI Gateway Configuration ---");
-        color.WriteMuted($"  Current URL     : {currentSettings.OpenAiBaseUrl ?? "(env OPENAI_BASE_URL or https://api.openai.com/v1)"}");
-        color.WriteMuted($"  Current Wire API: {currentSettings.OpenAiWireApi ?? "chat (default: /v1/chat/completions)"}");
-        color.WriteColored("Enter Gateway Base URL (or 'default' to clear, Enter to keep current): ", ConsoleColor.Yellow);
-        var urlInput = input.ReadLine();
-        if (urlInput is null)
+        color.WriteSubHeader(isXaiGrok
+            ? "--- xAI Grok Endpoint & Gateway API ---"
+            : "--- OpenAI Endpoint & Custom Gateway API ---");
+        if (isXaiGrok)
         {
-            return MenuState.Exit;
+            color.WriteMuted($"  Current Mode    : {(hasCustomPersisted ? "Custom xAI Gateway" : $"xAI Direct Default ({OpenAiGatewayClient.DefaultXaiBaseUrl})")}");
+            color.WriteMuted($"  Persisted URL   : {currentSettings.XaiBaseUrl ?? $"(default: {OpenAiGatewayClient.DefaultXaiBaseUrl})"}");
         }
+        else
+        {
+            color.WriteMuted($"  Current Mode    : {(hasCustomPersisted ? "Custom OpenAI-Compatible Gateway" : $"OpenAI Direct Default ({OpenAiGatewayClient.DefaultBaseUrl})")}");
+            color.WriteMuted($"  Persisted URL   : {currentSettings.OpenAiBaseUrl ?? $"(default: {OpenAiGatewayClient.DefaultBaseUrl})"}");
+            if (!string.Equals(resolvedConfig.BaseUrl, currentSettings.OpenAiBaseUrl ?? OpenAiGatewayClient.DefaultBaseUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                color.WriteWarning($"  [!] Effective URL overridden by {resolvedConfig.BaseUrlSource}: {resolvedConfig.BaseUrl}");
+            }
+        }
+
+        var defaultWireDesc = isXaiGrok ? "responses (default: /v1/responses)" : "chat (default: /v1/chat/completions)";
+        color.WriteMuted($"  Current Wire API: {currentSettings.OpenAiWireApi ?? defaultWireDesc}");
+        color.WriteLine();
 
         var updated = currentSettings;
-        var trimmedUrl = urlInput.Trim();
-        if (!string.IsNullOrEmpty(trimmedUrl))
-        {
-            if (trimmedUrl.Equals("default", StringComparison.OrdinalIgnoreCase) ||
-                trimmedUrl.Equals("reset", StringComparison.OrdinalIgnoreCase))
+        var modeOptions = isXaiGrok
+            ? new List<HighlightedMenuOption>
             {
-                updated = updated with { OpenAiBaseUrl = null };
+                BuildSelectableValueOption("1", $"xAI Direct Default ({OpenAiGatewayClient.DefaultXaiBaseUrl})", "Use official xAI Grok API endpoint", !hasCustomPersisted),
+                BuildSelectableValueOption("2", "Custom xAI-Compatible Gateway URL", currentSettings.XaiBaseUrl ?? "Type or paste custom URL", hasCustomPersisted),
+                new("0", "Cancel / Keep Current")
             }
-            else if (OpenAiGatewayClient.TryNormalizeBaseUrl(trimmedUrl, out var normalizedUrl, out var urlError))
+            : new List<HighlightedMenuOption>
             {
-                updated = updated with { OpenAiBaseUrl = normalizedUrl };
-            }
-            else
-            {
-                color.WriteWarning($"  [!] {urlError}");
-                return MenuState.ProviderSelector;
-            }
-        }
+                BuildSelectableValueOption("1", $"OpenAI Direct Default ({OpenAiGatewayClient.DefaultBaseUrl})", "Standard OpenAI API (uses sk-... API keys)", !hasCustomPersisted),
+                BuildSelectableValueOption("2", "Custom OpenAI-Compatible Gateway URL", currentSettings.OpenAiBaseUrl ?? "Type/paste URL (e.g. https://openai.vocareum.com/v1)", hasCustomPersisted),
+                new("0", "Cancel / Keep Current")
+            };
 
-        color.WriteColored("Wire API ([1] chat/completions, [2] responses, 'default' to clear, Enter to keep): ", ConsoleColor.Yellow);
-        var wireInput = input.ReadLine();
-        if (wireInput is null)
+        var modeChoice = InteractiveSelector.SelectMenuOptionWithHighlight(
+            modeOptions,
+            hasCustomPersisted ? 1 : 0,
+            "Select endpoint mode (1-2, 0=cancel): ",
+            input,
+            color);
+        if (modeChoice is null)
         {
             return MenuState.Exit;
         }
 
-        var trimmedWire = wireInput.Trim().ToLowerInvariant();
-        if (!string.IsNullOrEmpty(trimmedWire))
+        var trimmedMode = modeChoice.Trim();
+        var normalizedMode = trimmedMode.ToLowerInvariant();
+        if (normalizedMode is "0" or "b" or "back" or "/back" or "cancel")
         {
-            if (trimmedWire is "default" or "reset")
+            return returnState;
+        }
+
+        if (normalizedMode is "q" or "quit" or "/exit" or "/quit")
+        {
+            return MenuState.Exit;
+        }
+
+        if (normalizedMode is "1" or "default" or "direct" or "reset")
+        {
+            updated = isXaiGrok
+                ? updated with { XaiBaseUrl = null }
+                : updated with { OpenAiBaseUrl = null };
+        }
+        else if (normalizedMode.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                 normalizedMode.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            if (OpenAiGatewayClient.TryNormalizeBaseUrl(trimmedMode, out var directNormalizedUrl, out var directUrlError))
             {
-                updated = updated with { OpenAiWireApi = null };
-            }
-            else if (trimmedWire is "1" or "chat")
-            {
-                updated = updated with { OpenAiWireApi = "chat" };
-            }
-            else if (trimmedWire is "2" or "responses" or "response")
-            {
-                updated = updated with { OpenAiWireApi = "responses" };
-            }
-            else if (OpenAiGatewayClient.TryParseWireApi(trimmedWire, out var parsedWire))
-            {
-                updated = updated with { OpenAiWireApi = OpenAiGatewayClient.FormatWireApiCode(parsedWire) };
+                updated = isXaiGrok
+                    ? updated with { XaiBaseUrl = directNormalizedUrl }
+                    : updated with { OpenAiBaseUrl = directNormalizedUrl };
             }
             else
             {
-                color.WriteWarning($"  [!] Unknown wire API '{wireInput.Trim()}'. Choose chat or responses.");
-                return MenuState.ProviderSelector;
+                color.WriteWarning($"  [!] {directUrlError}");
+                return returnState;
             }
+        }
+        else if (normalizedMode is "2" or "custom" or "gateway" or "url")
+        {
+            while (true)
+            {
+                color.WriteColored(
+                    isXaiGrok
+                        ? "Enter custom xAI Gateway URL ('default' to reset, Enter to keep current): "
+                        : "Enter custom OpenAI Gateway URL (e.g. https://openai.vocareum.com/v1, 'default' to reset, Enter to keep): ",
+                    ConsoleColor.Yellow);
+                var urlInput = input.ReadLine();
+                if (urlInput is null)
+                {
+                    return MenuState.Exit;
+                }
+
+                var trimmedUrl = urlInput.Trim();
+                if (string.IsNullOrEmpty(trimmedUrl))
+                {
+                    break;
+                }
+
+                var lowerUrl = trimmedUrl.ToLowerInvariant();
+                if (lowerUrl is "0" or "b" or "back" or "/back" or "cancel")
+                {
+                    return returnState;
+                }
+
+                if (lowerUrl is "q" or "quit" or "/exit" or "/quit")
+                {
+                    return MenuState.Exit;
+                }
+
+                if (lowerUrl is "default" or "reset")
+                {
+                    updated = isXaiGrok
+                        ? updated with { XaiBaseUrl = null }
+                        : updated with { OpenAiBaseUrl = null };
+                    break;
+                }
+
+                if (OpenAiGatewayClient.TryNormalizeBaseUrl(trimmedUrl, out var normalizedUrl, out var urlError))
+                {
+                    updated = isXaiGrok
+                        ? updated with { XaiBaseUrl = normalizedUrl }
+                        : updated with { OpenAiBaseUrl = normalizedUrl };
+                    break;
+                }
+
+                color.WriteWarning($"  [!] {urlError}");
+            }
+        }
+        else
+        {
+            return WarnAndStay(color, modeChoice, "1-2, 0=cancel", returnState);
+        }
+
+        var wireOptions = new List<HighlightedMenuOption>
+        {
+            BuildSelectableValueOption(
+                "1",
+                "Chat Completions (/v1/chat/completions)",
+                isXaiGrok ? "Legacy compatibility mode" : "Default — recommended for OpenAI & custom gateways (e.g. Vocareum)",
+                string.Equals(updated.OpenAiWireApi, "chat", StringComparison.OrdinalIgnoreCase) || (!isXaiGrok && string.IsNullOrWhiteSpace(updated.OpenAiWireApi))),
+            BuildSelectableValueOption(
+                "2",
+                "Responses API (/v1/responses)",
+                isXaiGrok ? "Recommended default for xAI Grok" : "OpenAI Responses endpoint when supported by target gateway",
+                string.Equals(updated.OpenAiWireApi, "responses", StringComparison.OrdinalIgnoreCase) || (isXaiGrok && string.IsNullOrWhiteSpace(updated.OpenAiWireApi))),
+            new("0", "Keep Current Wire API", currentSettings.OpenAiWireApi ?? (isXaiGrok ? "responses (default)" : "chat (default)"))
+        };
+
+        var wireChoice = InteractiveSelector.SelectMenuOptionWithHighlight(
+            wireOptions,
+            isXaiGrok ? 1 : 0,
+            "Select wire API (1-2, 0=keep current): ",
+            input,
+            color);
+        if (wireChoice is null)
+        {
+            return MenuState.Exit;
+        }
+
+        var trimmedWire = wireChoice.Trim().ToLowerInvariant();
+        if (trimmedWire is "q" or "quit" or "/exit" or "/quit")
+        {
+            return MenuState.Exit;
+        }
+
+        if (trimmedWire is "default" or "reset")
+        {
+            updated = updated with { OpenAiWireApi = null };
+        }
+        else if (trimmedWire is "1" or "chat")
+        {
+            updated = updated with { OpenAiWireApi = "chat" };
+        }
+        else if (trimmedWire is "2" or "responses" or "response")
+        {
+            updated = updated with { OpenAiWireApi = "responses" };
+        }
+        else if (!string.IsNullOrEmpty(trimmedWire) &&
+                 trimmedWire is not ("0" or "b" or "back" or "/back") &&
+                 OpenAiGatewayClient.TryParseWireApi(trimmedWire, out var parsedWire))
+        {
+            updated = updated with { OpenAiWireApi = OpenAiGatewayClient.FormatWireApiCode(parsedWire) };
+        }
+        else if (!string.IsNullOrEmpty(trimmedWire) && trimmedWire is not ("0" or "b" or "back" or "/back"))
+        {
+            color.WriteWarning($"  [!] Unknown wire API '{wireChoice.Trim()}'. Keeping current setting.");
         }
 
         currentSettings = updated;
         sessionOptions = sessionOptions with
         {
             PersistedOpenAiBaseUrl = currentSettings.OpenAiBaseUrl,
-            PersistedOpenAiWireApi = currentSettings.OpenAiWireApi
+            PersistedOpenAiWireApi = currentSettings.OpenAiWireApi,
+            PersistedXaiBaseUrl = currentSettings.XaiBaseUrl
         };
         var savedPath = _settingsService.Save(baseWorkspace, currentSettings);
-        color.WriteSuccess($"OpenAI Gateway settings updated (URL: {currentSettings.OpenAiBaseUrl ?? "default"}, API: {currentSettings.OpenAiWireApi ?? "chat"}). Saved to '{savedPath}'.");
-        return MenuState.ProviderSelector;
+        var activeGatewayUrlDisplay = isXaiGrok
+            ? (currentSettings.XaiBaseUrl ?? $"default ({OpenAiGatewayClient.DefaultXaiBaseUrl})")
+            : (currentSettings.OpenAiBaseUrl ?? $"default ({OpenAiGatewayClient.DefaultBaseUrl})");
+        var effectiveWireDisplay = currentSettings.OpenAiWireApi ?? (isXaiGrok ? "responses" : "chat");
+        color.WriteSuccess($"{(isXaiGrok ? "xAI Grok" : "OpenAI Gateway")} settings updated (URL: {activeGatewayUrlDisplay}, API: {effectiveWireDisplay}). Saved to '{savedPath}'.");
+
+        if (!isXaiGrok && !string.IsNullOrWhiteSpace(currentSettings.OpenAiBaseUrl))
+        {
+            var keyStatus = _apiKeyService.GetProviderStatus(
+                AiProviderType.OpenAiGateway,
+                sessionOptions.OpenAiBaseUrl,
+                currentSettings.OpenAiBaseUrl,
+                sessionOptions.OpenAiWireApi,
+                currentSettings.OpenAiWireApi);
+            if (!keyStatus.IsConfigured)
+            {
+                color.WriteMuted("  Tip: Configure your gateway API key via [2] Manage AI Provider API Keys -> [2] OpenAI Gateway API (non-'sk-' gateway keys are supported).");
+            }
+        }
+
+        return returnState;
     }
 
     private MenuState ShowModelMenu(
@@ -3910,7 +4903,7 @@ public sealed class CliMenuRunner
             color.WriteWarning("  [!] Manual Prompt mode renders Markdown prompts locally and does not invoke a remote model API.");
             color.WriteMuted($"  Recommendation : {ModelCatalogService.GetProviderRecommendationSummary(activeProvider)}");
             color.WriteMuted($"  Official Docs  : {docsUrl}");
-            return MenuState.Settings;
+            return _modelSelectorReturnState;
         }
 
         var catalogEntries = new List<ModelRecommendation>(ModelCatalogService.GetRecommendations(activeProvider));
@@ -4029,6 +5022,55 @@ public sealed class CliMenuRunner
                 discoveryNote = $"OPENAI_API_KEY not configured; showing recommended OpenAI models ({ModelCatalogService.OpenAiModelsDocsUrl}).";
             }
         }
+        else if (activeProvider == AiProviderType.XaiGrok)
+        {
+            var xaiConfig = _workflow.ProviderOrchestrator.ResolveXaiGrokConfig(
+                explicitApiKey: sessionOptions.ApiKey,
+                explicitBaseUrl: sessionOptions.OpenAiBaseUrl,
+                persistedXaiBaseUrl: currentSettings.XaiBaseUrl,
+                explicitWireApi: sessionOptions.OpenAiWireApi,
+                persistedWireApi: currentSettings.OpenAiWireApi);
+
+            if (!xaiConfig.IsValidBaseUrl)
+            {
+                discoveryNote = $"{xaiConfig.ValidationError} Showing curated xAI Grok recommendations.";
+            }
+            else if (xaiConfig.HasApiKey)
+            {
+                try
+                {
+                    var explicitApiKey = sessionOptions.ApiKey;
+                    var explicitBaseUrl = sessionOptions.OpenAiBaseUrl;
+                    var persistedXaiUrl = currentSettings.XaiBaseUrl;
+                    var catalog = TerminalUx.RunWithSpinner(
+                        $"Discovering xAI Grok models ({xaiConfig.BaseUrl})...",
+                        () => _workflow.ListXaiModelCatalog(
+                            explicitApiKey,
+                            explicitBaseUrl,
+                            persistedXaiUrl),
+                        color);
+                    unsupportedHints = catalog.UnsupportedModelCapabilities;
+                    (liveModelIds, discoveryNote) = MergeLiveDiscoveryEntries(
+                        catalogEntries,
+                        catalog.SupportedModels.Select(m => new ModelRecommendation(
+                            m.ModelId,
+                            m.ModelId,
+                            "live",
+                            string.IsNullOrWhiteSpace(m.OwnedBy)
+                                ? "Available on xAI Grok API"
+                                : $"Available via xAI ({m.OwnedBy})")),
+                        providerCode);
+                }
+                catch (Exception ex)
+                {
+                    discoveryNote = $"Could not query live xAI Grok models ({ex.Message}); showing curated recommendations.";
+                }
+            }
+            else
+            {
+                discoveryNote = $"XAI_API_KEY not configured; showing recommended xAI Grok models ({ModelCatalogService.XaiModelsDocsUrl}).";
+            }
+        }
 
         // When live catalog discovery succeeded, filter out curated entries that are absent on this key/account
         // unless they are currently pinned, so users see actionable choices and clear reasons.
@@ -4047,12 +5089,15 @@ public sealed class CliMenuRunner
             {
                 AiProviderType.GitHubCopilot => RuntimeEnvironmentService.DefaultCopilotModel,
                 AiProviderType.OpenAiGateway => RuntimeEnvironmentService.DefaultOpenAiModel,
+                AiProviderType.XaiGrok => RuntimeEnvironmentService.DefaultXaiModel,
                 _ => RuntimeEnvironmentService.DefaultGeminiModel
             });
 
         while (true)
         {
+            var modelRuleWidth = color.ResolveRuleWidth();
             color.WriteLine();
+            color.WriteHorizontalRule(modelRuleWidth);
             color.WriteHeader($"=== AI Model Selection ({providerCode}) ===");
             color.WriteMuted($"  Active Model   : {currentSettings.ModelName ?? $"automatic ({defaultRecommendedId})"}");
             color.WriteMuted($"  Recommendation : {ModelCatalogService.GetProviderRecommendationSummary(activeProvider)}");
@@ -4063,6 +5108,7 @@ public sealed class CliMenuRunner
                 discoveryNote = null;
             }
 
+            color.WriteHorizontalRule(modelRuleWidth);
             color.WriteLine();
 
             var options = new List<HighlightedMenuOption>(displayEntries.Count + 3);
@@ -4114,7 +5160,7 @@ public sealed class CliMenuRunner
                 isAuto));
             options.Add(new("C", "Enter Custom Model ID", null, null, null, "Validate any model ID against compatibility rules & docs"));
             options.Add(new("P", "Switch AI Provider", null, null, null, "Return to AI Provider Orchestrator"));
-            options.Add(new("0", "Back to Workspace & Settings"));
+            options.Add(new("0", BackToLabel(_modelSelectorReturnState)));
 
             var choice = InteractiveSelector.SelectMenuOptionWithHighlight(
                 options,
@@ -4131,7 +5177,7 @@ public sealed class CliMenuRunner
             var normalized = trimmed.ToLowerInvariant();
             if (normalized is "0" or "b" or "back" or "/back")
             {
-                return MenuState.Settings;
+                return _modelSelectorReturnState;
             }
 
             if (normalized is "q" or "quit" or "/exit" or "/quit")
@@ -4150,7 +5196,7 @@ public sealed class CliMenuRunner
                 sessionOptions = sessionOptions with { ModelName = null };
                 var savedAutoPath = _settingsService.Save(baseWorkspace, currentSettings);
                 color.WriteSuccess($"{providerCode} model reset to automatic (recommended: {defaultRecommendedId}). Saved settings to '{savedAutoPath}'.");
-                return MenuState.Settings;
+                return _modelSelectorReturnState;
             }
 
             string candidateModelId;
@@ -4229,7 +5275,7 @@ public sealed class CliMenuRunner
             sessionOptions = sessionOptions with { ModelName = normalizedId };
             var savedModelPath = _settingsService.Save(baseWorkspace, currentSettings);
             color.WriteSuccess($"{providerCode} model set to '{normalizedId}'. Saved settings to '{savedModelPath}'.");
-            return MenuState.Settings;
+            return _modelSelectorReturnState;
         }
     }
 
@@ -4334,25 +5380,32 @@ public sealed class CliMenuRunner
         var activeLogging = ResolveActiveLogging(sessionOptions, currentSettings);
 
         color.WriteLine();
-        color.WriteHeader("=== Workspace & Settings ===");
-        color.WriteMuted($"  Paths  : In: {workspace.InputDirectory} │ Out: {sessionOptions.OutputDirectory}");
+        color.WriteEmphasizedSection(
+            "=== Workspace & Settings ===",
+            () =>
+            {
+                color.WriteMuted($"  Paths  : In: {workspace.InputDirectory} │ Out: {sessionOptions.OutputDirectory}");
 
-        color.WriteColored("  Active : Provider: ", ConsoleColor.DarkGray);
-        color.WriteColored(providerCode, ConsoleColor.Cyan);
-        color.WriteColored(" (", ConsoleColor.DarkGray);
-        color.WriteColored(modelLabel, ConsoleColor.White);
-        color.WriteColored(") │ Live: ", ConsoleColor.DarkGray);
-        color.WriteColored(liveOn ? "ON" : "OFF", liveOn ? ConsoleColor.Green : ConsoleColor.Red);
-        color.WriteColored(" │ JSON: ", ConsoleColor.DarkGray);
-        color.WriteColored(jsonOn ? "ON" : "OFF", jsonOn ? ConsoleColor.Green : ConsoleColor.DarkYellow);
-        color.WriteColored(" │ Verbosity: ", ConsoleColor.DarkGray);
-        color.WriteColored(DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity), ConsoleColor.Yellow);
-        color.WriteColored(" │ Log: ", ConsoleColor.DarkGray);
-        color.WriteColored($"{CliLogLevelResolver.FormatLogLevelDisplay(activeLogging.Level)} ({CliLogLevelResolver.FormatLogFormatCode(activeLogging.Format)})", CliLogLevelResolver.GetLogLevelColor(activeLogging.Level));
-        color.WriteColored(" │ Theme: ", ConsoleColor.DarkGray);
-        color.WriteLineColored(themeCode, color.GetOptionKeyColor());
+                var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
+                color.WriteColored("  Active : Provider: ", ConsoleColor.DarkGray);
+                ProviderBadgeService.WriteBadge(color, activeProvider, includeDisplayName: false, preferUnicode: preferUnicodeBadges);
+                color.WriteColored(" ", ConsoleColor.DarkGray);
+                color.WriteColored(providerCode, ConsoleColor.Cyan);
+                color.WriteColored(" (", ConsoleColor.DarkGray);
+                color.WriteColored(modelLabel, ConsoleColor.White);
+                color.WriteColored(") │ Live: ", ConsoleColor.DarkGray);
+                color.WriteColored(liveOn ? "ON" : "OFF", liveOn ? ConsoleColor.Green : ConsoleColor.Red);
+                color.WriteColored(" │ JSON: ", ConsoleColor.DarkGray);
+                color.WriteColored(jsonOn ? "ON" : "OFF", jsonOn ? ConsoleColor.Green : ConsoleColor.DarkYellow);
+                color.WriteColored(" │ Verbosity: ", ConsoleColor.DarkGray);
+                color.WriteColored(DescriptionFormatter.FormatVerbosityLabel(sessionOptions.Verbosity), ConsoleColor.Yellow);
+                color.WriteColored(" │ Log: ", ConsoleColor.DarkGray);
+                color.WriteColored($"{CliLogLevelResolver.FormatLogLevelDisplay(activeLogging.Level)} ({CliLogLevelResolver.FormatLogFormatCode(activeLogging.Format)})", CliLogLevelResolver.GetLogLevelColor(activeLogging.Level));
+                color.WriteColored(" │ Theme: ", ConsoleColor.DarkGray);
+                color.WriteLineColored(themeCode, color.GetOptionKeyColor());
 
-        color.WriteMuted($"  Config : {_settingsService.GetSettingsFilePath(baseWorkspace)}");
+                color.WriteMuted($"  Config : {_settingsService.GetSettingsFilePath(baseWorkspace)}");
+            });
         color.WriteLine();
     }
 
@@ -4563,6 +5616,64 @@ public sealed class CliMenuRunner
             return;
         }
 
+        if (provider == AiProviderType.XaiGrok)
+        {
+            var xaiConfig = _workflow.ProviderOrchestrator.ResolveXaiGrokConfig(
+                explicitApiKey: sessionOptions.ApiKey,
+                explicitBaseUrl: sessionOptions.OpenAiBaseUrl,
+                persistedXaiBaseUrl: currentSettings.XaiBaseUrl,
+                explicitWireApi: sessionOptions.OpenAiWireApi,
+                persistedWireApi: currentSettings.OpenAiWireApi);
+
+            if (!xaiConfig.IsValidBaseUrl)
+            {
+                color.WriteWarning($"  [!] {xaiConfig.ValidationError}");
+            }
+            else if (xaiConfig.HasApiKey && sessionOptions.GeminiLive != false)
+            {
+                try
+                {
+                    var catalog = TerminalUx.RunWithSpinner(
+                        $"Discovering xAI Grok models ({xaiConfig.BaseUrl})...",
+                        () => _workflow.ListXaiModelCatalog(
+                            sessionOptions.ApiKey,
+                            sessionOptions.OpenAiBaseUrl,
+                            currentSettings.XaiBaseUrl),
+                        color);
+                    if (catalog.SupportedModels.Count > 0)
+                    {
+                        color.WriteHeader($"Available xAI Grok Models ({xaiConfig.BaseUrl}):");
+                        foreach (var model in catalog.SupportedModels)
+                        {
+                            var ownerSuffix = string.IsNullOrWhiteSpace(model.OwnedBy) ? string.Empty : $" ({model.OwnedBy})";
+                            color.WriteLine($"  • {model.ModelId,-28} {model.ModelId}{ownerSuffix}");
+                        }
+
+                        return;
+                    }
+
+                    color.WriteWarning("  [i] xAI API returned no compatible chat/responses models; showing curated recommendations.");
+                }
+                catch (Exception ex)
+                {
+                    color.WriteWarning($"  [!] Could not query live xAI Grok models ({ex.Message}); showing curated recommendations.");
+                }
+            }
+            else if (sessionOptions.GeminiLive == false)
+            {
+                color.WriteMuted("  Offline mode (--offline) active; showing curated xAI Grok recommendations.");
+            }
+            else
+            {
+                color.WriteWarning($"  [i] {OpenAiGatewayClient.XaiApiKeyEnvVar} not configured; showing curated xAI Grok recommendations.");
+            }
+
+            color.WriteHeader("Recommended Models (grok):");
+            WriteModelRecommendations(color, ModelCatalogService.GetRecommendations(provider));
+            color.WriteMuted($"  Official Docs: {ModelCatalogService.GetOfficialDocsUrl(provider)}");
+            return;
+        }
+
         if (provider == AiProviderType.AzureOpenAi)
         {
             var azureConfig = OpenAiGatewayClient.ResolveConfiguration(
@@ -4677,16 +5788,46 @@ public sealed class CliMenuRunner
             return;
         }
 
-        var secret = _secretProvider.ResolveOrPrompt(sessionOptions.ApiKey, input, color.InnerWriter);
-        var models = TerminalUx.RunWithSpinner(
-            "Querying Gemini models...",
-            () => _workflow.ListGeminiModels(secret.ApiKey!),
-            color);
-        color.WriteHeader("Available Gemini Models (generateContent):");
-        foreach (var model in models)
+        var secret = _secretProvider.Resolve(sessionOptions.ApiKey);
+        if (secret.IsConfigured && sessionOptions.GeminiLive != false)
         {
-            color.WriteLine($"  • {model.ModelId,-28} {model.DisplayName}");
+            try
+            {
+                var models = TerminalUx.RunWithSpinner(
+                    "Querying Gemini models...",
+                    () => _workflow.ListGeminiModels(secret.ApiKey!),
+                    color);
+                if (models.Count > 0)
+                {
+                    color.WriteHeader("Available Gemini Models (generateContent):");
+                    foreach (var model in models)
+                    {
+                        color.WriteLine($"  • {model.ModelId,-28} {model.DisplayName}");
+                    }
+
+                    return;
+                }
+
+                color.WriteWarning("  [i] Gemini API returned no models; showing curated recommendations.");
+            }
+            catch (Exception ex)
+            {
+                var safeMsg = _secretRedactor.Redact(SecretRedactor.RedactPatterns(ex.Message));
+                color.WriteWarning($"  [!] Could not query live Gemini models ({safeMsg}); showing curated recommendations.");
+            }
         }
+        else if (sessionOptions.GeminiLive == false)
+        {
+            color.WriteMuted("  Offline mode (--offline) active; showing curated Google Gemini recommendations.");
+        }
+        else
+        {
+            color.WriteWarning($"  [i] {GeminiSecretProvider.PrimaryEnvVar} not configured; showing curated Google Gemini recommendations.");
+        }
+
+        color.WriteHeader("Recommended Models (gemini):");
+        WriteModelRecommendations(color, ModelCatalogService.GetRecommendations(provider));
+        color.WriteMuted($"  Official Docs: {ModelCatalogService.GetOfficialDocsUrl(provider)}");
     }
 
     private void CacheResolvedWorkflowOptions(
@@ -4750,17 +5891,20 @@ public sealed class CliMenuRunner
         var allArtifacts = CollectPreviewArtifacts(workspace, sessionOptions);
 
         color.WriteLine();
-        color.WriteHeader(openInOrchestratorReview
+        var previewTitle = openInOrchestratorReview
             ? "=== Preview, Refine & Copy Outcome (Backlog Assisted Orchestrator) ==="
-            : "=== Preview Workspace & Outcomes ===");
+            : "=== Preview Workspace & Outcomes ===";
         if (allArtifacts.Count == 0)
         {
+            color.WriteEmphasizedSection(previewTitle);
             var outputDir = sessionOptions.OutputDirectory ?? workspace.OutputDirectory;
             color.WriteWarning($"  [!] No active draft, saved outcomes (.md/.json in '{outputDir}'), or notes (in '{workspace.InputDirectory}') found.");
             return returnState;
         }
 
-        color.WriteMuted("  Includes: active session outcome, ./out/*.md, ./out/*.json & ./in input notes.");
+        color.WriteEmphasizedSection(
+            previewTitle,
+            () => color.WriteMuted("  Includes: active session outcome, ./out/*.md, ./out/*.json & ./in input notes."));
         IReadOnlyList<PreviewArtifact> candidates = allArtifacts;
         var highlightedKey = "1";
         while (true)
@@ -4859,7 +6003,8 @@ public sealed class CliMenuRunner
                         _lastMarkdownDocuments,
                         _lastSupplementalUserStory,
                         _lastSupplementalDescription,
-                        includeAlternatives: openInOrchestratorReview || sessionOptions.ShowAlternatives);
+                        includeAlternatives: openInOrchestratorReview || sessionOptions.ShowAlternatives,
+                        simplified: true);
                 }
                 else
                 {
@@ -4932,10 +6077,11 @@ public sealed class CliMenuRunner
     {
         var content = File.ReadAllText(artifact.FullPath);
         color.WriteLine();
-        color.WriteHeader($"=== Preview ({artifact.CategoryBadge.ToUpperInvariant()}): {artifact.DisplayName} ===");
-        color.WriteMuted($"  Path: {artifact.FullPath} ({artifact.SizeBytes:N0} bytes)");
-        color.WriteLine();
+        color.WriteEmphasizedSection(
+            $"=== Preview ({artifact.CategoryBadge.ToUpperInvariant()}): {artifact.DisplayName} ===",
+            () => color.WriteMuted($"  Path: {artifact.FullPath} ({artifact.SizeBytes:N0} bytes)"));
         color.WriteLine(content);
+        color.WriteHorizontalRule();
         color.WriteLine();
 
         var options = new List<HighlightedMenuOption>();
@@ -5065,7 +6211,8 @@ public sealed class CliMenuRunner
                 _lastMarkdownDocuments,
                 _lastSupplementalUserStory,
                 _lastSupplementalDescription,
-                includeAlternatives: showAlts || sessionOptions.ShowAlternatives);
+                includeAlternatives: showAlts || sessionOptions.ShowAlternatives,
+                simplified: true);
             color.WriteMuted("  Tip: Run '/copy simple', '/copy raw', '/copy md', '/copy clean', or '/copy <field>' to copy.");
             return;
         }
@@ -5096,9 +6243,11 @@ public sealed class CliMenuRunner
                     if (match.Kind is PreviewArtifactKind.JsonExport or PreviewArtifactKind.InputNote)
                     {
                         color.WriteLine();
-                        color.WriteHeader($"=== Preview ({match.CategoryBadge.ToUpperInvariant()}): {match.DisplayName} ===");
-                        color.WriteMuted($"  Path: {match.FullPath}");
+                        color.WriteEmphasizedSection(
+                            $"=== Preview ({match.CategoryBadge.ToUpperInvariant()}): {match.DisplayName} ===",
+                            () => color.WriteMuted($"  Path: {match.FullPath}"));
                         color.WriteLine(File.ReadAllText(match.FullPath));
+                        color.WriteHorizontalRule();
                         return;
                     }
                 }
@@ -5237,19 +6386,23 @@ public sealed class CliMenuRunner
         TextReader input,
         ConsoleColorWriter color,
         MenuState returnState = MenuState.Main,
-        bool allowWizardPromotion = false)
+        bool allowWizardPromotion = false,
+        string? initialHighlightId = null,
+        string? headerTitle = null)
     {
         var allItems = MarkdownOutcomeRenderer.ExtractSelectableItems(
             _lastMarkdownDocuments,
             _lastSupplementalUserStory,
             _lastSupplementalDescription);
         var currentItems = allItems;
-        var highlightedKey = "1";
+        var highlightedKey = !string.IsNullOrWhiteSpace(initialHighlightId)
+            ? allItems.FirstOrDefault(i => i.Id.Equals(initialHighlightId, StringComparison.OrdinalIgnoreCase))?.NumberKey ?? "1"
+            : "1";
 
         while (true)
         {
             color.WriteLine();
-            color.WriteSubHeader("Selectable Output Formats & Jira Fields:");
+            color.WriteSubHeader(headerTitle ?? "Selectable Output Formats & Jira Fields:");
             var copyOptions = new List<HighlightedMenuOption>(currentItems.Count + 2);
             foreach (var item in currentItems)
             {
@@ -5338,7 +6491,8 @@ public sealed class CliMenuRunner
         MarkdownOutcomeRenderer.WriteOutcomeTable(
             color,
             _lastMarkdownDocuments,
-            includeAlternatives: includeAlternatives);
+            includeAlternatives: includeAlternatives,
+            simplified: true);
     }
 
     private void CacheWizardTickets(
@@ -5348,8 +6502,8 @@ public sealed class CliMenuRunner
     {
         var resolvedType = tickets[0].BacklogType;
         _lastMarkdownDocuments = tickets.Select(t => t.FormattedMarkdown).ToArray();
-        _lastSupplementalUserStory = AsIsV1Workflow.ResolveSupplementalUserStory(outcome, resolvedType, combinedOutput);
-        _lastSupplementalDescription = AsIsV1Workflow.ResolveSupplementalDescription(outcome, resolvedType, combinedOutput);
+        _lastSupplementalUserStory = AiUserStoryWorkItemFlow.ResolveSupplementalUserStory(outcome, resolvedType, combinedOutput);
+        _lastSupplementalDescription = AiUserStoryWorkItemFlow.ResolveSupplementalDescription(outcome, resolvedType, combinedOutput);
     }
 
     private void RenderAndCacheWizardTickets(
@@ -5365,7 +6519,8 @@ public sealed class CliMenuRunner
             _lastMarkdownDocuments,
             _lastSupplementalUserStory,
             _lastSupplementalDescription,
-            includeAlternatives: includeAlternatives);
+            includeAlternatives: includeAlternatives,
+            simplified: true);
     }
 
     private void CopyCurrentOutcomeToClipboard(bool asMarkdown, ConsoleColorWriter color) =>
@@ -5538,29 +6693,34 @@ public sealed class CliMenuRunner
     private static void WriteReplHelp(ConsoleColorWriter color)
     {
         color.WriteLine();
-        color.WriteHeader("Interactive REPL Commands & Context Mentions");
-        color.WriteLine("  Numbers        [1] Backlog Assisted Orchestrator  [2] Create / Generate Backlog  [3] Preview  [4] Settings  [0] Exit");
-        color.WriteLine("  Shortcuts      [w] Orchestrator  [g] Generate  [d] Draft  [p] Process  [v] Preview  [s] Settings  [c] Copy  [?] Help  [q] Quit");
-        color.WriteLine("  Navigation     Use ↑/↓ + Enter or enter [0/b/back] in any submenu to go back, or [q/quit] anytime");
-        color.WriteLine("  /wizard        Open Backlog Assisted Orchestrator hub (/orchestrator, /bao) with all workflows & tools");
-        color.WriteLine("  /generate      Open Create / Generate Backlog submenu (Draft from Goal or Process ./in files)");
-        color.WriteLine("  /process       Open Process menu, or run inline: /process [all|<file>] [--dry-run] [--json]");
-        color.WriteLine("  /draft         Open Guided Draft flow, or inline: /draft \"<goal>\" [-t 01|02|both] [--details \"...\"] [--search] [--preview]");
-        color.WriteLine("  /preview       Preview active session, './out/*.md', './out/*.json', or './in' notes: /preview [filename]");
-        color.WriteLine("  /copy          Copy outcome or field: /copy [simple|raw|md|clean|title|story|desc|ac|alt1..]");
-        color.WriteLine("  /verbosity     Set persisted default verbosity: /verbosity [min|bal|det]");
-        color.WriteLine("  /log-level     Set stderr log severity: /log-level [trace|debug|info|warning|error|critical|none|default]");
-        color.WriteLine("  /log-format    Switch stderr log serialization: /log-format [text|json|default]");
-        color.WriteLine("  /status        Show crisp WSL2/Windows paths, queued files, & AI provider readiness table");
-        color.WriteLine("  /config        Show or update settings: /config [--json on|off] [--in <dir>] [--out <dir>] [--verbosity min|bal|det] [--log-level <lvl>] [--log-format text|json] [--gateway-url <url>] [--wire-api chat|responses]");
-        color.WriteLine("  /provider      Switch AI orchestrator provider (gemini, copilot-sdk, openai, azure, claude, manual)");
-        color.WriteLine("  /keys          Manage AI provider API keys interactively or inline: /keys [status|set|validate|verify|clear] <provider>");
-        color.WriteLine("  /models        List available models for the active provider");
-        color.WriteLine("  /theme         Switch CLI theme (agy, uv, kubectl)");
-        color.WriteLine("  /json [on|off] Toggle dual .md + .json artifact export");
-        color.WriteLine("  /live [on|off] Toggle live AI calls vs offline deterministic fallback");
-        color.WriteLine("  @filename      Attach file context directly, e.g. '@raw-notes.txt' or '@raw-notes.txt Add auth story'");
-        color.WriteLine("  /clear, /exit  Clear screen or exit session");
+        color.WriteEmphasizedSection(
+            "Interactive REPL Commands & Context Mentions",
+            () =>
+            {
+                color.WriteLine("  Numbers        [1] Backlog Assisted Orchestrator  [2] Create / Generate Backlog  [3] Preview  [4] Settings  [0] Exit");
+                color.WriteLine("  Shortcuts      [w] Orchestrator  [g] Generate  [d] Draft  [p] Process  [v] Preview  [s] Settings  [c] Copy  [?] Help  [q] Quit");
+                color.WriteLine("  Navigation     Use ↑/↓ + Enter or enter [0/b/back] in any submenu to go back, or [q/quit] anytime");
+                color.WriteLine("  /wizard        Open Backlog Assisted Orchestrator hub (/orchestrator, /bao) with all workflows & tools");
+                color.WriteLine("  /generate      Open Create / Generate Backlog submenu (Draft from Goal or Process ./in files)");
+                color.WriteLine("  /process       Open Process menu, or run inline: /process [all|<file>] [--dry-run] [--json]");
+                color.WriteLine("  /draft         Open Guided Draft flow, or inline: /draft \"<goal>\" [-t 01|02|both] [--details \"...\"] [--search] [--preview]");
+                color.WriteLine("  /preview       Preview active session, './out/*.md', './out/*.json', or './in' notes: /preview [filename]");
+                color.WriteLine("  /copy          Copy outcome or field: /copy [simple|raw|md|clean|title|story|desc|ac|alt1..]");
+                color.WriteLine("  /verbosity     Set persisted default verbosity: /verbosity [min|bal|det]");
+                color.WriteLine("  /log-level     Set stderr log severity: /log-level [trace|debug|info|warning|error|critical|none|default]");
+                color.WriteLine("  /log-format    Switch stderr log serialization: /log-format [text|json|default]");
+                color.WriteLine("  /status        Show crisp WSL2/Windows paths, queued files, & AI provider readiness table");
+                color.WriteLine("  /config        Show or update settings: /config [--json on|off] [--in <dir>] [--out <dir>] [--verbosity min|bal|det] [--log-level <lvl>] [--log-format text|json] [--gateway-url <url>] [--wire-api chat|responses]");
+                color.WriteLine("  /providers     Open Workspace & Settings -> AI Providers Management hub");
+                color.WriteLine("  /provider      Switch AI provider (gemini, copilot-sdk, openai, grok, azure, claude, manual)");
+                color.WriteLine("  /keys          Manage AI provider API keys interactively or inline: /keys [status|set|validate|verify|clear|endpoint] <provider>");
+                color.WriteLine("  /models        List available models for the active provider");
+                color.WriteLine("  /theme         Switch CLI theme (agy, uv, kubectl)");
+                color.WriteLine("  /json [on|off] Toggle dual .md + .json artifact export");
+                color.WriteLine("  /live [on|off] Toggle live AI calls vs offline deterministic fallback");
+                color.WriteLine("  @filename      Attach file context directly, e.g. '@raw-notes.txt' or '@raw-notes.txt Add auth story'");
+                color.WriteLine("  /clear, /exit  Clear screen or exit session");
+            });
     }
 
     private static (string BacklogType, bool CombinedOutput, OutcomeVerbosity Verbosity) ParseGuidedFormatAndVerbosity(
@@ -5790,6 +6950,7 @@ public sealed class CliMenuRunner
     {
         AiProviderType.GitHubCopilot => RuntimeEnvironmentService.DefaultCopilotModel,
         AiProviderType.OpenAiGateway => RuntimeEnvironmentService.DefaultOpenAiModel,
+        AiProviderType.XaiGrok => RuntimeEnvironmentService.DefaultXaiModel,
         _ => "auto"
     };
 

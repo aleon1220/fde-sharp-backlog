@@ -27,7 +27,8 @@ public sealed record OpenAiGatewayConfiguration(
     bool IsValidBaseUrl,
     string? ValidationError,
     bool UseAzureApiKeyHeader,
-    string? AzureApiVersion)
+    string? AzureApiVersion,
+    string? ProviderDisplayName = null)
 {
     public bool HasApiKey => !string.IsNullOrWhiteSpace(ApiKey);
     public bool IsConfiguredForLive => IsValidBaseUrl && HasApiKey;
@@ -49,7 +50,8 @@ public sealed record OpenAiGatewayGenerationRequest(
     string? ApiKey = null,
     string? BaseUrl = null,
     OpenAiWireApi? WireApi = null,
-    bool EnforceJsonOutput = true);
+    bool EnforceJsonOutput = true,
+    string? ProviderDisplayName = null);
 
 /// <summary>
 /// Direct HTTP client for OpenAI and OpenAI-compatible enterprise gateways
@@ -64,6 +66,11 @@ public sealed class OpenAiGatewayClient
     public const string BaseUrlEnvVar = "OPENAI_BASE_URL";
     public const string WireApiEnvVar = "OPENAI_WIRE_API";
     public const string ApiModeEnvVar = "OPENAI_API_MODE";
+    public const string DefaultXaiBaseUrl = "https://api.x.ai/v1";
+    public const string XaiApiKeyEnvVar = "XAI_API_KEY";
+    public const string GrokApiKeyEnvVar = "GROK_API_KEY";
+    public const string XaiBaseUrlEnvVar = "XAI_BASE_URL";
+    public const string XaiWireApiEnvVar = "XAI_WIRE_API";
     public const string AzureEndpointEnvVar = "AZURE_OPENAI_ENDPOINT";
     public const string AzureApiKeyEnvVar = "AZURE_OPENAI_API_KEY";
     public const string AzureDeploymentEnvVar = "AZURE_OPENAI_DEPLOYMENT";
@@ -81,6 +88,7 @@ public sealed class OpenAiGatewayClient
         "embedding",
         "whisper",
         "dall-e",
+        "grok-imagine",
         "tts-",
         "moderation",
         "realtime",
@@ -174,40 +182,40 @@ public sealed class OpenAiGatewayClient
 
         if (!string.IsNullOrWhiteSpace(explicitApiKey))
         {
-            apiKey = explicitApiKey.Trim();
+            apiKey = NormalizeRuntimeApiKey(explicitApiKey);
             apiKeySource = SecretSource.CliArgument;
             apiKeySourceDetail = "CLI Argument (--api-key)";
         }
         else if (preferAzureEnvironment)
         {
-            var azureKey = readEnv(AzureApiKeyEnvVar);
-            var openAiKey = readEnv(ApiKeyEnvVar);
+            var azureKey = NormalizeRuntimeApiKey(readEnv(AzureApiKeyEnvVar));
+            var openAiKey = NormalizeRuntimeApiKey(readEnv(ApiKeyEnvVar));
             if (!string.IsNullOrWhiteSpace(azureKey))
             {
-                apiKey = azureKey.Trim();
+                apiKey = azureKey;
                 apiKeySource = SecretSource.EnvironmentVariable;
                 apiKeySourceDetail = $"OS Environment Variable ({AzureApiKeyEnvVar})";
                 keyCameFromAzureEnv = true;
             }
             else if (!string.IsNullOrWhiteSpace(openAiKey))
             {
-                apiKey = openAiKey.Trim();
+                apiKey = openAiKey;
                 apiKeySource = SecretSource.EnvironmentVariable;
                 apiKeySourceDetail = $"OS Environment Variable ({ApiKeyEnvVar})";
             }
         }
         else
         {
-            var openAiKey = readEnv(ApiKeyEnvVar);
+            var openAiKey = NormalizeRuntimeApiKey(readEnv(ApiKeyEnvVar));
             if (!string.IsNullOrWhiteSpace(openAiKey))
             {
-                apiKey = openAiKey.Trim();
+                apiKey = openAiKey;
                 apiKeySource = SecretSource.EnvironmentVariable;
                 apiKeySourceDetail = $"OS Environment Variable ({ApiKeyEnvVar})";
             }
-            else if (cameFromAzureEndpoint && !string.IsNullOrWhiteSpace(readEnv(AzureApiKeyEnvVar)))
+            else if (cameFromAzureEndpoint && !string.IsNullOrWhiteSpace(NormalizeRuntimeApiKey(readEnv(AzureApiKeyEnvVar))))
             {
-                apiKey = readEnv(AzureApiKeyEnvVar)!.Trim();
+                apiKey = NormalizeRuntimeApiKey(readEnv(AzureApiKeyEnvVar));
                 apiKeySource = SecretSource.EnvironmentVariable;
                 apiKeySourceDetail = $"OS Environment Variable ({AzureApiKeyEnvVar})";
                 keyCameFromAzureEnv = true;
@@ -285,6 +293,167 @@ public sealed class OpenAiGatewayClient
             ValidationError: validationError,
             UseAzureApiKeyHeader: useAzureApiKeyHeader,
             AzureApiVersion: azureApiVersion);
+    }
+
+    public static OpenAiGatewayConfiguration ResolveXaiGrokConfiguration(
+        Func<string, string?>? environmentReader = null,
+        string? explicitApiKey = null,
+        string? explicitBaseUrl = null,
+        string? persistedXaiBaseUrl = null,
+        string? explicitWireApi = null,
+        string? persistedWireApi = null)
+    {
+        var readEnv = environmentReader ?? Environment.GetEnvironmentVariable;
+
+        string? rawBaseUrl = null;
+        var baseUrlSource = "default";
+        if (!string.IsNullOrWhiteSpace(explicitBaseUrl))
+        {
+            rawBaseUrl = explicitBaseUrl.Trim();
+            baseUrlSource = "CLI --gateway-url";
+        }
+        else if (!string.IsNullOrWhiteSpace(readEnv(XaiBaseUrlEnvVar)))
+        {
+            rawBaseUrl = readEnv(XaiBaseUrlEnvVar)!.Trim();
+            baseUrlSource = $"Env {XaiBaseUrlEnvVar}";
+        }
+        else if (!string.IsNullOrWhiteSpace(persistedXaiBaseUrl))
+        {
+            rawBaseUrl = persistedXaiBaseUrl.Trim();
+            baseUrlSource = "settings.json";
+        }
+
+        var isCustomBaseUrl = !string.IsNullOrWhiteSpace(rawBaseUrl);
+        var candidateBaseUrl = isCustomBaseUrl ? rawBaseUrl! : DefaultXaiBaseUrl;
+        var isValidBaseUrl = TryNormalizeBaseUrl(candidateBaseUrl, out var normalizedBaseUrl, out var urlError);
+        var effectiveBaseUrl = isValidBaseUrl ? normalizedBaseUrl : candidateBaseUrl;
+
+        string? apiKey = null;
+        var apiKeySource = SecretSource.None;
+        var apiKeySourceDetail = "Not registered in OS or CLI";
+
+        var normalizedExplicitKey = NormalizeRuntimeApiKey(explicitApiKey);
+        var normalizedXaiKey = NormalizeRuntimeApiKey(readEnv(XaiApiKeyEnvVar));
+        var normalizedGrokKey = NormalizeRuntimeApiKey(readEnv(GrokApiKeyEnvVar));
+
+        if (!string.IsNullOrWhiteSpace(normalizedExplicitKey))
+        {
+            apiKey = normalizedExplicitKey;
+            apiKeySource = SecretSource.CliArgument;
+            apiKeySourceDetail = "CLI Argument (--api-key)";
+        }
+        else if (!string.IsNullOrWhiteSpace(normalizedXaiKey))
+        {
+            apiKey = normalizedXaiKey;
+            apiKeySource = SecretSource.EnvironmentVariable;
+            apiKeySourceDetail = $"OS Environment Variable ({XaiApiKeyEnvVar})";
+        }
+        else if (!string.IsNullOrWhiteSpace(normalizedGrokKey))
+        {
+            apiKey = normalizedGrokKey;
+            apiKeySource = SecretSource.EnvironmentVariable;
+            apiKeySourceDetail = $"OS Environment Variable ({GrokApiKeyEnvVar})";
+        }
+
+        var wireApi = OpenAiWireApi.Responses;
+        var wireApiSource = "default";
+        string? wireApiError = null;
+
+        if (!string.IsNullOrWhiteSpace(explicitWireApi))
+        {
+            wireApiSource = "CLI --wire-api";
+            if (!TryParseWireApi(explicitWireApi, out wireApi))
+            {
+                wireApiError = $"Invalid xAI Grok wire API '{explicitWireApi}'. Valid values: {ValidWireApisDisplay}.";
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(readEnv(XaiWireApiEnvVar)))
+        {
+            var envWire = readEnv(XaiWireApiEnvVar)!;
+            wireApiSource = $"Env {XaiWireApiEnvVar}";
+            if (!TryParseWireApi(envWire, out wireApi))
+            {
+                wireApiError = $"Invalid {XaiWireApiEnvVar} '{envWire}'. Valid values: {ValidWireApisDisplay}.";
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(persistedWireApi))
+        {
+            wireApiSource = "settings.json";
+            if (!TryParseWireApi(persistedWireApi, out wireApi))
+            {
+                wireApiError = $"Invalid persisted openAiWireApi '{persistedWireApi}'. Valid values: {ValidWireApisDisplay}.";
+            }
+        }
+        else if (isValidBaseUrl && IsChatCompletionsEndpointUrl(effectiveBaseUrl))
+        {
+            wireApi = OpenAiWireApi.ChatCompletions;
+            wireApiSource = "endpoint path";
+        }
+        else if (isValidBaseUrl && IsResponsesEndpointUrl(effectiveBaseUrl))
+        {
+            wireApi = OpenAiWireApi.Responses;
+            wireApiSource = "endpoint path";
+        }
+
+        var validationError = urlError ?? wireApiError;
+        var isOverallValid = isValidBaseUrl && wireApiError is null;
+
+        return new OpenAiGatewayConfiguration(
+            BaseUrl: effectiveBaseUrl,
+            BaseUrlSource: baseUrlSource,
+            ApiKey: apiKey,
+            MaskedApiKey: GeminiSecretProvider.MaskKey(apiKey),
+            ApiKeySource: apiKeySource,
+            ApiKeySourceDetail: apiKeySourceDetail,
+            WireApi: wireApi,
+            WireApiSource: wireApiSource,
+            IsCustomBaseUrl: isCustomBaseUrl,
+            IsValidBaseUrl: isOverallValid,
+            ValidationError: validationError,
+            UseAzureApiKeyHeader: false,
+            AzureApiVersion: null,
+            ProviderDisplayName: "xAI Grok API");
+    }
+
+    public static string? NormalizeRuntimeApiKey(string? rawValue)
+    {
+        if (string.IsNullOrWhiteSpace(rawValue))
+        {
+            return null;
+        }
+
+        var trimmed = rawValue.Trim();
+
+        // Strip common shell/.env assignment prefixes if copied verbatim into an environment variable.
+        foreach (var prefix in new[]
+                 {
+                     $"{XaiApiKeyEnvVar}=",
+                     $"{GrokApiKeyEnvVar}=",
+                     $"{ApiKeyEnvVar}=",
+                     $"{AzureApiKeyEnvVar}="
+                 })
+        {
+            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed[prefix.Length..].Trim();
+                break;
+            }
+        }
+
+        // Unwrap matching outer single or double quotes left by Windows CMD `set VAR="..."` or `.env` files.
+        while (trimmed.Length >= 2 &&
+               ((trimmed[0] == '"' && trimmed[^1] == '"') ||
+                (trimmed[0] == '\'' && trimmed[^1] == '\'')))
+        {
+            trimmed = trimmed[1..^1].Trim();
+        }
+
+        if (trimmed.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed["Bearer ".Length..].Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
     }
 
     public static bool TryNormalizeBaseUrl(string? rawBaseUrl, out string normalizedBaseUrl, out string? validationError)
@@ -477,20 +646,30 @@ public sealed class OpenAiGatewayClient
             ? request.BaseUrl.Trim()
             : resolvedConfig?.BaseUrl ?? DefaultBaseUrl;
         var apiKey = !string.IsNullOrWhiteSpace(request.ApiKey)
-            ? request.ApiKey.Trim()
+            ? NormalizeRuntimeApiKey(request.ApiKey)
             : resolvedConfig?.ApiKey;
-        if (string.IsNullOrWhiteSpace(apiKey))
-        {
-            throw new InvalidOperationException(
-                "OpenAI Gateway API key is required for live requests. Set OPENAI_API_KEY, pass --api-key <key>, or run with --offline.");
-        }
-
-        var wireApi = request.WireApi ?? resolvedConfig?.WireApi ?? OpenAiWireApi.ChatCompletions;
+        var wireApi = request.WireApi
+            ?? resolvedConfig?.WireApi
+            ?? (IsXaiHostOrName(request.ProviderDisplayName ?? resolvedConfig?.ProviderDisplayName, baseUrl)
+                ? OpenAiWireApi.Responses
+                : OpenAiWireApi.ChatCompletions);
         var endpointUri = BuildGenerationEndpointUri(
             baseUrl,
             wireApi,
             request.ModelId,
             resolvedConfig?.AzureApiVersion);
+        var providerLabel = ResolveProviderDisplayName(
+            request.ProviderDisplayName ?? resolvedConfig?.ProviderDisplayName,
+            endpointUri);
+        var isXai = string.Equals(providerLabel, "xAI Grok API", StringComparison.Ordinal);
+
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new InvalidOperationException(isXai
+                ? "xAI Grok API key is required for live requests. Set XAI_API_KEY (https://console.x.ai), pass --api-key <key>, or run with --offline."
+                : "OpenAI Gateway API key is required for live requests. Set OPENAI_API_KEY, pass --api-key <key>, or run with --offline.");
+        }
+
         var useAzureHeader = resolvedConfig?.UseAzureApiKeyHeader
             ?? (IsAzureOpenAiHost(baseUrl) && IsAzureClassicDeploymentRoute(baseUrl));
 
@@ -505,9 +684,9 @@ public sealed class OpenAiGatewayClient
         using var httpRequest = CreateRequest(HttpMethod.Post, endpointUri, apiKey, useAzureHeader);
         httpRequest.Content = new StringContent(payload, Encoding.UTF8, "application/json");
 
-        var responseBody = Send(httpRequest, FormatWireApiCode(wireApi), request.ModelId.Trim(), cancellationToken);
+        var responseBody = Send(httpRequest, FormatWireApiCode(wireApi), request.ModelId.Trim(), cancellationToken, isXai, providerLabel);
         using var document = JsonDocument.Parse(responseBody);
-        ThrowIfApiErrorObject(document.RootElement);
+        ThrowIfApiErrorObject(document.RootElement, providerLabel);
 
         var text = wireApi == OpenAiWireApi.Responses
             ? ExtractResponsesText(document.RootElement) ?? ExtractChatCompletionsText(document.RootElement)
@@ -519,7 +698,7 @@ public sealed class OpenAiGatewayClient
         }
 
         throw new InvalidOperationException(
-            "OpenAI Gateway returned an empty text completion. Check the configured model ID and gateway response payload.");
+            $"{providerLabel} returned an empty text completion. Check the configured model ID and response payload.");
     }
 
     public IReadOnlyList<OpenAiGatewayModel> ListModels(
@@ -546,23 +725,29 @@ public sealed class OpenAiGatewayClient
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(config);
+        var isXaiConfig = IsXaiHostOrName(config.ProviderDisplayName, config.BaseUrl);
+        var label = isXaiConfig ? "xAI Grok API" : "OpenAI Gateway";
+
         if (!config.IsValidBaseUrl)
         {
-            throw new InvalidOperationException(config.ValidationError ?? "Invalid OpenAI Gateway base URL.");
+            throw new InvalidOperationException(config.ValidationError ?? $"Invalid {label} base URL.");
         }
 
         if (!config.HasApiKey)
         {
-            throw new InvalidOperationException(
-                "OpenAI Gateway API key is required to list gateway models. Set OPENAI_API_KEY or pass --api-key <key>.");
+            throw new InvalidOperationException(isXaiConfig
+                ? "xAI Grok API key is required to list Grok models. Set XAI_API_KEY (https://console.x.ai) or pass --api-key <key>."
+                : "OpenAI Gateway API key is required to list gateway models. Set OPENAI_API_KEY or pass --api-key <key>.");
         }
 
         var endpointUri = BuildModelsEndpointUri(config.BaseUrl, config.AzureApiVersion);
+        var effectiveLabel = ResolveProviderDisplayName(config.ProviderDisplayName, endpointUri);
+        var isXai = string.Equals(effectiveLabel, "xAI Grok API", StringComparison.Ordinal);
         using var request = CreateRequest(HttpMethod.Get, endpointUri, config.ApiKey!, config.UseAzureApiKeyHeader);
-        var responseBody = Send(request, "models", "catalog", cancellationToken);
+        var responseBody = Send(request, "models", "catalog", cancellationToken, isXai, effectiveLabel);
 
         using var document = JsonDocument.Parse(responseBody);
-        ThrowIfApiErrorObject(document.RootElement);
+        ThrowIfApiErrorObject(document.RootElement, effectiveLabel);
 
         var supported = new List<OpenAiGatewayModel>();
         var unsupported = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
@@ -671,37 +856,79 @@ public sealed class OpenAiGatewayClient
         HttpRequestMessage request,
         string wireApiLabel,
         string modelId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isXai = false,
+        string providerDisplayName = "OpenAI Gateway")
     {
-        var sanitizedEndpoint = request.RequestUri?.GetLeftPart(UriPartial.Path) ?? "openai-gateway";
-        LogEvents.OpenAiHttpRequest(_logger, request.Method.Method, sanitizedEndpoint, wireApiLabel, modelId);
+        var effectiveIsXai = isXai || IsXaiHostOrName(providerDisplayName, request.RequestUri?.AbsoluteUri);
+        var effectiveLabel = effectiveIsXai
+            ? "xAI Grok API"
+            : string.Equals(providerDisplayName, "OpenAI Gateway", StringComparison.Ordinal)
+                ? "OpenAI Gateway API"
+                : providerDisplayName;
+        var sanitizedEndpoint = request.RequestUri?.GetLeftPart(UriPartial.Path) ?? (effectiveIsXai ? "xai-grok" : "openai-gateway");
+
+        if (effectiveIsXai)
+        {
+            LogEvents.XaiHttpRequest(_logger, request.Method.Method, sanitizedEndpoint, wireApiLabel, modelId);
+        }
+        else
+        {
+            LogEvents.OpenAiHttpRequest(_logger, request.Method.Method, sanitizedEndpoint, wireApiLabel, modelId);
+        }
 
         var sw = Stopwatch.StartNew();
         using var response = _httpClient.SendAsync(request, cancellationToken).GetAwaiter().GetResult();
         var responseBody = response.Content.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult();
         sw.Stop();
 
-        LogEvents.OpenAiHttpResponse(
-            _logger,
-            request.Method.Method,
-            sanitizedEndpoint,
-            (int)response.StatusCode,
-            responseBody.Length,
-            sw.ElapsedMilliseconds);
-
-        if (!response.IsSuccessStatusCode)
+        if (effectiveIsXai)
         {
-            var errorMessage = TryExtractErrorMessage(responseBody) ?? responseBody;
-            LogEvents.OpenAiHttpError(
+            LogEvents.XaiHttpResponse(
                 _logger,
                 request.Method.Method,
                 sanitizedEndpoint,
                 (int)response.StatusCode,
-                response.ReasonPhrase ?? string.Empty,
-                TrimPreview(errorMessage));
+                responseBody.Length,
+                sw.ElapsedMilliseconds);
+        }
+        else
+        {
+            LogEvents.OpenAiHttpResponse(
+                _logger,
+                request.Method.Method,
+                sanitizedEndpoint,
+                (int)response.StatusCode,
+                responseBody.Length,
+                sw.ElapsedMilliseconds);
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            var errorMessage = TryExtractErrorMessage(responseBody) ?? responseBody;
+            if (effectiveIsXai)
+            {
+                LogEvents.XaiHttpError(
+                    _logger,
+                    request.Method.Method,
+                    sanitizedEndpoint,
+                    (int)response.StatusCode,
+                    response.ReasonPhrase ?? string.Empty,
+                    TrimPreview(errorMessage));
+            }
+            else
+            {
+                LogEvents.OpenAiHttpError(
+                    _logger,
+                    request.Method.Method,
+                    sanitizedEndpoint,
+                    (int)response.StatusCode,
+                    response.ReasonPhrase ?? string.Empty,
+                    TrimPreview(errorMessage));
+            }
 
             throw new InvalidOperationException(
-                $"OpenAI Gateway API request failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {errorMessage}");
+                $"{effectiveLabel} request failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {errorMessage}");
         }
 
         return responseBody;
@@ -792,6 +1019,11 @@ public sealed class OpenAiGatewayClient
                 continue;
             }
 
+            if (string.Equals(GetString(item, "type"), "reasoning", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             if (item.TryGetProperty("content", out var contentArray) && contentArray.ValueKind == JsonValueKind.Array)
             {
                 foreach (var contentItem in contentArray.EnumerateArray())
@@ -836,7 +1068,7 @@ public sealed class OpenAiGatewayClient
         return string.IsNullOrWhiteSpace(combined) ? null : combined;
     }
 
-    private static void ThrowIfApiErrorObject(JsonElement root)
+    private static void ThrowIfApiErrorObject(JsonElement root, string providerLabel = "OpenAI Gateway")
     {
         if (!root.TryGetProperty("error", out var errorElement) ||
             errorElement.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
@@ -853,7 +1085,10 @@ public sealed class OpenAiGatewayClient
             message = errorElement.GetRawText();
         }
 
-        throw new InvalidOperationException($"OpenAI Gateway API error: {message}");
+        var prefix = string.Equals(providerLabel, "OpenAI Gateway", StringComparison.Ordinal)
+            ? "OpenAI Gateway API"
+            : providerLabel;
+        throw new InvalidOperationException($"{prefix} error: {message}");
     }
 
     private static string? TryExtractErrorMessage(string responseBody)
@@ -891,6 +1126,31 @@ public sealed class OpenAiGatewayClient
         }
     }
 
+    private static bool IsXaiHostOrName(string? providerDisplayName, string? url)
+    {
+        if (!string.IsNullOrWhiteSpace(providerDisplayName) &&
+            (providerDisplayName.Contains("xAI", StringComparison.OrdinalIgnoreCase) ||
+             providerDisplayName.Contains("Grok", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(url) && Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            var host = uri.Host.ToLowerInvariant();
+            return host == "x.ai" || host.EndsWith(".x.ai", StringComparison.Ordinal);
+        }
+
+        return false;
+    }
+
+    private static string ResolveProviderDisplayName(string? explicitProviderDisplayName, Uri? endpointUri) =>
+        IsXaiHostOrName(explicitProviderDisplayName, endpointUri?.AbsoluteUri)
+            ? "xAI Grok API"
+            : string.IsNullOrWhiteSpace(explicitProviderDisplayName)
+                ? "OpenAI Gateway"
+                : explicitProviderDisplayName;
+
     private static bool IsAzureOpenAiHost(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
@@ -920,6 +1180,10 @@ public sealed class OpenAiGatewayClient
     private static bool IsResponsesEndpointUrl(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
         uri.AbsolutePath.TrimEnd('/').EndsWith("/responses", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsChatCompletionsEndpointUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        uri.AbsolutePath.TrimEnd('/').EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase);
 
     private static Uri RebuildUriWithPath(Uri baseUri, string newPath)
     {

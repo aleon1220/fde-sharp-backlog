@@ -188,9 +188,13 @@ public sealed class CliSubcommandTests : IDisposable
             err);
 
         Assert.Equal(0, singleExit);
-        Assert.True(File.Exists(Path.Combine(customOut, "type01-beta-telemetry.md")));
-        Assert.True(File.Exists(Path.Combine(customOut, "type01-beta-telemetry.json")));
-        Assert.False(File.Exists(Path.Combine(customOut, "type01-alpha-feature.md")));
+        var singleMdFiles = Directory.GetFiles(customOut, "*.md");
+        var singleJsonFiles = Directory.GetFiles(customOut, "*.json");
+        Assert.Single(singleMdFiles);
+        Assert.Single(singleJsonFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-beta-telemetry-goal\.md$", Path.GetFileName(singleMdFiles[0]));
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-beta-telemetry-goal\.json$", Path.GetFileName(singleJsonFiles[0]));
+        Assert.Empty(Directory.GetFiles(customOut, "*-alpha-feature*"));
         Assert.Empty(err.ToString());
     }
 
@@ -270,8 +274,10 @@ public sealed class CliSubcommandTests : IDisposable
         Assert.Equal(0, exitCode);
         Assert.Empty(error.ToString());
 
-        var expectedFile = Path.Combine(dirs.OutputDirectory, "type02-check-geocaching-2026-hiding-movie-theme.md");
-        Assert.True(File.Exists(expectedFile));
+        var mdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        Assert.Single(mdFiles);
+        var expectedFile = mdFiles[0];
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-check-geocaching-2026-hiding-movie-goal\.md$", Path.GetFileName(expectedFile));
         var markdown = File.ReadAllText(expectedFile);
         Assert.Contains("# [Jira - schedule (Type02)] Check Geocaching 2026 hiding movie theme", markdown);
         Assert.Contains("Verify official HQ rules, launch dates, and promotional requirements", markdown);
@@ -359,7 +365,7 @@ public sealed class CliSubcommandTests : IDisposable
             .Split('\n')
             .SkipWhile(line => !line.StartsWith('┌'))
             .TakeWhile(line => !line.Contains("[Preview / Dry Run]", StringComparison.Ordinal))
-            .Where(line => !string.IsNullOrWhiteSpace(line))
+            .Where(line => line.StartsWith('┌') || line.StartsWith('├') || line.StartsWith('│') || line.StartsWith('└'))
             .ToArray();
 
         Assert.True(tableLines.Length >= 8);
@@ -892,7 +898,9 @@ public sealed class CliSubcommandTests : IDisposable
             openAiGatewayClient: stubClient);
         Assert.Equal(0, draft1Exit);
         Assert.Contains("Ship OAuth Gateway", draft1Out.ToString());
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.json")));
+        var gatewayJsonFiles = Directory.GetFiles(dirs.OutputDirectory, "*.json");
+        Assert.Single(gatewayJsonFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-.*-goal\.json$", Path.GetFileName(gatewayJsonFiles[0]));
         Assert.Contains("OpenAI", draft1Err.ToString());
         Assert.DoesNotContain(secretKey, draft1Err.ToString());
         Assert.DoesNotContain(secretKey, draft1Out.ToString());
@@ -1218,6 +1226,110 @@ public sealed class CliSubcommandTests : IDisposable
             var rawSettings = File.ReadAllText(settingsPath);
             Assert.DoesNotContain(openAiSecret, rawSettings);
             Assert.DoesNotContain("apiKey", rawSettings, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void Execute_LinuxUserMemoryKeysLifecycle_PersistsAcrossSubprocessesAndEnforcesSecurity()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var xdgRuntimeDir = Path.Combine(_tempRoot, "xdg-runtime");
+        var fakeHome = Path.Combine(_tempRoot, "fake-home");
+        Directory.CreateDirectory(xdgRuntimeDir);
+        Directory.CreateDirectory(fakeHome);
+        File.SetUnixFileMode(xdgRuntimeDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var appDll = typeof(Program).Assembly.Location;
+        Assert.True(File.Exists(appDll), $"Expected built assembly at '{appDll}'.");
+
+        const string geminiSecret = "AIzaSySubprocessLinuxMemTestKey567890";
+
+        (int ExitCode, string StdOut, string StdErr) RunSubprocess(params string[] cliArgs)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "dotnet",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add(appDll);
+            foreach (var arg in cliArgs)
+            {
+                psi.ArgumentList.Add(arg);
+            }
+
+            psi.Environment.Remove(GeminiSecretProvider.PrimaryEnvVar);
+            psi.Environment.Remove(GeminiSecretProvider.GoogleEnvVar);
+            psi.Environment.Remove(GeminiSecretProvider.FallbackEnvVar);
+            psi.Environment.Remove(LinuxUserMemoryKeyStore.StoreModeEnvVar);
+            psi.Environment["XDG_RUNTIME_DIR"] = xdgRuntimeDir;
+            psi.Environment["HOME"] = fakeHome;
+            psi.Environment["SBA_WORKSPACE_ROOT"] = _tempRoot;
+
+            using var process = System.Diagnostics.Process.Start(psi)
+                ?? throw new InvalidOperationException("Failed to start CLI subprocess.");
+            var stdOutTask = process.StandardOutput.ReadToEndAsync();
+            var stdErrTask = process.StandardError.ReadToEndAsync();
+            Assert.True(process.WaitForExit(30_000), "CLI subprocess timed out.");
+            return (process.ExitCode, stdOutTask.GetAwaiter().GetResult(), stdErrTask.GetAwaiter().GetResult());
+        }
+
+        // 1. Subprocess 1 writes --scope user -> stored in encrypted tmpfs under XDG_RUNTIME_DIR
+        var setRun = RunSubprocess("-w", _tempRoot, "keys", "set", "gemini", "--api-key", geminiSecret, "--scope", "user");
+        Assert.Equal(0, setRun.ExitCode);
+        Assert.Contains("Active Session + Linux User Memory", setRun.StdOut);
+        Assert.DoesNotContain(geminiSecret, setRun.StdOut);
+        Assert.DoesNotContain(geminiSecret, setRun.StdErr);
+
+        var expectedEncFile = Path.Combine(xdgRuntimeDir, "smart-backlog-assistant", LinuxUserMemoryKeyStore.EncryptedStoreFileName);
+        Assert.True(File.Exists(expectedEncFile));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(expectedEncFile));
+        Assert.DoesNotContain(geminiSecret, System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(expectedEncFile)));
+
+        // 2. Clean Subprocess 2 (no env var) reads key from Linux User Memory automatically
+        var statusAfterSet = RunSubprocess("-w", _tempRoot, "keys", "status");
+        Assert.Equal(0, statusAfterSet.ExitCode);
+        Assert.Contains("****7890", statusAfterSet.StdOut);
+        Assert.Contains("Linux User Memory", statusAfterSet.StdOut);
+        Assert.DoesNotContain(geminiSecret, statusAfterSet.StdOut);
+
+        // 3. Subprocess 3 exercises GeminiSecretProvider default reader + status diagnostics
+        var appStatus = RunSubprocess("-w", _tempRoot, "status", "--provider", "gemini");
+        Assert.Equal(0, appStatus.ExitCode);
+        Assert.Contains("****7890", appStatus.StdOut);
+        Assert.DoesNotContain(geminiSecret, appStatus.StdOut);
+
+        // 4. Clearing --scope session leaves Linux User Memory persistence intact across processes
+        var clearSession = RunSubprocess("-w", _tempRoot, "keys", "clear", "gemini", "--scope", "session");
+        Assert.Equal(0, clearSession.ExitCode);
+        Assert.True(File.Exists(expectedEncFile));
+
+        var statusAfterSessionClear = RunSubprocess("-w", _tempRoot, "keys", "status");
+        Assert.Equal(0, statusAfterSessionClear.ExitCode);
+        Assert.Contains("****7890", statusAfterSessionClear.StdOut);
+        Assert.Contains("Linux User Memory", statusAfterSessionClear.StdOut);
+
+        // 5. Clearing --scope all removes encrypted store file cleanly
+        var clearAll = RunSubprocess("-w", _tempRoot, "keys", "clear", "gemini", "--scope", "all");
+        Assert.Equal(0, clearAll.ExitCode);
+        Assert.False(File.Exists(expectedEncFile));
+
+        var statusAfterFullClear = RunSubprocess("-w", _tempRoot, "keys", "status");
+        Assert.Equal(0, statusAfterFullClear.ExitCode);
+        Assert.DoesNotContain("****7890", statusAfterFullClear.StdOut);
+        Assert.DoesNotContain("Linux User Memory", statusAfterFullClear.StdOut);
+
+        // 6. Never persisted to workspace settings.json or fakeHome
+        var settingsPath = Path.Combine(_tempRoot, "smart-backlog-assistant", ".smart-backlog", "settings.json");
+        if (File.Exists(settingsPath))
+        {
+            Assert.DoesNotContain(geminiSecret, File.ReadAllText(settingsPath));
         }
     }
 

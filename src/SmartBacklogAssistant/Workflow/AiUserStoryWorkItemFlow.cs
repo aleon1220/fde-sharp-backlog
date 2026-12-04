@@ -42,12 +42,13 @@ public sealed record WorkflowOptions(
     string? OpenAiBaseUrl = null,
     string? OpenAiWireApi = null,
     string? PersistedOpenAiBaseUrl = null,
-    string? PersistedOpenAiWireApi = null);
+    string? PersistedOpenAiWireApi = null,
+    string? PersistedXaiBaseUrl = null);
 
-public sealed class AsIsV1Workflow
+public sealed class AiUserStoryWorkItemFlow
 {
     private const string DefaultGoalExpandFallbackTemplate = """
-        # As-Is v1 — Creative Goal-to-Notes Expansion (Step 1)
+        # AI User Story Work Item Flow — Creative Goal-to-Notes Expansion (Step 1)
         Apply User Story creation principles (INVEST) and domain creativity to turn this Goal into structured discovery context, an enhanced title, a User Story, a checklist, and 3 intuitive Title & Description alternatives.
         {{RAW_DATA}}
         """;
@@ -67,10 +68,11 @@ public sealed class AsIsV1Workflow
     private readonly GeminiApiClient _geminiApiClient;
     private readonly AiProviderOrchestrator _providerOrchestrator;
     private readonly ILoggerFactory _loggerFactory;
-    private readonly ILogger<AsIsV1Workflow> _logger;
+    private readonly ILogger<AiUserStoryWorkItemFlow> _logger;
     private readonly SecretRedactor? _secretRedactor;
+    private readonly TimeProvider _timeProvider;
 
-    public AsIsV1Workflow(
+    public AiUserStoryWorkItemFlow(
         RawDataCollector collector,
         PromptTemplateService promptService,
         AiModelOrchestrator orchestrator,
@@ -80,7 +82,8 @@ public sealed class AsIsV1Workflow
         GeminiApiClient? geminiApiClient = null,
         AiProviderOrchestrator? providerOrchestrator = null,
         ILoggerFactory? loggerFactory = null,
-        OpenAiGatewayClient? openAiGatewayClient = null)
+        OpenAiGatewayClient? openAiGatewayClient = null,
+        TimeProvider? timeProvider = null)
     {
         _collector = collector ?? throw new ArgumentNullException(nameof(collector));
         _promptService = promptService ?? throw new ArgumentNullException(nameof(promptService));
@@ -89,13 +92,14 @@ public sealed class AsIsV1Workflow
         _runtimeEnvService = runtimeEnvService ?? new RuntimeEnvironmentService();
         _secretProvider = secretProvider ?? new GeminiSecretProvider();
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
-        _logger = _loggerFactory.CreateLogger<AsIsV1Workflow>();
+        _logger = _loggerFactory.CreateLogger<AiUserStoryWorkItemFlow>();
         _secretRedactor = (_loggerFactory as StderrLoggerFactory)?.Redactor;
         _geminiApiClient = geminiApiClient ?? new GeminiApiClient(logger: _loggerFactory.CreateLogger<GeminiApiClient>());
         _providerOrchestrator = providerOrchestrator ?? new AiProviderOrchestrator(
             _geminiApiClient,
             loggerFactory: _loggerFactory,
             openAiGatewayClient: openAiGatewayClient);
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public string? LastSelectedModel { get; private set; }
@@ -137,6 +141,18 @@ public sealed class AsIsV1Workflow
         return _providerOrchestrator.OpenAiGateway.ListModelCatalog(config);
     }
 
+    public OpenAiModelCatalogResult ListXaiModelCatalog(
+        string? apiKey = null,
+        string? explicitBaseUrl = null,
+        string? persistedXaiBaseUrl = null)
+    {
+        var config = _providerOrchestrator.ResolveXaiGrokConfig(
+            explicitApiKey: apiKey,
+            explicitBaseUrl: explicitBaseUrl,
+            persistedXaiBaseUrl: persistedXaiBaseUrl);
+        return _providerOrchestrator.OpenAiGateway.ListModelCatalog(config);
+    }
+
     public JiraBacklogTicket Execute(WorkflowOptions options, TextReader input, TextWriter output)
     {
         var tickets = ExecuteCore(options, input, output, out _);
@@ -154,7 +170,8 @@ public sealed class AsIsV1Workflow
             options with { DryRun = true, OutputDirectory = null, ShowAlternatives = true },
             input,
             output,
-            out outcome);
+            out outcome,
+            simplifiedInteractivePreview: true);
     }
 
     public IReadOnlyList<JiraBacklogTicket> ReformatOutcome(
@@ -195,10 +212,11 @@ public sealed class AsIsV1Workflow
         ArgumentNullException.ThrowIfNull(output);
 
         var colorWriter = new ConsoleColorWriter(output, theme: ConsoleColorWriter.ResolveTheme(cliTheme));
+        var timestamp = _timeProvider.GetLocalNow();
         var savedMdPaths = new List<string>(tickets.Count);
         foreach (var ticket in tickets)
         {
-            savedMdPaths.Add(SaveTicketArtifacts(ticket, outputDirectory, jsonFileOut, colorWriter));
+            savedMdPaths.Add(SaveTicketArtifacts(ticket, outputDirectory, jsonFileOut, colorWriter, timestamp));
         }
 
         return savedMdPaths;
@@ -237,7 +255,8 @@ public sealed class AsIsV1Workflow
         WorkflowOptions options,
         TextReader input,
         TextWriter output,
-        out ProcessedOutcome outcome)
+        out ProcessedOutcome outcome,
+        bool simplifiedInteractivePreview = false)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(input);
@@ -341,6 +360,7 @@ public sealed class AsIsV1Workflow
 
         // 2. Local: Process & Inject Secret API Key at Runtime
         var apiKey = provider == AiProviderType.GoogleGemini ? initialSecret.ApiKey : null;
+        string? interactiveApiKey = null;
 
         if (provider == AiProviderType.GoogleGemini && options.GeminiLive == true)
         {
@@ -395,10 +415,39 @@ public sealed class AsIsV1Workflow
                 if (!string.IsNullOrWhiteSpace(enteredKey))
                 {
                     apiKey = enteredKey.Trim();
+                    interactiveApiKey = apiKey;
                     LastResolvedApiKey = apiKey;
                     _secretRedactor?.RegisterSecret(apiKey);
                     LogEvents.SecretResolved(_logger, "Interactive CLI Prompt", GeminiSecretProvider.MaskKey(apiKey));
                     output.WriteLine($"  [OpenAI Gateway Key Injected] Key registered for runtime session ({GeminiSecretProvider.MaskKey(apiKey)}).");
+                }
+            }
+        }
+        else if (provider == AiProviderType.XaiGrok)
+        {
+            var xaiConfig = _providerOrchestrator.ResolveXaiGrokConfig(
+                explicitApiKey: options.ApiKey,
+                explicitBaseUrl: options.OpenAiBaseUrl,
+                persistedXaiBaseUrl: options.PersistedXaiBaseUrl,
+                explicitWireApi: options.OpenAiWireApi,
+                persistedWireApi: options.PersistedOpenAiWireApi);
+            apiKey = xaiConfig.ApiKey;
+            LastResolvedApiKey = apiKey;
+            _secretRedactor?.RegisterSecret(apiKey);
+            LogEvents.SecretResolved(_logger, xaiConfig.ApiKeySourceDetail, xaiConfig.MaskedApiKey);
+
+            if (string.IsNullOrWhiteSpace(apiKey) && xaiConfig.IsValidBaseUrl && !options.NonInteractive && options.GeminiLive != false)
+            {
+                colorWriter.WriteColored($"Enter xAI Grok API key ({ApiKeyManagementService.XaiApiKeysUrl}) for {xaiConfig.BaseUrl} (or press Enter for offline fallback): ", ConsoleColor.Yellow);
+                var enteredKey = _secretProvider.ReadMaskedInput(input, output);
+                if (!string.IsNullOrWhiteSpace(enteredKey))
+                {
+                    apiKey = enteredKey.Trim();
+                    interactiveApiKey = apiKey;
+                    LastResolvedApiKey = apiKey;
+                    _secretRedactor?.RegisterSecret(apiKey);
+                    LogEvents.SecretResolved(_logger, "Interactive CLI Prompt", GeminiSecretProvider.MaskKey(apiKey));
+                    output.WriteLine($"  [xAI Grok Key Injected] Key registered for runtime session ({GeminiSecretProvider.MaskKey(apiKey)}).");
                 }
             }
         }
@@ -436,6 +485,7 @@ public sealed class AsIsV1Workflow
             provider != AiProviderType.GoogleGemini &&
             provider != AiProviderType.GitHubCopilot &&
             provider != AiProviderType.OpenAiGateway &&
+            provider != AiProviderType.XaiGrok &&
             string.IsNullOrWhiteSpace(apiKey) &&
             !options.NonInteractive)
         {
@@ -483,6 +533,7 @@ public sealed class AsIsV1Workflow
         var selectedPromptPath = _promptService.ResolvePromptFilePath(options.PromptFilePath, promptType);
         var existingSelectedPrompt = _promptService.TryFindExistingPromptPath(selectedPromptPath);
 
+        var allowLiveSpinner = !_logger.IsEnabled(LogLevel.Information);
         var modelName = options.ModelName;
         if (provider == AiProviderType.GoogleGemini && options.GeminiLive == true)
         {
@@ -491,12 +542,13 @@ public sealed class AsIsV1Workflow
             var availableModels = TerminalUx.RunWithSpinner(
                 "Discovering compatible Gemini models...",
                 () => _geminiApiClient.ListGenerateContentModels(apiKey!),
-                colorWriter);
+                colorWriter,
+                allowSpinner: allowLiveSpinner);
             modelName = SelectGeminiModel(availableModels, modelName, input, output, options.NonInteractive);
             LastSelectedModel = modelName;
         }
         else if (options.GeminiLive == true &&
-                 provider is not (AiProviderType.GoogleGemini or AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway or AiProviderType.AzureOpenAi or AiProviderType.AnthropicClaude))
+                 provider is not (AiProviderType.GoogleGemini or AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway or AiProviderType.XaiGrok or AiProviderType.AzureOpenAi or AiProviderType.AnthropicClaude))
         {
             throw new InvalidOperationException("--gemini-live can only be used with live AI providers.");
         }
@@ -514,7 +566,8 @@ public sealed class AsIsV1Workflow
                 var grounding = TerminalUx.RunWithSpinner(
                     $"Searching web context via Google Search ({modelName})...",
                     () => _geminiApiClient.GatherWebGrounding(apiKey!, modelName!, searchTopic),
-                    colorWriter);
+                    colorWriter,
+                    allowSpinner: allowLiveSpinner);
                 searchSw.Stop();
 
                 if (grounding.Succeeded && !string.IsNullOrWhiteSpace(grounding.Summary))
@@ -543,12 +596,13 @@ public sealed class AsIsV1Workflow
             }
         }
 
-        var liveEnabled = options.GeminiLive ?? (provider is AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway);
+        var liveEnabled = options.GeminiLive ?? (provider is AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway or AiProviderType.XaiGrok);
         var isProviderLiveForGeneration = provider switch
         {
             AiProviderType.GoogleGemini => options.GeminiLive == true,
             AiProviderType.GitHubCopilot => liveEnabled,
             AiProviderType.OpenAiGateway => liveEnabled && !string.IsNullOrWhiteSpace(apiKey),
+            AiProviderType.XaiGrok => liveEnabled && !string.IsNullOrWhiteSpace(apiKey),
             AiProviderType.AzureOpenAi or AiProviderType.AnthropicClaude => liveEnabled,
             _ => false
         };
@@ -572,10 +626,11 @@ public sealed class AsIsV1Workflow
                 AiProviderType.GoogleGemini => modelName ?? RuntimeEnvironmentService.DefaultGeminiModel,
                 AiProviderType.GitHubCopilot => modelName ?? RuntimeEnvironmentService.DefaultCopilotModel,
                 AiProviderType.OpenAiGateway => modelName ?? RuntimeEnvironmentService.DefaultOpenAiModel,
+                AiProviderType.XaiGrok => modelName ?? RuntimeEnvironmentService.DefaultXaiModel,
                 _ => modelName ?? provider.ToString()
             };
 
-            if (provider is AiProviderType.GoogleGemini or AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway)
+            if (provider is AiProviderType.GoogleGemini or AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway or AiProviderType.XaiGrok)
             {
                 LogEvents.WorkflowProcessStage(_logger, $"Expanding goal with INVEST User Story principles ({expandModelLabel})...");
             }
@@ -584,21 +639,22 @@ public sealed class AsIsV1Workflow
                 Provider: provider,
                 RenderedPrompt: renderedExpandPrompt,
                 BacklogType: promptType,
-                ApiKey: apiKey,
+                ApiKey: provider is AiProviderType.OpenAiGateway or AiProviderType.XaiGrok ? (options.ApiKey ?? interactiveApiKey) : apiKey,
                 ModelName: modelName,
-                LiveEnabled: provider is AiProviderType.GoogleGemini or AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway || liveEnabled,
+                LiveEnabled: liveEnabled,
                 WorkingDirectory: options.WorkspaceRoot,
                 GatewayBaseUrl: options.OpenAiBaseUrl,
                 GatewayWireApi: options.OpenAiWireApi,
-                PersistedGatewayBaseUrl: options.PersistedOpenAiBaseUrl,
+                PersistedGatewayBaseUrl: provider == AiProviderType.XaiGrok ? options.PersistedXaiBaseUrl : options.PersistedOpenAiBaseUrl,
                 PersistedGatewayWireApi: options.PersistedOpenAiWireApi);
 
             var expandSw = System.Diagnostics.Stopwatch.StartNew();
-            var expansionGen = provider is AiProviderType.GoogleGemini or AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway
+            var expansionGen = provider is AiProviderType.GoogleGemini or AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway or AiProviderType.XaiGrok
                 ? TerminalUx.RunWithSpinner(
                     $"Synthesizing goal brief & 3 title alternatives ({expandModelLabel})...",
                     () => _providerOrchestrator.GenerateGoalExpansion(expandRequest),
-                    colorWriter)
+                    colorWriter,
+                    allowSpinner: allowLiveSpinner)
                 : _providerOrchestrator.GenerateGoalExpansion(expandRequest);
             expandSw.Stop();
 
@@ -664,7 +720,7 @@ public sealed class AsIsV1Workflow
         else
         {
             promptSourceName = "built-in-fallback";
-            renderedPrompt = _promptService.RenderPromptFromTemplate("# Practical Process As-Is v1\nAnalyze the following raw notes:\n{{RAW_DATA}}", rawData);
+            renderedPrompt = _promptService.RenderPromptFromTemplate("# AI User Story Work Item Flow\nAnalyze the following raw notes:\n{{RAW_DATA}}", rawData);
         }
 
         LogEvents.PromptRendered(_logger, promptSourceName, promptType.ToString(), renderedPrompt.Length);
@@ -672,9 +728,10 @@ public sealed class AsIsV1Workflow
         if (provider == AiProviderType.ManualPrompt)
         {
             output.WriteLine();
-            colorWriter.WriteMuted("--- Pre-Designed Prompt (Loaded from Markdown) ---");
+            colorWriter.WriteHorizontalRule();
+            colorWriter.WriteSubHeader("  Pre-Designed Prompt (Loaded from Markdown)");
             output.WriteLine(renderedPrompt);
-            colorWriter.WriteMuted("--------------------------------------------------");
+            colorWriter.WriteHorizontalRule();
         }
 
         // 3. Local: Generate & Validate outcome
@@ -697,7 +754,8 @@ public sealed class AsIsV1Workflow
                     ModelName: modelName,
                     LiveEnabled: true,
                     WorkingDirectory: options.WorkspaceRoot)),
-                colorWriter);
+                colorWriter,
+                allowSpinner: allowLiveSpinner);
             aiSw.Stop();
             generatedContent = generationResult.GeneratedContent;
             modelName = generationResult.ResolvedModel ?? modelName;
@@ -730,7 +788,8 @@ public sealed class AsIsV1Workflow
                         ModelName: effectiveModel,
                         LiveEnabled: true,
                         WorkingDirectory: options.WorkspaceRoot)),
-                    colorWriter);
+                    colorWriter,
+                    allowSpinner: allowLiveSpinner);
                 aiSw.Stop();
                 generatedContent = generationResult.GeneratedContent;
                 modelName = generationResult.ResolvedModel ?? effectiveModel;
@@ -748,8 +807,9 @@ public sealed class AsIsV1Workflow
             var gatewayDisplayModel = modelName ?? RuntimeEnvironmentService.DefaultOpenAiModel;
             if (liveEnabled)
             {
+                var explicitOrInteractiveOpenAiKey = options.ApiKey ?? interactiveApiKey;
                 var gatewayConfig = _providerOrchestrator.ResolveOpenAiGatewayConfig(
-                    explicitApiKey: apiKey,
+                    explicitApiKey: explicitOrInteractiveOpenAiKey,
                     explicitBaseUrl: options.OpenAiBaseUrl,
                     persistedBaseUrl: options.PersistedOpenAiBaseUrl,
                     explicitWireApi: options.OpenAiWireApi,
@@ -766,7 +826,7 @@ public sealed class AsIsV1Workflow
                             Provider: AiProviderType.OpenAiGateway,
                             RenderedPrompt: renderedPrompt,
                             BacklogType: promptType,
-                            ApiKey: apiKey,
+                            ApiKey: explicitOrInteractiveOpenAiKey,
                             ModelName: modelName,
                             LiveEnabled: true,
                             WorkingDirectory: options.WorkspaceRoot,
@@ -774,7 +834,8 @@ public sealed class AsIsV1Workflow
                             GatewayWireApi: options.OpenAiWireApi,
                             PersistedGatewayBaseUrl: options.PersistedOpenAiBaseUrl,
                             PersistedGatewayWireApi: options.PersistedOpenAiWireApi)),
-                        colorWriter);
+                        colorWriter,
+                        allowSpinner: allowLiveSpinner);
                     aiSw.Stop();
                     generatedContent = generationResult.GeneratedContent;
                     modelName = generationResult.ResolvedModel ?? gatewayDisplayModel;
@@ -788,6 +849,60 @@ public sealed class AsIsV1Workflow
                 else
                 {
                     LogEvents.WorkflowProcessStage(_logger, "No OpenAI Gateway API key configured; using local deterministic draft.");
+                }
+            }
+            else
+            {
+                LogEvents.WorkflowProcessStage(_logger, "Offline mode active; using local deterministic draft.");
+            }
+        }
+        else if (provider == AiProviderType.XaiGrok)
+        {
+            var xaiDisplayModel = modelName ?? RuntimeEnvironmentService.DefaultXaiModel;
+            if (liveEnabled)
+            {
+                var explicitOrInteractiveXaiKey = options.ApiKey ?? interactiveApiKey;
+                var xaiConfig = _providerOrchestrator.ResolveXaiGrokConfig(
+                    explicitApiKey: explicitOrInteractiveXaiKey,
+                    explicitBaseUrl: options.OpenAiBaseUrl,
+                    persistedXaiBaseUrl: options.PersistedXaiBaseUrl,
+                    explicitWireApi: options.OpenAiWireApi,
+                    persistedWireApi: options.PersistedOpenAiWireApi);
+
+                if (xaiConfig.HasApiKey || !xaiConfig.IsValidBaseUrl)
+                {
+                    LogEvents.WorkflowProcessStage(_logger, $"Calling xAI Grok API ({xaiDisplayModel} @ {xaiConfig.BaseUrl}) with '{Path.GetFileName(existingSelectedPrompt ?? selectedPromptPath)}'...");
+
+                    var aiSw = System.Diagnostics.Stopwatch.StartNew();
+                    var generationResult = TerminalUx.RunWithSpinner(
+                        $"Generating {promptType} draft via xAI Grok ({xaiDisplayModel})...",
+                        () => _providerOrchestrator.GenerateDraft(new MultiProviderGenerationRequest(
+                            Provider: AiProviderType.XaiGrok,
+                            RenderedPrompt: renderedPrompt,
+                            BacklogType: promptType,
+                            ApiKey: explicitOrInteractiveXaiKey,
+                            ModelName: modelName,
+                            LiveEnabled: true,
+                            WorkingDirectory: options.WorkspaceRoot,
+                            GatewayBaseUrl: options.OpenAiBaseUrl,
+                            GatewayWireApi: options.OpenAiWireApi,
+                            PersistedGatewayBaseUrl: options.PersistedXaiBaseUrl,
+                            PersistedGatewayWireApi: options.PersistedOpenAiWireApi)),
+                        colorWriter,
+                        allowSpinner: allowLiveSpinner);
+                    aiSw.Stop();
+                    generatedContent = generationResult.GeneratedContent;
+                    modelName = generationResult.ResolvedModel ?? xaiDisplayModel;
+                    if (generationResult.UsedLiveProvider)
+                    {
+                        LastSelectedModel = modelName;
+                        loggedLiveGenerationStep = true;
+                        TerminalUx.WriteStepDone(colorWriter, "Generated", $"structured {promptType} draft via xAI Grok ({modelName})", aiSw.Elapsed);
+                    }
+                }
+                else
+                {
+                    LogEvents.WorkflowProcessStage(_logger, "No XAI_API_KEY configured; using local deterministic draft.");
                 }
             }
             else
@@ -901,10 +1016,11 @@ public sealed class AsIsV1Workflow
         else
         {
             var jsonFileOut = options.JsonFileOut ?? false;
+            var saveTimestamp = _timeProvider.GetLocalNow();
             var savedPaths = new List<string>(tickets.Count);
             foreach (var ticketToSave in tickets)
             {
-                var savedSlugPath = SaveTicketArtifacts(ticketToSave, options.OutputDirectory, jsonFileOut, colorWriter);
+                var savedSlugPath = SaveTicketArtifacts(ticketToSave, options.OutputDirectory, jsonFileOut, colorWriter, saveTimestamp);
                 LogEvents.TicketArtifactsSaved(_logger, savedSlugPath, jsonFileOut);
                 savedPaths.Add(savedSlugPath);
             }
@@ -915,21 +1031,25 @@ public sealed class AsIsV1Workflow
 
         var supplementalUserStory = ResolveSupplementalUserStory(outcome, backlogType, isCombinedType);
         var supplementalDescription = ResolveSupplementalDescription(outcome, backlogType, isCombinedType);
-        var effectiveShowAlternatives = options.Verbosity switch
-        {
-            OutcomeVerbosity.Minimalistic => false,
-            OutcomeVerbosity.Detailed => true,
-            _ => options.ShowAlternatives
-        };
+        var effectiveShowAlternatives = simplifiedInteractivePreview
+            ? options.Verbosity == OutcomeVerbosity.Detailed
+            : options.Verbosity switch
+            {
+                OutcomeVerbosity.Minimalistic => false,
+                OutcomeVerbosity.Detailed => true,
+                _ => options.ShowAlternatives
+            };
 
         MarkdownOutcomeRenderer.WriteOutcomeTable(
             colorWriter,
             markdownDocuments,
             supplementalUserStory,
             supplementalDescription,
-            includeAlternatives: effectiveShowAlternatives);
+            includeAlternatives: effectiveShowAlternatives,
+            provider: provider,
+            simplified: simplifiedInteractivePreview);
 
-        if (options.DryRun)
+        if (options.DryRun && !simplifiedInteractivePreview)
         {
             output.WriteLine();
             colorWriter.WriteSuccess($"[Preview / Dry Run] Validated '{tickets[0].Title}' ({tickets[0].BacklogType} -> {tickets[0].JiraStage}). No files written.");
@@ -943,15 +1063,18 @@ public sealed class AsIsV1Workflow
 
         executionStopwatch.Stop();
         LogEvents.WorkflowCompleted(_logger, tickets.Count, tickets[0].Title, options.DryRun, executionStopwatch.ElapsedMilliseconds);
-        TerminalUx.WriteStepDone(
-            colorWriter,
-            options.DryRun ? "Previewed" : "Completed",
-            $"{tickets.Count} Jira item(s) ('{tickets[0].Title}')",
-            executionStopwatch.Elapsed);
-        MarkdownOutcomeRenderer.WriteQuickCopyHint(
-            colorWriter,
-            markdownDocuments,
-            includeAlternatives: effectiveShowAlternatives);
+        if (!simplifiedInteractivePreview)
+        {
+            TerminalUx.WriteStepDone(
+                colorWriter,
+                options.DryRun ? "Previewed" : "Completed",
+                $"{tickets.Count} Jira item(s) ('{tickets[0].Title}')",
+                executionStopwatch.Elapsed);
+            MarkdownOutcomeRenderer.WriteQuickCopyHint(
+                colorWriter,
+                markdownDocuments,
+                includeAlternatives: effectiveShowAlternatives);
+        }
 
         return tickets;
     }
@@ -1183,37 +1306,29 @@ public sealed class AsIsV1Workflow
         JiraBacklogTicket ticket,
         string outputDirectory,
         bool jsonFileOut,
-        ConsoleColorWriter colorWriter)
+        ConsoleColorWriter colorWriter,
+        DateTimeOffset? timestamp = null)
     {
         Directory.CreateDirectory(outputDirectory);
 
-        // Canonical output filename (backward-compatible)
-        var mdPath = Path.Combine(outputDirectory, "jira-backlog-item.md");
+        var (mdPath, jsonPath) = WorkspacePathService.ResolveUniqueArtifactPaths(
+            outputDirectory,
+            ticket.Title,
+            timestamp ?? TimeProvider.System.GetLocalNow(),
+            ticket.BacklogType,
+            checkJsonCollision: jsonFileOut);
         File.WriteAllText(mdPath, ticket.FormattedMarkdown);
-
-        // Slugged ready-to-add filename per item in smart-backlog-assistant/out
-        var typePrefix = ticket.BacklogType.ToString().ToLowerInvariant();
-        var slug = WorkspacePathService.CreateSlug(ticket.Title);
-        var slugMdPath = Path.Combine(outputDirectory, $"{typePrefix}-{slug}.md");
-        File.WriteAllText(slugMdPath, ticket.FormattedMarkdown);
 
         colorWriter.WriteLine();
         colorWriter.WriteSuccess($"Saved Jira Markdown to: {mdPath}");
-        colorWriter.WriteMuted($"Ready-to-add item     : {slugMdPath}");
 
         if (jsonFileOut)
         {
             var serializedJson = JsonSerializer.Serialize(ticket, JsonOptions);
-            var jsonPath = Path.Combine(outputDirectory, "jira-backlog-item.json");
-            var slugJsonPath = Path.Combine(outputDirectory, $"{typePrefix}-{slug}.json");
-
             File.WriteAllText(jsonPath, serializedJson);
-            File.WriteAllText(slugJsonPath, serializedJson);
-
             colorWriter.WriteSuccess($"Saved Jira JSON to    : {jsonPath}");
-            colorWriter.WriteMuted($"Ready-to-add JSON     : {slugJsonPath}");
         }
 
-        return slugMdPath;
+        return mdPath;
     }
 }

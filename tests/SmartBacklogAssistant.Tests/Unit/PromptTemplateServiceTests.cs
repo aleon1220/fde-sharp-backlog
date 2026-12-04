@@ -112,11 +112,14 @@ public sealed class PromptTemplateServiceTests
     }
 
     [Theory]
+    [InlineData("prompts/ai-user-story-work-item-prompt.md", true)]
     [InlineData("prompts/as-is-v1-prompt.md", true)]
     [InlineData("prompts/prompt-goal-type01.md", true)]
     [InlineData("prompts/prompt-goal-type02.md", true)]
     [InlineData("prompts/prompt-goal-expand.md", true)]
+    [InlineData("/workspace/repo/prompts/ai-user-story-work-item-prompt.md", true)]
     [InlineData("/workspace/repo/prompts/as-is-v1-prompt.md", true)]
+    [InlineData("/tmp/test-123/ai-user-story-work-item-prompt.md", false)]
     [InlineData("/tmp/test-123/as-is-v1-prompt.md", false)]
     [InlineData("custom/prompt.md", false)]
     public void IsBuiltInPromptPath_DistinguishesBuiltInPromptsFromCustomTemplates(string path, bool expected)
@@ -125,7 +128,8 @@ public sealed class PromptTemplateServiceTests
     }
 
     [Theory]
-    [InlineData(PromptTemplateService.DefaultPromptFilePath, "As-Is v1 Prompt")]
+    [InlineData(PromptTemplateService.DefaultPromptFilePath, "AI User Story Work Item Prompt")]
+    [InlineData(PromptTemplateService.LegacyDefaultPromptFilePath, "AI User Story Work Item Prompt")]
     [InlineData(PromptTemplateService.Type01PromptFilePath, "Complete User Story")]
     [InlineData(PromptTemplateService.Type02PromptFilePath, "Schedule Item")]
     [InlineData(PromptTemplateService.GoalExpandPromptFilePath, "Goal-to-Notes Expansion")]
@@ -153,6 +157,13 @@ public sealed class PromptTemplateServiceTests
 
         Assert.Contains("Complete User Story", rendered);
         Assert.Contains("Goal: Ship standalone release binaries", rendered);
+
+        var legacyRendered = isolatedService.LoadAndRenderPromptForType(
+            PromptTemplateService.LegacyDefaultPromptFilePath,
+            "Goal: Verify legacy prompt alias",
+            BacklogType.Type02);
+        Assert.Contains("Schedule Item", legacyRendered);
+        Assert.Contains("Goal: Verify legacy prompt alias", legacyRendered);
 
         Assert.Throws<FileNotFoundException>(() =>
             isolatedService.LoadAndRenderPrompt("custom/missing-prompt.md", "Goal: Custom override"));
