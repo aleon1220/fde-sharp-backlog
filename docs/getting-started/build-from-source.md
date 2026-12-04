@@ -49,14 +49,16 @@ NUGET_ENABLE_ENHANCED_HTTP_RETRY=true dotnet restore SmartBacklogAssistant.slnx 
 ## Build & Verify Locally for Linux Dogfooding & UAT
 
 * **1. Configure Native Linux Workspace:** Export `SBA_WORKSPACE_ROOT` so non-WSL2 Linux hosts write to `$HOME/workspace` instead of `/mnt/c/workspace`.
-* **2. Compile & Test (`-warnaserror` + Per-Test Output):** Build in `Release` mode with warnings treated as errors and run `./scripts/test.sh` (or `.\scripts\test.ps1` on Windows) to print every test title and `[PASS]`/`[FAIL]` status cleanly alongside `dotnet test`.
+* **2. Compile & Test (`-warnaserror` + Grouped Test Summary):** Build in `Release` mode with warnings treated as errors and run `./scripts/test.sh` (or `.\scripts\test.ps1` on Windows) for a concise **Grouped Summary** (`Layer -> Class` by default, with `-g|--group-by <hybrid|layer|class|domain>`, `--verbose`/`-Details` for grouped per-test lines, `--top-slowest <N>`, `--markdown <path>`, `$GITHUB_STEP_SUMMARY` auto-append, and `--trx-file <path>`).
 * **3. Smoke-Test CLI Flows from Source:** Verify `status`, offline `draft`, `process`, and `preview` directly via `dotnet run`.
 
 ```bash
 export SBA_WORKSPACE_ROOT="$HOME/workspace"
 
 dotnet build SmartBacklogAssistant.slnx -c Release -p:TreatWarningsAsErrors=true --no-restore
-./scripts/test.sh
+./scripts/test.sh                           # Grouped summary (Unit / Contract / Integration -> Class)
+./scripts/test.sh -g domain --verbose       # Functional domain table + grouped per-test lines
+./scripts/test.sh --markdown ./out/tests.md # Export Markdown grouped report
 dotnet test --no-restore
 
 dotnet run --project src/SmartBacklogAssistant -- status

@@ -51,7 +51,7 @@ Browse the full [docs/README.md](docs/README.md) index or jump directly to a gui
 | Area | Guide | Summary |
 | --- | --- | --- |
 | Getting Started | [install-binary.md](docs/getting-started/install-binary.md) | Download, verify, install, and upgrade standalone GitHub binaries |
-| Getting Started | [build-from-source.md](docs/getting-started/build-from-source.md) | .NET 10 SDK, hardened NuGet restore, lockfiles, and UAT checks |
+| Getting Started | [build-from-source.md](docs/getting-started/build-from-source.md) | .NET 10 SDK, hardened NuGet restore, lockfiles, grouped test summaries (`./scripts/test.sh`), and UAT checks |
 | Usage | [cli.md](docs/usage/cli.md) | Headless subcommands, aliases, piping, and `--log-level` flags |
 | Usage | [interactive-repl.md](docs/usage/interactive-repl.md) | Interactive menu (`[0-4]`), **AI Providers Management**, Orchestrator, simplified Outcome & `[4/5 Review Decision]` -> `[5/5 Process Completion]`, `/slash` commands, and `@filename` |
 | Configuration | [providers.md](docs/configuration/providers.md) | Gemini, Copilot SDK, OpenAI Direct / custom gateways (e.g. Vocareum), xAI Grok, Azure/Claude, badges, and verification commands |
@@ -62,9 +62,9 @@ Browse the full [docs/README.md](docs/README.md) index or jump directly to a gui
 | Operations | [containers.md](docs/operations/containers.md) | Podman OCI build and Kubernetes pod deployment (`Containerfile`) |
 | Operations | [github-project.md](docs/operations/github-project.md) | GitHub Project V2 schema, saved views, bootstrap, and lifecycle sync |
 | Project | [engineering-principles.md](docs/project/engineering-principles.md) | Design philosophy, AI-First SDLC contract, formats, and build/secret rules |
-| Project | [BACKLOG.md](docs/project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 9`) and backlog (`SBA-101`–`SBA-120`) |
+| Project | [BACKLOG.md](docs/project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 9`) and backlog (`SBA-101`–`SBA-121`) |
 | Project | [PLAN.md](docs/project/PLAN.md) | Architecture blueprint, testing approach, and CLI/TUI standards |
-| Reference | [archive.md](docs/archive.md) | Historical archive of Tweaks 1.5 deprecated functionality (legacy filenames, Gemini-only defaults, flat `[4/5 Review Decision]`, legacy redraws, and split Settings AI entries) |
+| Reference | [archive.md](docs/archive.md) | Historical archive of Tweaks 1.5 deprecated functionality (legacy filenames, Gemini-only defaults, flat `[4/5 Review Decision]`, legacy redraws, split Settings AI entries, and flat test output) |
 
 ## Project links
 
@@ -72,4 +72,4 @@ Browse the full [docs/README.md](docs/README.md) index or jump directly to a gui
 
 ## Findings & iteration backlog
 
-See [BACKLOG.md](docs/project/BACKLOG.md) and [PLAN.md](docs/project/PLAN.md) for architecture notes, runtime findings (`SBA-101`–`SBA-120`), and CLI/TUI UX standards.
+See [BACKLOG.md](docs/project/BACKLOG.md) and [PLAN.md](docs/project/PLAN.md) for architecture notes, runtime findings (`SBA-101`–`SBA-121`), and CLI/TUI UX standards.

@@ -1,6 +1,6 @@
 # Archive — Deprecated Functionality
 
-Historical reference for Smart Backlog Assistant features superseded by the **Tweaks 1.5** milestone (Issues #71–#80). Existing workflows and discovery inputs remain compatible; use the replacement features linked below for active development.
+Historical reference for Smart Backlog Assistant features superseded by the **Tweaks 1.5** milestone (Issues #71–#81). Existing workflows and discovery inputs remain compatible; use the replacement features linked below for active development.
 
 ---
 
@@ -89,6 +89,21 @@ Superseded by the unified **AI Providers Management** control plane (`Workspace 
 # Direct REPL access to the unified AI Providers hub or OpenAI custom gateway setup:
 # In REPL: /providers   (or [4] Workspace & Settings -> [1] AI Providers Management)
 backlog config --provider openai --gateway-url https://openai.vocareum.com/v1 --wire-api chat
+```
+
+---
+
+## Legacy Flat Test Runner Output (`scripts/test.sh` / `scripts/test.ps1`)
+
+Superseded by the TRX-derived **Grouped Test Summary** report ([Issue #81](https://github.com/aleon1220/fde-sharp-backlog/issues/81)) documented in [build-from-source.md](getting-started/build-from-source.md).
+
+* **Legacy Flat Alphabetical Breakdown:** Earlier versions of `scripts/test.sh` and `scripts/test.ps1` printed every single test case title (`468+` flat lines) on every default run followed by a single total footer (`Passed / Failed / Skipped / Total`), burying suite totals, failure reasons, and slowest tests in scrollback.
+* **Current Replacement:** Both scripts now render an aligned **Grouped Summary** (`hybrid` `Unit` / `Contract` / `Integration` -> `Class` by default, plus `layer`, `class`, and `domain` views), a `Failed Tests` diagnostic callout, Top 5 slowest tests, and optional `--markdown` / `$GITHUB_STEP_SUMMARY` output, while preserving full grouped per-test lines behind `--verbose` (`-Details` / `-Verbose` on Windows).
+
+```bash
+# Default concise grouped summary vs. grouped per-test breakdown:
+./scripts/test.sh -c Release
+./scripts/test.sh -c Release --group-by hybrid --verbose
 ```
 
 ---

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -535,5 +536,166 @@ public sealed class Tweaks15MilestoneTests
 
         Assert.Equal(expectedCol, col);
         Assert.Equal(expectedRow, row);
+    }
+
+    // --- Issue #81: Grouped Test Report Summary (scripts/test.sh & scripts/test.ps1) ---
+
+    [Fact]
+    public void TestRunner_GroupedSummaryScripts_MaintainParityAndRenderHybridDomainFailuresVerboseAndMarkdownCleanly()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+        var bashScript = Path.Combine(repoRoot, "scripts", "test.sh");
+        var psScript = Path.Combine(repoRoot, "scripts", "test.ps1");
+
+        var bashContent = File.ReadAllText(bashScript);
+        var psContent = File.ReadAllText(psScript);
+
+        foreach (var marker in new[] { "hybrid", "layer", "class", "domain", "GITHUB_STEP_SUMMARY", "TopSlowest" })
+        {
+            if (marker == "TopSlowest")
+            {
+                Assert.Contains("--top-slowest", bashContent);
+                Assert.Contains("-TopSlowest", psContent);
+                continue;
+            }
+
+            Assert.Contains(marker, bashContent);
+            Assert.Contains(marker, psContent);
+        }
+
+        Assert.Contains("--group-by", bashContent);
+        Assert.Contains("-GroupBy", psContent);
+        Assert.Contains("--markdown", bashContent);
+        Assert.Contains("-MarkdownPath", psContent);
+        Assert.Contains("--trx-file", bashContent);
+        Assert.Contains("-TrxFile", psContent);
+
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sba-test-report-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var failingTrx = Path.Combine(tempDir, "failing.trx");
+            File.WriteAllText(
+                failingTrx,
+                """
+                <?xml version="1.0" encoding="utf-8"?>
+                <TestRun id="11111111-1111-1111-1111-111111111111" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+                  <Results>
+                    <UnitTestResult testId="aaaaaaaa-0000-0000-0000-000000000001" testName="SmartBacklogAssistant.Tests.Unit.OpenAiGatewayClientTests.ValidCall_Passes" duration="00:00:00.0150000" outcome="Passed" />
+                    <UnitTestResult testId="aaaaaaaa-0000-0000-0000-000000000002" testName="SmartBacklogAssistant.Tests.Unit.OpenAiGatewayClientTests.InvalidUrl_Fails" duration="00:00:00.0420000" outcome="Failed">
+                      <Output>
+                        <ErrorInfo>
+                          <Message>Expected status 200, got 400</Message>
+                        </ErrorInfo>
+                      </Output>
+                    </UnitTestResult>
+                    <UnitTestResult testId="bbbbbbbb-0000-0000-0000-000000000003" testName="SmartBacklogAssistant.Tests.Unit.ReleaseBinaryContractTests.Contract_Ok" duration="00:00:00.0100000" outcome="Passed" />
+                    <UnitTestResult testId="cccccccc-0000-0000-0000-000000000004" testName="SmartBacklogAssistant.Tests.Integration.CliMenuRunnerTests.Wizard_SlowPass" duration="00:00:01.2500000" outcome="Passed" />
+                    <UnitTestResult testId="cccccccc-0000-0000-0000-000000000005" testName="SmartBacklogAssistant.Tests.Integration.CliMenuRunnerTests.Skipped_Case" duration="00:00:00.0000000" outcome="NotExecuted" />
+                  </Results>
+                  <TestDefinitions>
+                    <UnitTest id="aaaaaaaa-0000-0000-0000-000000000001"><TestMethod className="SmartBacklogAssistant.Tests.Unit.OpenAiGatewayClientTests" name="ValidCall_Passes" /></UnitTest>
+                    <UnitTest id="aaaaaaaa-0000-0000-0000-000000000002"><TestMethod className="SmartBacklogAssistant.Tests.Unit.OpenAiGatewayClientTests" name="InvalidUrl_Fails" /></UnitTest>
+                    <UnitTest id="bbbbbbbb-0000-0000-0000-000000000003"><TestMethod className="SmartBacklogAssistant.Tests.Unit.ReleaseBinaryContractTests" name="Contract_Ok" /></UnitTest>
+                    <UnitTest id="cccccccc-0000-0000-0000-000000000004"><TestMethod className="SmartBacklogAssistant.Tests.Integration.CliMenuRunnerTests" name="Wizard_SlowPass" /></UnitTest>
+                    <UnitTest id="cccccccc-0000-0000-0000-000000000005"><TestMethod className="SmartBacklogAssistant.Tests.Integration.CliMenuRunnerTests" name="Skipped_Case" /></UnitTest>
+                  </TestDefinitions>
+                </TestRun>
+                """);
+
+            static (int ExitCode, string StdOut, string StdErr) RunBashScript(
+                string scriptPath,
+                string args,
+                string? stepSummaryEnv = null)
+            {
+                var psi = new ProcessStartInfo("bash", $"\"{scriptPath}\" {args}")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false
+                };
+                psi.Environment["NO_COLOR"] = "1";
+                if (stepSummaryEnv is null)
+                {
+                    psi.Environment.Remove("GITHUB_STEP_SUMMARY");
+                }
+                else
+                {
+                    psi.Environment["GITHUB_STEP_SUMMARY"] = stepSummaryEnv;
+                }
+
+                using var proc = Process.Start(psi)!;
+                var stdout = proc.StandardOutput.ReadToEnd();
+                var stderr = proc.StandardError.ReadToEnd();
+                proc.WaitForExit();
+                return (proc.ExitCode, stdout, stderr);
+            }
+
+            // 1. Default hybrid summary on failing TRX (concise grouped table + failure reason + top-2 slowest)
+            var hybridRun = RunBashScript(bashScript, $"--trx-file \"{failingTrx}\" --top-slowest 2 --no-step-summary");
+            Assert.Equal(1, hybridRun.ExitCode);
+            Assert.Contains("Test Report — Grouped Summary (Layer -> Class)", hybridRun.StdOut);
+            Assert.Contains("[Unit] (1 suites)", hybridRun.StdOut);
+            Assert.Contains("Subtotal (Unit)", hybridRun.StdOut);
+            Assert.Contains("[Contract] (1 suites)", hybridRun.StdOut);
+            Assert.Contains("[Integration] (1 suites)", hybridRun.StdOut);
+            Assert.Contains("Failed Tests (1):", hybridRun.StdOut);
+            Assert.Contains("Reason: Expected status 200, got 400", hybridRun.StdOut);
+            Assert.Contains("Slowest Tests (Top 2):", hybridRun.StdOut);
+            Assert.Contains("Summary: Passed: 3, Failed: 1, Skipped: 1, Total: 5 | Suites: 3", hybridRun.StdOut);
+            Assert.DoesNotContain("ValidCall Passes", hybridRun.StdOut);
+
+            // 2. Domain + --verbose + --markdown export
+            var mdPath = Path.Combine(tempDir, "report.md");
+            var domainRun = RunBashScript(bashScript, $"--trx-file \"{failingTrx}\" --group-by domain --verbose --markdown \"{mdPath}\" --no-step-summary");
+            Assert.Equal(1, domainRun.ExitCode);
+            Assert.Contains("Test Report — Grouped Summary (Functional Domain)", domainRun.StdOut);
+            Assert.Contains("Test Results (Grouped Per-Test Breakdown)", domainRun.StdOut);
+            Assert.Contains("ValidCall Passes", domainRun.StdOut);
+            Assert.True(File.Exists(mdPath));
+            var mdContent = File.ReadAllText(mdPath);
+            Assert.Contains("| AI Providers & Models | FAIL | 1 | 1 | 0 | 2 |", mdContent);
+            Assert.Contains("### Failed Tests (1)", mdContent);
+            Assert.Contains("<details>", mdContent);
+
+            // 3. All-passing TRX + auto-writing GITHUB_STEP_SUMMARY
+            var passingTrx = Path.Combine(tempDir, "passing.trx");
+            File.WriteAllText(
+                passingTrx,
+                """
+                <?xml version="1.0" encoding="utf-8"?>
+                <TestRun id="22222222-2222-2222-2222-222222222222" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+                  <Results>
+                    <UnitTestResult testId="dddddddd-0000-0000-0000-000000000001" testName="SmartBacklogAssistant.Tests.Unit.RawDataCollectorTests.Ok_Case" duration="00:00:00.0050000" outcome="Passed" />
+                  </Results>
+                  <TestDefinitions>
+                    <UnitTest id="dddddddd-0000-0000-0000-000000000001"><TestMethod className="SmartBacklogAssistant.Tests.Unit.RawDataCollectorTests" name="Ok_Case" /></UnitTest>
+                  </TestDefinitions>
+                </TestRun>
+                """);
+            var stepSummaryPath = Path.Combine(tempDir, "step-summary.md");
+            var passRun = RunBashScript(bashScript, $"--trx-file \"{passingTrx}\" --group-by layer", stepSummaryPath);
+            Assert.Equal(0, passRun.ExitCode);
+            Assert.Contains("Summary: Passed: 1, Failed: 0, Skipped: 0, Total: 1 | Suites: 1", passRun.StdOut);
+            Assert.True(File.Exists(stepSummaryPath));
+            Assert.Contains("**Outcome:** PASSED", File.ReadAllText(stepSummaryPath));
+
+            // 4. Invalid --group-by exits non-zero cleanly
+            var badArgRun = RunBashScript(bashScript, "--group-by unknown --no-step-summary");
+            Assert.Equal(2, badArgRun.ExitCode);
+            Assert.Contains("Invalid --group-by", badArgRun.StdErr);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
     }
 }
