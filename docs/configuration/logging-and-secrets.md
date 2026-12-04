@@ -37,9 +37,10 @@ When API credentials (`gemini`, `openai`, `grok`, `azure`, `claude`, `copilot-sd
   * Detects cross-provider key mismatches (e.g., `AIza...` entered for `openai`, `xai-...` entered for `gemini`, or `sk-ant-...` entered for `grok`) with actionable portal and prefix hints, and offers an inline custom-gateway URL prompt when pasting non-`sk-` proxy keys (e.g. `https://openai.vocareum.com/v1`).
 * **Optional Live Endpoint Verification (`--verify`):**
   * Tests connectivity against Google Gemini, OpenAI Direct / custom gateway (`/models`, surfacing a `/chat/completions` fallback hint on custom gateways that return HTTP `404`/`405`), xAI Grok (`https://api.x.ai/v1/models`), Azure OpenAI / Foundry (`/models`), Anthropic Claude (`/v1/models`), or GitHub Copilot SDK / `api.github.com/user` with `SecretRedactor`-scrubbed error messages.
-* **Session-First Storage & POSIX Persistence Guidance:**
+* **Session-First Storage, Linux User Memory (`tmpfs`) & Windows Parity:**
   * Stores keys in [`SessionEnvironmentStore`](../../src/SmartBacklogAssistant/Services/SessionEnvironmentStore.cs) (`session` runtime overlay by default) and NEVER writes plaintext secrets to `settings.json` (additionally excluded from git via `.gitignore`, with schema validation in [`schemas/settings.schema.json`](../../schemas/settings.schema.json) per [workspace.md](workspace.md)).
-  * On Windows, `--scope user` persists to `EnvironmentVariableTarget.User`; on Linux/macOS, the CLI keeps the key in active session memory and prints the exact POSIX `export` hint for `~/.bashrc` or `~/.zshrc` if persistent shell configuration is desired.
+  * With `--scope user`, Windows persists to `EnvironmentVariableTarget.User` and Linux persists in **Linux User Memory** ([`LinuxUserMemoryKeyStore`](../../src/SmartBacklogAssistant/Services/LinuxUserMemoryKeyStore.cs)) — AES-256-GCM encrypted RAM (`$XDG_RUNTIME_DIR/smart-backlog-assistant/keys.v1.enc` when `0700` owner-only, else `/dev/shm/sba-user-keyring-<uid>/keys.v1.enc`) bound to real UID (`/proc/self/status`) and kernel boot ID (`/proc/sys/kernel/random/boot_id`) with `0700`/`0600` permissions, symlink rejection, and zero persistent disk fallback.
+  * Set `SBA_LINUX_KEY_STORE=off` on Linux (or run on other POSIX hosts such as macOS) to keep `--scope user` session-only with POSIX `export` hints (legacy export-only Linux behavior archived in [archive.md](../archive.md)).
 
 ```bash
 # 1. View masked key status across all 6 API-key providers (table or JSON)

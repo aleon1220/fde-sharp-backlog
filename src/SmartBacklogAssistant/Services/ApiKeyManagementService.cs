@@ -945,11 +945,15 @@ public sealed partial class ApiKeyManagementService
         string? guidanceNote = null;
         if (scope == ApiKeyStorageScope.User && !persistedToUser)
         {
-            guidanceNote = $"Active session updated. OS User registry persistence is Windows-only; persist across POSIX shells via: export {metadata.PrimaryEnvVar}=\"<your-key>\"";
+            guidanceNote = $"Active session updated. Persistent user storage is unavailable in this environment; persist across POSIX shells via: export {metadata.PrimaryEnvVar}=\"<your-key>\"";
+        }
+        else if (scope == ApiKeyStorageScope.User && persistedToUser && !_environmentStore.IsWindowsHost)
+        {
+            guidanceNote = $"Stored in encrypted Linux User Memory (tmpfs RAM under '{_environmentStore.LinuxUserMemoryDirectory ?? "tmpfs"}'); persists for your UID until logout/reboot.";
         }
 
         var scopeLabel = persistedToUser
-            ? "Active Session + OS User Env"
+            ? $"Active Session + {_environmentStore.UserScopeLabel}"
             : "Active Runtime Session";
         LogEvents.ApiKeySaved(_logger, metadata.Code, metadata.PrimaryEnvVar, formatResult.MaskedKey, scopeLabel, persistedToUser);
 
@@ -995,21 +999,22 @@ public sealed partial class ApiKeyManagementService
             }
         }
 
+        var userScopeLabel = _environmentStore.UserScopeLabel;
         var remainingUserValue = _environmentStore.ReadFromScope(metadata.PrimaryEnvVar, EnvironmentVariableTarget.User);
         string? guidanceNote = null;
         if (scope == ApiKeyStorageScope.Session && !string.IsNullOrWhiteSpace(remainingUserValue))
         {
-            guidanceNote = $"{metadata.PrimaryEnvVar} is cleared from the active session; OS User env persistence remains (clear with '--scope all').";
+            guidanceNote = $"{metadata.PrimaryEnvVar} is cleared from the active session; {userScopeLabel} persistence remains (clear with '--scope all').";
         }
         else if (provider == AiProviderType.GitHubCopilot &&
                  clearUser &&
                  (!string.IsNullOrWhiteSpace(_environmentStore.ReadFromScope(GitHubCopilotSdkGateway.GitHubTokenEnvVar, EnvironmentVariableTarget.User)) ||
                   !string.IsNullOrWhiteSpace(_environmentStore.ReadFromScope(GitHubCopilotSdkGateway.GhTokenEnvVar, EnvironmentVariableTarget.User))))
         {
-            guidanceNote = "Cleared COPILOT_GITHUB_TOKEN and active session tokens; OS User GITHUB_TOKEN/GH_TOKEN was left untouched for 'gh' CLI compatibility.";
+            guidanceNote = $"Cleared COPILOT_GITHUB_TOKEN and active session tokens; {userScopeLabel} GITHUB_TOKEN/GH_TOKEN was left untouched for 'gh' CLI compatibility.";
         }
 
-        var scopeLabel = clearedUserTargets > 0 ? "Active Session + OS User Env" : "Active Runtime Session";
+        var scopeLabel = clearedUserTargets > 0 ? $"Active Session + {userScopeLabel}" : "Active Runtime Session";
         LogEvents.ApiKeyCleared(_logger, metadata.Code, maskedExisting, scopeLabel);
 
         return new ApiKeyMutationResult(
@@ -1046,7 +1051,7 @@ public sealed partial class ApiKeyManagementService
         }
 
         var persisted = _environmentStore.Write(OpenAiGatewayClient.AzureEndpointEnvVar, normalizedUrl, scope);
-        var scopeLabel = persisted ? "Active Session + OS User Env" : "Active Runtime Session";
+        var scopeLabel = persisted ? $"Active Session + {_environmentStore.UserScopeLabel}" : "Active Runtime Session";
         return new ApiKeyMutationResult(
             Succeeded: true,
             Provider: AiProviderType.AzureOpenAi,

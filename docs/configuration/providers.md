@@ -30,7 +30,7 @@ All `--provider` targets enforce strict **Zero Hallucination** prompt rules and 
 
 ## Credentials
 
-Pick one provider or pass `--offline` for zero-credential deterministic drafting:
+Pick one provider or pass `--offline` for zero-credential deterministic drafting (`backlog keys set <provider> --scope user` persists across CLI runs in Windows User env or encrypted Linux User Memory `tmpfs` RAM; see [logging-and-secrets.md](logging-and-secrets.md)):
 
 * **Gemini (`gemini`, default):** `GEMINI_API_KEY` (or `--api-key` from [Google AI Studio](https://aistudio.google.com/api-keys)).
 * **OpenAI Direct / Custom Gateway (`openai`):** `OPENAI_API_KEY` (or `--api-key`) plus optional `OPENAI_BASE_URL` (`--gateway-url`, defaults to OpenAI Direct `https://api.openai.com/v1`; custom gateway URLs such as `https://openai.vocareum.com/v1` also accept non-`sk-` proxy tokens), `OPENAI_WIRE_API` (`chat` or `responses`), and `OPENAI_MODEL` (defaults to `gpt-4o`). Compatible with OpenAI, Vocareum, Azure OpenAI/Foundry, LiteLLM, OpenRouter, vLLM, and Ollama `/v1` gateways.

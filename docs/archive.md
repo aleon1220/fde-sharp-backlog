@@ -123,4 +123,19 @@ backlog process samples/raw-notes.txt --prompt prompts/as-is-v1-prompt.md --dry-
 
 ---
 
+## Legacy Export-Only POSIX `--scope user` API Key Handling
+
+Superseded by encrypted **Linux User Memory** (`tmpfs` RAM) parity in [`LinuxUserMemoryKeyStore`](../src/SmartBacklogAssistant/Services/LinuxUserMemoryKeyStore.cs) and [`logging-and-secrets.md`](configuration/logging-and-secrets.md).
+
+* **Legacy Linux Behavior:** Prior versions treated `--scope user` on Linux as a session-only write (`OS User registry persistence is Windows-only`) that forced manual `export <ENV_VAR>="..."` additions to `~/.bashrc` or `~/.zshrc` to survive across CLI runs.
+* **Current Replacement:** On Linux, `--scope user` now automatically persists keys in per-UID `0700`/`0600` AES-256-GCM encrypted `tmpfs` RAM (`$XDG_RUNTIME_DIR` or `/dev/shm`), bound to current UID and `/proc/sys/kernel/random/boot_id` with zero persistent disk writes (`SBA_LINUX_KEY_STORE=off` restores the legacy export-only hint mode if desired).
+
+```bash
+# Persist across Linux CLI runs in encrypted tmpfs RAM vs. explicit opt-out:
+backlog keys set openai --scope user
+SBA_LINUX_KEY_STORE=off backlog keys set openai --scope user
+```
+
+---
+
 See also: [docs/README.md](README.md) · [workspace.md](configuration/workspace.md) · [providers.md](configuration/providers.md) · [cli.md](usage/cli.md) · [interactive-repl.md](usage/interactive-repl.md) · [logging-and-secrets.md](configuration/logging-and-secrets.md)

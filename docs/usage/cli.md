@@ -79,14 +79,14 @@ backlog config --show
 
 ## 5. AI Provider API Key Management (`keys` / `key`)
 
-* **Masked Key Lifecycle:** Enter keys interactively with `*` keystroke masking, validate format/prefix rules offline, verify live against provider endpoints (`--verify`), or clear session/user keys.
+* **Masked Key Lifecycle:** Enter keys interactively with `*` keystroke masking, validate format/prefix rules offline, verify live against provider endpoints (`--verify`), persist across CLI invocations with `--scope user` (Windows User env or encrypted Linux `tmpfs` RAM via [`LinuxUserMemoryKeyStore`](../../src/SmartBacklogAssistant/Services/LinuxUserMemoryKeyStore.cs)), or clear session/user keys (`--scope session|all`).
 
 ```bash
 # Inspect masked key status across all 6 API-key providers (table or JSON)
 backlog keys status
 backlog keys status --json
 
-# Set, validate, live-verify, or clear provider keys
+# Set, validate, live-verify, or clear provider keys (works across CLI runs on Windows & Linux)
 backlog keys set gemini
 backlog keys set grok --verify
 backlog keys set openai --verify --scope user

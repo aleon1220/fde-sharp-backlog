@@ -56,15 +56,15 @@ Browse the full [docs/README.md](docs/README.md) index or jump directly to a gui
 | Usage | [interactive-repl.md](docs/usage/interactive-repl.md) | Interactive menu (`[0-4]`), **AI Providers Management**, Orchestrator, simplified Outcome & `[4/5 Review Decision]` -> `[5/5 Process Completion]`, `/slash` commands, and `@filename` |
 | Configuration | [providers.md](docs/configuration/providers.md) | Gemini, Copilot SDK, OpenAI Direct / custom gateways (e.g. Vocareum), xAI Grok, Azure/Claude, badges, and verification commands |
 | Configuration | [environment-variables.md](docs/configuration/environment-variables.md) | Runtime, provider, logging, NuGet, and Project V2 environment variables |
-| Configuration | [logging-and-secrets.md](docs/configuration/logging-and-secrets.md) | `stderr` telemetry, secret redaction, GCP/CLI secret injection, and `*`-masked API key management |
+| Configuration | [logging-and-secrets.md](docs/configuration/logging-and-secrets.md) | `stderr` telemetry, secret redaction, Linux User Memory (`tmpfs`) parity, and `*`-masked API key management |
 | Configuration | [workspace.md](docs/configuration/workspace.md) | Windows/WSL2 `./in` & `./out` paths, untracked `settings.json` (`.gitignore`), and [`settings.schema.json`](schemas/settings.schema.json) |
 | Operations | [releases.md](docs/operations/releases.md) | Tag-driven release pipeline, local packaging, checksums, and attestation |
 | Operations | [containers.md](docs/operations/containers.md) | Podman OCI build and Kubernetes pod deployment (`Containerfile`) |
 | Operations | [github-project.md](docs/operations/github-project.md) | GitHub Project V2 schema, saved views, bootstrap, and lifecycle sync |
 | Project | [engineering-principles.md](docs/project/engineering-principles.md) | Design philosophy, AI-First SDLC contract, formats, and build/secret rules |
-| Project | [BACKLOG.md](docs/project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 9`) and backlog (`SBA-101`–`SBA-123`) |
+| Project | [BACKLOG.md](docs/project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 9`) and backlog (`SBA-101`–`SBA-124`) |
 | Project | [PLAN.md](docs/project/PLAN.md) | Architecture blueprint, testing approach, and CLI/TUI standards |
-| Reference | [archive.md](docs/archive.md) | Historical archive of Tweaks 1.5 deprecated functionality (legacy filenames, Gemini-only defaults, flat `[4/5 Review Decision]`, legacy redraws, split Settings AI entries, flat test output, and `AsIsV1Workflow` naming) |
+| Reference | [archive.md](docs/archive.md) | Historical archive of Tweaks 1.5 deprecated functionality (legacy filenames, Gemini-only defaults, flat `[4/5 Review Decision]`, legacy redraws, split Settings AI entries, flat test output, `AsIsV1Workflow` naming, and export-only Linux key handling) |
 
 ## Project links
 
@@ -72,4 +72,4 @@ Browse the full [docs/README.md](docs/README.md) index or jump directly to a gui
 
 ## Findings & iteration backlog
 
-See [BACKLOG.md](docs/project/BACKLOG.md) and [PLAN.md](docs/project/PLAN.md) for architecture notes, runtime findings (`SBA-101`–`SBA-123`), and CLI/TUI UX standards.
+See [BACKLOG.md](docs/project/BACKLOG.md) and [PLAN.md](docs/project/PLAN.md) for architecture notes, runtime findings (`SBA-101`–`SBA-124`), and CLI/TUI UX standards.

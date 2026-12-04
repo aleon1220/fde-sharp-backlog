@@ -1459,7 +1459,7 @@ public static class Program
             "all" when allowAll => ApiKeyStorageScope.All,
             _ => throw new ApiKeyValidationException(
                 $"Invalid --scope '{rawScope}'. Valid values: {(allowAll ? "session, user, all" : "session, user")}.",
-                "Use '--scope session' for active runtime only or '--scope user' for OS User persistence.")
+                "Use '--scope session' for active runtime only or '--scope user' for user-scoped persistence (Windows User env or Linux in-memory tmpfs).")
         };
     }
 

@@ -79,6 +79,7 @@ if ($UserPath -notlike "*$BinDir*") {
 ### 3. Native Linux Environment & Clipboard Setup
 
 * **Workspace Root (`SBA_WORKSPACE_ROOT`):** On non-Windows hosts, the default workspace root is `/mnt/c/workspace` (designed for WSL2). On **native Linux workstations or containers** without a writable `/mnt/c/workspace`, export `SBA_WORKSPACE_ROOT` (or pass `-w <path>`):
+* **Linux User Memory Key Storage (`--scope user`):** Saving API keys with `backlog keys set <provider> --scope user` persists credentials across CLI runs in volatile AES-256-GCM encrypted kernel `tmpfs` RAM (`$XDG_RUNTIME_DIR/smart-backlog-assistant` when `0700`, else `/dev/shm/sba-user-keyring-<uid>`), never touching disk or `settings.json` (disable via `SBA_LINUX_KEY_STORE=off`).
 * **Clipboard Utilities & OSC 52 Fallback:**
   * **Wayland:** Install `wl-clipboard` (`wl-copy` when `WAYLAND_DISPLAY` is set).
   * **X11:** Install `xclip` or `xsel` (when `DISPLAY` is set).

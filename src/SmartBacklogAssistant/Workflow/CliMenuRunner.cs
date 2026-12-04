@@ -2891,10 +2891,13 @@ public sealed class CliMenuRunner
             "=== AI Provider API Key Manager ===",
             () =>
             {
-                color.WriteMuted("  Secrets stay in runtime session or optional OS User env (NEVER written to settings.json or stderr logs).");
-                color.WriteMuted(_apiKeyService.EnvironmentStore.IsWindowsHost
+                color.WriteMuted("  Secrets stay in runtime session, Linux User Memory (encrypted tmpfs RAM), or Windows User env (NEVER written to settings.json or stderr logs).");
+                var keyScopeSummary = _apiKeyService.EnvironmentStore.IsWindowsHost
                     ? "  Scopes: Active Runtime Session (default) or Active Session + OS User Environment."
-                    : "  Scopes: Active Runtime Session (default); OS User registry persistence is Windows-only (POSIX shows export guidance).");
+                    : _apiKeyService.EnvironmentStore.IsLinuxUserMemorySupported
+                        ? "  Scopes: Active Runtime Session (default) or Active Session + Linux User Memory (encrypted tmpfs RAM across CLI runs)."
+                        : "  Scopes: Active Runtime Session (default); user-scoped persistence unavailable (POSIX shows export guidance).";
+                color.WriteMuted(keyScopeSummary);
             });
         color.WriteLine();
 
@@ -3555,9 +3558,12 @@ public sealed class CliMenuRunner
         color.WriteLine();
         color.WriteSubHeader("Select API Key Storage Scope:");
         color.WriteLine("  [1] Active Runtime Session only (default, in-memory process environment)");
-        color.WriteLine(_apiKeyService.EnvironmentStore.IsWindowsHost
+        var setScopeOptionTwo = _apiKeyService.EnvironmentStore.IsWindowsHost
             ? $"  [2] Active Session + OS User Env ({envVarName} stored in Windows User environment; NEVER in settings.json)"
-            : $"  [2] Active Session + POSIX export instruction (OS User registry persistence is Windows-only)");
+            : _apiKeyService.EnvironmentStore.IsLinuxUserMemorySupported
+                ? $"  [2] Active Session + Linux User Memory ({envVarName} encrypted in RAM tmpfs for your UID; NEVER in settings.json)"
+                : "  [2] Active Session + POSIX export instruction (user-scoped persistence unavailable)";
+        color.WriteLine(setScopeOptionTwo);
         color.WriteColored("Storage scope ([1] Session [default], [2] User, b=cancel): ", ConsoleColor.Yellow);
 
         var answer = input.ReadLine();
@@ -3584,7 +3590,7 @@ public sealed class CliMenuRunner
             : ApiKeyStorageScope.Session;
     }
 
-    private static ApiKeyStorageScope? PromptClearScopeInteractive(
+    private ApiKeyStorageScope? PromptClearScopeInteractive(
         string displayName,
         TextReader input,
         ConsoleColorWriter color,
@@ -3594,7 +3600,7 @@ public sealed class CliMenuRunner
         color.WriteLine();
         color.WriteSubHeader($"Select Clear Scope for {displayName}:");
         color.WriteLine("  [1] Active Runtime Session only (default)");
-        color.WriteLine("  [2] Active Session + OS User Env (clear persisted Windows User env if present)");
+        color.WriteLine($"  [2] Active Session + {_apiKeyService.EnvironmentStore.UserScopeLabel} (clear persisted user entry if present)");
         color.WriteColored("Clear scope ([1] Session [default], [2] Session + User, 0/b=cancel): ", ConsoleColor.Yellow);
 
         var answer = input.ReadLine();
