@@ -569,6 +569,26 @@ public sealed class Tweaks15MilestoneTests
         Assert.Contains("-MarkdownPath", psContent);
         Assert.Contains("--trx-file", bashContent);
         Assert.Contains("-TrxFile", psContent);
+        Assert.Contains("-Filter", psContent);
+        Assert.Contains("-NoBuild", psContent);
+
+        // Issue #83: Ensure all PowerShell scripts remain 7-bit ASCII (zero UTF-8 BOM-less PS 5.1 tokenizer/mojibake hazards)
+        foreach (var psFile in Directory.GetFiles(Path.Combine(repoRoot, "scripts"), "*.ps1", SearchOption.TopDirectoryOnly))
+        {
+            var rawBytes = File.ReadAllBytes(psFile);
+            Assert.False(rawBytes.Length >= 3 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF, $"Unexpected UTF-8 BOM in '{psFile}'.");
+            Assert.All(rawBytes, b => Assert.True(b <= 0x7F, $"Non-ASCII byte 0x{b:X2} in '{psFile}' breaks Windows PowerShell 5.1."));
+        }
+
+        // Verify streaming XmlReader, BOM-free UTF-8 export, InvariantCulture parsing, StringBuilder batching, and no slow Group-Object/XPath calls
+        Assert.Contains("System.Xml.XmlReader", psContent);
+        Assert.Contains("CultureInfo]::InvariantCulture", psContent);
+        Assert.Contains("UTF8Encoding]::new($false)", psContent);
+        Assert.Contains("System.Text.StringBuilder", psContent);
+        Assert.Contains("@dotnetArgArray", psContent);
+        Assert.DoesNotContain("SelectNodes", psContent);
+        Assert.DoesNotContain("Group-Object", psContent);
+        Assert.DoesNotContain("-Encoding UTF8", psContent);
 
         if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
         {

@@ -166,13 +166,13 @@ if ($DryRun -or (-not $Bootstrap -and -not $Backfill)) {
     Write-Host ("Schema Version : {0}" -f $Schema.schemaVersion)
     Write-Host ("Default Title  : {0}" -f $Schema.project.defaultTitle)
     Write-Host ("Status Options : {0}" -f (($Schema.statusField.options | ForEach-Object { $_.name }) -join ", "))
-    $fieldSummaries = $Schema.customFields | ForEach-Object {
-        "{0} [{1}]" -f $_.name, (($_.options | ForEach-Object { $_.name }) -join "|")
-    }
+    $fieldSummaries = @($Schema.customFields | ForEach-Object {
+        "{0} [{1}]" -f $_.name, ((@($_.options | ForEach-Object { $_.name })) -join "|")
+    })
     Write-Host ("Custom Fields  : {0}" -f ($fieldSummaries -join "; "))
-    $viewSummaries = $Schema.views | ForEach-Object {
+    $viewSummaries = @($Schema.views | ForEach-Object {
         "{0} ({1}, group={2}, filter={3})" -f $_.name, $_.layout, $_.groupBy, $_.filter
-    }
+    })
     Write-Host ("Saved Views    : {0}" -f ($viewSummaries -join "; "))
 
     $sample = Get-ItemClassification `
@@ -182,7 +182,7 @@ if ($DryRun -or (-not $Bootstrap -and -not $Backfill)) {
         -MilestoneNumber 1 `
         -MilestoneTitle "release-fde-version"
     Write-Host ("Sample Issue #50 Classification: {0}" -f ($sample | ConvertTo-Json -Compress))
-    Write-Host "✓ Dry-run validation succeeded." -ForegroundColor Green
+    Write-Host "[OK] Dry-run validation succeeded." -ForegroundColor Green
     exit 0
 }
 

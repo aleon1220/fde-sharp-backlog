@@ -49,7 +49,7 @@ NUGET_ENABLE_ENHANCED_HTTP_RETRY=true dotnet restore SmartBacklogAssistant.slnx 
 ## Build & Verify Locally for Linux Dogfooding & UAT
 
 * **1. Configure Native Linux Workspace:** Export `SBA_WORKSPACE_ROOT` so non-WSL2 Linux hosts write to `$HOME/workspace` instead of `/mnt/c/workspace`.
-* **2. Compile & Test (`-warnaserror` + Grouped Test Summary):** Build in `Release` mode with warnings treated as errors and run `./scripts/test.sh` (or `.\scripts\test.ps1` on Windows) for a concise **Grouped Summary** (`Layer -> Class` by default, with `-g|--group-by <hybrid|layer|class|domain>`, `--verbose`/`-Details` for grouped per-test lines, `--top-slowest <N>`, `--markdown <path>`, `$GITHUB_STEP_SUMMARY` auto-append, and `--trx-file <path>`).
+* **2. Compile & Test (`-warnaserror` + Grouped Test Summary):** Build in `Release` mode with warnings treated as errors and run `./scripts/test.sh` (or `.\scripts\test.ps1` on Windows PowerShell 5.1 / PowerShell 7+) for a concise **Grouped Summary** (`Layer -> Class` by default, with `-g|--group-by <hybrid|layer|class|domain>`, `--verbose`/`-Details`, `-Filter`/`-NoBuild`, `--top-slowest <N>`, `--markdown <path>`, `$GITHUB_STEP_SUMMARY` auto-append, and `--trx-file <path>`).
 * **3. Smoke-Test CLI Flows from Source:** Verify `status`, offline `draft`, `process`, and `preview` directly via `dotnet run`.
 
 ```bash

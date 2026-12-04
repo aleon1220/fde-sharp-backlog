@@ -6,20 +6,22 @@ param(
     [switch]$Details,
     [ValidateRange(0, 1000)]
     [int]$TopSlowest = 5,
+    [string]$Filter = "",
+    [switch]$NoBuild,
     [string]$MarkdownPath = "",
     [switch]$NoStepSummary,
     [string]$TrxFile = "",
     [switch]$Restore,
     [switch]$Help,
     [Parameter(ValueFromRemainingArguments = $true)]
-    [string[]]$ExtraArgs
+    [string[]]$ExtraArgs = @()
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$RepoRoot = (Resolve-Path (Join-Path $ScriptDir "..")).Path
+$RepoRoot = (Resolve-Path -LiteralPath (Join-Path $ScriptDir "..")).Path
 $SolutionPath = Join-Path $RepoRoot "SmartBacklogAssistant.slnx"
 
 if ($Help) {
@@ -34,6 +36,8 @@ Parameters:
   -GroupBy <hybrid|layer|class|domain>   Grouping mode (default: hybrid)
   -Details                               Include full per-test breakdown grouped under headers (also supports -Verbose)
   -TopSlowest <int>                      Number of slowest tests to highlight (default: 5, 0=off)
+  -Filter <string>                       Pass --filter <string> to dotnet test
+  -NoBuild                               Pass --no-build to dotnet test
   -MarkdownPath <string>                 Write a Markdown grouped summary report to path
   -NoStepSummary                         Do not append Markdown summary to GITHUB_STEP_SUMMARY
   -TrxFile <string>                      Render grouped summary from an existing .trx file
@@ -46,14 +50,79 @@ Parameters:
 $NormalizedGroupBy = $GroupBy.ToLowerInvariant()
 $IsVerbose = $Details.IsPresent -or $PSBoundParameters.ContainsKey("Verbose")
 
+$isRedirected = $false
+try {
+    $isRedirected = [Console]::IsOutputRedirected
+}
+catch {
+    $isRedirected = $true
+}
+$UseColor = (-not $isRedirected) -and [string]::IsNullOrEmpty($env:NO_COLOR)
+$PlainBuffer = if ($UseColor) { $null } else { New-Object System.Text.StringBuilder 8192 }
+
+function Write-ReportLine {
+    param(
+        [string]$Text = "",
+        [string]$Color = ""
+    )
+    if ($null -ne $PlainBuffer) {
+        [void]$PlainBuffer.AppendLine($Text)
+        return
+    }
+    if ([string]::IsNullOrEmpty($Color)) {
+        Write-Host $Text
+    }
+    else {
+        Write-Host $Text -ForegroundColor $Color
+    }
+}
+
+function Write-ReportBlock {
+    param(
+        [string]$BlockText,
+        [string]$Color = ""
+    )
+    if ([string]::IsNullOrEmpty($BlockText)) {
+        return
+    }
+    if ($null -ne $PlainBuffer) {
+        [void]$PlainBuffer.AppendLine($BlockText)
+        return
+    }
+    if ([string]::IsNullOrEmpty($Color)) {
+        Write-Host $BlockText
+    }
+    else {
+        Write-Host $BlockText -ForegroundColor $Color
+    }
+}
+
+function Flush-ReportBuffer {
+    if ($null -ne $PlainBuffer -and $PlainBuffer.Length -gt 0) {
+        Write-Host ($PlainBuffer.ToString().TrimEnd("`r", "`n"))
+        $PlainBuffer.Clear() | Out-Null
+    }
+}
+
 function Resolve-DotNetExecutable {
     $cmd = Get-Command "dotnet" -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
-    if ($env:USERPROFILE) {
-        $candidate = Join-Path $env:USERPROFILE ".dotnet\dotnet.exe"
-        if (Test-Path $candidate) { return $candidate }
+
+    $candidates = @()
+    if (-not [string]::IsNullOrEmpty($env:USERPROFILE)) {
+        $candidates += (Join-Path $env:USERPROFILE ".dotnet\dotnet.exe")
     }
-    throw ".NET 10 SDK not found on PATH or under $env:USERPROFILE\.dotnet."
+    if (-not [string]::IsNullOrEmpty($env:HOME)) {
+        $candidates += (Join-Path $env:HOME ".dotnet/dotnet")
+    }
+
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) {
+            return $candidate
+        }
+    }
+
+    throw ".NET 10 SDK not found on PATH or in user-scoped .dotnet directory."
 }
 
 $DomainMap = @{
@@ -135,52 +204,105 @@ function Get-GroupStatus([int]$p, [int]$f, [int]$s) {
     return @{ Badge = "[PASS]"; Word = "PASS"; Color = "Green" }
 }
 
-function Aggregate-Records($items) {
-    $arr = @($items)
-    $p = @($arr | Where-Object { $_.Status -eq "passed" }).Count
-    $f = @($arr | Where-Object { $_.Status -eq "failed" }).Count
-    $s = @($arr | Where-Object { $_.Status -eq "skipped" }).Count
-    $dur = 0.0
-    foreach ($item in $arr) { $dur += $item.DurationMs }
+function New-GroupBucket([string]$key) {
     return [pscustomobject]@{
-        Passed = $p
-        Failed = $f
-        Skipped = $s
-        Total = $arr.Count
-        DurationMs = $dur
+        Key        = $key
+        Passed     = 0
+        Failed     = 0
+        Skipped    = 0
+        Total      = 0
+        DurationMs = 0.0
+        Items      = (New-Object 'System.Collections.Generic.List[object]')
     }
 }
 
-function Render-GroupTable([int]$labelWidth, [string]$title, $rowsData, $subtotal = $null, [string]$subtotalLabel = "") {
-    Write-Host ""
-    Write-Host "  $title" -ForegroundColor Cyan
+function Add-RecordToBucket([hashtable]$map, [string]$key, $record) {
+    if ($map.ContainsKey($key)) {
+        $b = $map[$key]
+    }
+    else {
+        $b = New-GroupBucket $key
+        $map[$key] = $b
+    }
+
+    if ($record.Status -eq "passed") { $b.Passed++ }
+    elseif ($record.Status -eq "failed") { $b.Failed++ }
+    else { $b.Skipped++ }
+
+    $b.Total++
+    $b.DurationMs += $record.DurationMs
+    $b.Items.Add($record)
+    return $b
+}
+
+function Sort-Buckets($bucketValues, [hashtable]$orderMap = $null, [bool]$failFirst = $true) {
+    $list = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($val in $bucketValues) {
+        $list.Add($val)
+    }
+
+    for ($i = 1; $i -lt $list.Count; $i++) {
+        $cur = $list[$i]
+        $curFail = if ($failFirst -and $cur.Failed -gt 0) { 0 } else { 1 }
+        $curOrder = if ($null -ne $orderMap -and $orderMap.ContainsKey($cur.Key)) { [int]$orderMap[$cur.Key] } else { 99 }
+        $j = $i - 1
+        while ($j -ge 0) {
+            $prev = $list[$j]
+            $prevFail = if ($failFirst -and $prev.Failed -gt 0) { 0 } else { 1 }
+            $prevOrder = if ($null -ne $orderMap -and $orderMap.ContainsKey($prev.Key)) { [int]$orderMap[$prev.Key] } else { 99 }
+
+            $swap = $false
+            if ($prevFail -gt $curFail) {
+                $swap = $true
+            }
+            elseif ($prevFail -eq $curFail) {
+                if ($prevOrder -gt $curOrder) {
+                    $swap = $true
+                }
+                elseif ($prevOrder -eq $curOrder -and [string]::Compare($prev.Key, $cur.Key, [System.StringComparison]::OrdinalIgnoreCase) -gt 0) {
+                    $swap = $true
+                }
+            }
+
+            if (-not $swap) { break }
+            $list[$j + 1] = $prev
+            $j--
+        }
+        $list[$j + 1] = $cur
+    }
+
+    return $list
+}
+
+function Render-GroupTable([int]$labelWidth, [string]$title, $buckets, $subtotal = $null, [string]$subtotalLabel = "") {
+    Write-ReportLine ""
+    Write-ReportLine "  $title" "Cyan"
     $header = ("  {0,-$labelWidth}  {1,-6}  {2,5}  {3,5}  {4,5}  {5,5}  {6,9}" -f "Suite / Group", "Status", "Pass", "Fail", "Skip", "Total", "Duration")
     $sep = ("  {0}  ------  -----  -----  -----  -----  ---------" -f ("-" * $labelWidth))
-    Write-Host $header
-    Write-Host $sep -ForegroundColor DarkGray
-    foreach ($entry in $rowsData) {
-        $name = [string]$entry.Name
-        $st = $entry.Stats
-        $meta = Get-GroupStatus $st.Passed $st.Failed $st.Skipped
+    Write-ReportLine $header
+    Write-ReportLine $sep "DarkGray"
+
+    foreach ($b in $buckets) {
+        $name = [string]$b.Key
+        $meta = Get-GroupStatus $b.Passed $b.Failed $b.Skipped
         $shownName = if ($name.Length -le ($labelWidth - 7)) { $name } else { $name.Substring(0, $labelWidth - 10) + "..." }
-        Write-Host -NoNewline "  "
-        Write-Host -NoNewline $meta.Badge -ForegroundColor $meta.Color
-        Write-Host -NoNewline (" {0,-$($labelWidth - 7)}  " -f $shownName)
-        Write-Host -NoNewline ("{0,-6}  " -f $meta.Word) -ForegroundColor $meta.Color
-        Write-Host -NoNewline ("{0,5}  " -f $st.Passed) -ForegroundColor Green
-        Write-Host -NoNewline ("{0,5}  " -f $st.Failed) -ForegroundColor $(if ($st.Failed -gt 0) { "Red" } else { "DarkGray" })
-        Write-Host -NoNewline ("{0,5}  " -f $st.Skipped) -ForegroundColor $(if ($st.Skipped -gt 0) { "Yellow" } else { "DarkGray" })
-        Write-Host -NoNewline ("{0,5}  " -f $st.Total)
-        Write-Host ("{0,9}" -f (Format-DurationMs $st.DurationMs)) -ForegroundColor DarkGray
+        $rest = (" {0,-$($labelWidth - 7)}  {1,-6}  {2,5}  {3,5}  {4,5}  {5,5}  {6,9}" -f $shownName, $meta.Word, $b.Passed, $b.Failed, $b.Skipped, $b.Total, (Format-DurationMs $b.DurationMs))
+        if ($null -ne $PlainBuffer) {
+            [void]$PlainBuffer.AppendLine("  $($meta.Badge)$rest")
+        }
+        else {
+            Write-Host -NoNewline "  $($meta.Badge)" -ForegroundColor $meta.Color
+            Write-Host $rest
+        }
     }
+
     if ($null -ne $subtotal) {
         $subMeta = Get-GroupStatus $subtotal.Passed $subtotal.Failed $subtotal.Skipped
-        $subLabel = if ([string]::IsNullOrWhiteSpace($subtotalLabel)) { "Subtotal ($title)" } else { $subtotalLabel }
-        $shownSub = if ($subLabel.Length -le $labelWidth) { $subLabel } else { $subLabel.Substring(0, $labelWidth - 3) + "..." }
-        Write-Host $sep -ForegroundColor DarkGray
-        Write-Host -NoNewline ("  {0,-$labelWidth}  " -f $shownSub)
-        Write-Host -NoNewline ("{0,-6}  " -f $subMeta.Word) -ForegroundColor $subMeta.Color
-        Write-Host ("{0,5}  {1,5}  {2,5}  {3,5}  {4,9}" -f $subtotal.Passed, $subtotal.Failed, $subtotal.Skipped, $subtotal.Total, (Format-DurationMs $subtotal.DurationMs))
+        $subText = if ([string]::IsNullOrWhiteSpace($subtotalLabel)) { "Subtotal ($title)" } else { $subtotalLabel }
+        $shownSub = if ($subText.Length -le $labelWidth) { $subText } else { $subText.Substring(0, $labelWidth - 3) + "..." }
+        $subLine = ("  {0,-$labelWidth}  {1,-6}  {2,5}  {3,5}  {4,5}  {5,5}  {6,9}" -f $shownSub, $subMeta.Word, $subtotal.Passed, $subtotal.Failed, $subtotal.Skipped, $subtotal.Total, (Format-DurationMs $subtotal.DurationMs))
+        Write-ReportLine $sep "DarkGray"
+        Write-ReportLine $subLine $subMeta.Color
     }
 }
 
@@ -190,7 +312,7 @@ $effectiveTrx = $TrxFile
 
 try {
     if (-not [string]::IsNullOrWhiteSpace($effectiveTrx)) {
-        if (-not (Test-Path $effectiveTrx)) {
+        if (-not (Test-Path -LiteralPath $effectiveTrx -PathType Leaf)) {
             throw "Specified -TrxFile '$effectiveTrx' was not found."
         }
     }
@@ -200,8 +322,8 @@ try {
 
         if ($Restore) {
             $restoreScript = Join-Path $ScriptDir "restore-nuget.ps1"
-            if (Test-Path $restoreScript) {
-                & $restoreScript -LockedMode
+            if (Test-Path -LiteralPath $restoreScript) {
+                & $restoreScript -LockedMode $true
             }
             else {
                 & $dotnetBin restore $SolutionPath --locked-mode
@@ -214,304 +336,483 @@ try {
         $effectiveTrx = Join-Path $resultsDir "results.trx"
         Write-Host "Running SmartBacklogAssistant test suite ($Configuration)..."
 
-        $dotnetArgs = @(
-            "test", $SolutionPath,
-            "-c", $Configuration,
-            "--no-restore",
-            "--results-directory", $resultsDir,
-            "--logger", "trx;LogFileName=results.trx",
-            "--verbosity", "minimal"
-        )
-        if ($ExtraArgs) {
-            $dotnetArgs += $ExtraArgs
+        $dotnetArgs = New-Object 'System.Collections.Generic.List[string]'
+        $dotnetArgs.Add("test")
+        $dotnetArgs.Add($SolutionPath)
+        $dotnetArgs.Add("-c")
+        $dotnetArgs.Add($Configuration)
+        $dotnetArgs.Add("--no-restore")
+        if ($NoBuild) {
+            $dotnetArgs.Add("--no-build")
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Filter)) {
+            $dotnetArgs.Add("--filter")
+            $dotnetArgs.Add($Filter)
+        }
+        $dotnetArgs.Add("--results-directory")
+        $dotnetArgs.Add($resultsDir)
+        $dotnetArgs.Add("--logger")
+        $dotnetArgs.Add("trx;LogFileName=results.trx")
+        $dotnetArgs.Add("--verbosity")
+        $dotnetArgs.Add("minimal")
+
+        if ($null -ne $ExtraArgs) {
+            $skippedLeadingDash = $false
+            foreach ($extra in $ExtraArgs) {
+                if (-not $skippedLeadingDash -and $extra -eq "--") {
+                    $skippedLeadingDash = $true
+                    continue
+                }
+                $dotnetArgs.Add($extra)
+            }
         }
 
-        & $dotnetBin @dotnetArgs
+        $dotnetArgArray = $dotnetArgs.ToArray()
+        & $dotnetBin @dotnetArgArray
         $testExit = $LASTEXITCODE
     }
 
-    if (-not (Test-Path $effectiveTrx)) {
+    if (-not (Test-Path -LiteralPath $effectiveTrx -PathType Leaf)) {
         throw "Expected TRX test report at '$effectiveTrx' was not generated."
     }
 
-    [xml]$trx = Get-Content -Path $effectiveTrx -Raw
-    $ns = New-Object System.Xml.XmlNamespaceManager($trx.NameTable)
-    $nsUri = $trx.DocumentElement.NamespaceURI
-    if (-not [string]::IsNullOrWhiteSpace($nsUri)) {
-        $ns.AddNamespace("t", $nsUri)
-        $unitTestNodes = $trx.SelectNodes("//t:UnitTest", $ns)
-        $resultNodes = $trx.SelectNodes("//t:UnitTestResult", $ns)
-    }
-    else {
-        $unitTestNodes = $trx.SelectNodes("//UnitTest")
-        $resultNodes = $trx.SelectNodes("//UnitTestResult")
-    }
+    # Stream TRX via XmlReader in a single forward pass to avoid full XML DOM + XPath overhead.
+    $resolvedTrxPath = (Resolve-Path -LiteralPath $effectiveTrx).Path
+    $unitTestClassMap = New-Object 'System.Collections.Generic.Dictionary[string, string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $rawResults = New-Object 'System.Collections.Generic.List[object]' 512
 
-    $unitTestClassMap = @{}
-    foreach ($ut in $unitTestNodes) {
-        $uid = [string]$ut.GetAttribute("id")
-        $tm = if (-not [string]::IsNullOrWhiteSpace($nsUri)) { $ut.SelectSingleNode("t:TestMethod", $ns) } else { $ut.SelectSingleNode("TestMethod") }
-        $className = if ($null -ne $tm) { [string]$tm.GetAttribute("className") } else { "" }
-        if (-not [string]::IsNullOrWhiteSpace($uid)) {
-            $unitTestClassMap[$uid] = $className
+    $xmlSettings = New-Object System.Xml.XmlReaderSettings
+    $xmlSettings.IgnoreWhitespace = $true
+    $xmlSettings.IgnoreComments = $true
+    $xmlSettings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
+    $xmlSettings.CheckCharacters = $false
+
+    $trxStream = $null
+    $xmlReader = $null
+    try {
+        $trxStream = [System.IO.File]::OpenRead($resolvedTrxPath)
+        $xmlReader = [System.Xml.XmlReader]::Create($trxStream, $xmlSettings)
+
+        $currentUnitTestId = $null
+        $currentResult = $null
+        $inErrorInfo = $false
+        $inErrorMessage = $false
+        $errSb = New-Object System.Text.StringBuilder 256
+
+        while ($xmlReader.Read()) {
+            $nodeType = $xmlReader.NodeType
+            if ($nodeType -eq [System.Xml.XmlNodeType]::Element) {
+                switch ($xmlReader.LocalName) {
+                    "UnitTest" {
+                        if (-not $xmlReader.IsEmptyElement) {
+                            $currentUnitTestId = $xmlReader.GetAttribute("id")
+                        }
+                        break
+                    }
+                    "TestMethod" {
+                        if (-not [string]::IsNullOrEmpty($currentUnitTestId)) {
+                            $cls = $xmlReader.GetAttribute("className")
+                            if (-not [string]::IsNullOrWhiteSpace($cls)) {
+                                $unitTestClassMap[$currentUnitTestId] = $cls
+                            }
+                        }
+                        break
+                    }
+                    "UnitTestResult" {
+                        $entry = [pscustomobject]@{
+                            RawName  = [string]$xmlReader.GetAttribute("testName")
+                            TestId   = [string]$xmlReader.GetAttribute("testId")
+                            Outcome  = [string]$xmlReader.GetAttribute("outcome")
+                            Duration = [string]$xmlReader.GetAttribute("duration")
+                            ErrorMsg = ""
+                        }
+                        $rawResults.Add($entry)
+                        if (-not $xmlReader.IsEmptyElement) {
+                            $currentResult = $entry
+                            $inErrorInfo = $false
+                            $inErrorMessage = $false
+                            $errSb.Clear() | Out-Null
+                        }
+                        break
+                    }
+                    "ErrorInfo" {
+                        if ($null -ne $currentResult -and -not $xmlReader.IsEmptyElement) {
+                            $inErrorInfo = $true
+                        }
+                        break
+                    }
+                    "Message" {
+                        if ($inErrorInfo -and $null -ne $currentResult -and -not $xmlReader.IsEmptyElement) {
+                            $inErrorMessage = $true
+                            $errSb.Clear() | Out-Null
+                        }
+                        break
+                    }
+                }
+            }
+            elseif ($nodeType -eq [System.Xml.XmlNodeType]::Text -or
+                    $nodeType -eq [System.Xml.XmlNodeType]::CDATA -or
+                    $nodeType -eq [System.Xml.XmlNodeType]::SignificantWhitespace) {
+                if ($inErrorMessage) {
+                    [void]$errSb.Append($xmlReader.Value)
+                }
+            }
+            elseif ($nodeType -eq [System.Xml.XmlNodeType]::EndElement) {
+                switch ($xmlReader.LocalName) {
+                    "Message" {
+                        if ($inErrorMessage -and $null -ne $currentResult) {
+                            $rawErr = $errSb.ToString()
+                            if (-not [string]::IsNullOrWhiteSpace($rawErr)) {
+                                $errLines = @($rawErr -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+                                if ($errLines.Count -gt 0) {
+                                    $takeCount = [Math]::Min(2, $errLines.Count)
+                                    $joined = ($errLines[0..($takeCount - 1)] -join " | ")
+                                    $currentResult.ErrorMsg = if ($joined.Length -le 180) { $joined } else { $joined.Substring(0, 177) + "..." }
+                                }
+                            }
+                        }
+                        $inErrorMessage = $false
+                        break
+                    }
+                    "ErrorInfo" { $inErrorInfo = $false; break }
+                    "UnitTestResult" { $currentResult = $null; $inErrorInfo = $false; $inErrorMessage = $false; break }
+                    "UnitTest" { $currentUnitTestId = $null; break }
+                }
+            }
         }
     }
+    finally {
+        if ($null -ne $xmlReader) { $xmlReader.Dispose() }
+        if ($null -ne $trxStream) { $trxStream.Dispose() }
+    }
 
-    $records = New-Object System.Collections.Generic.List[object]
     $totalPassed = 0
     $totalFailed = 0
     $totalSkipped = 0
     $totalMs = 0.0
+    $classBuckets = @{}
+    $layerBuckets = @{}
+    $domainBuckets = @{}
+    $hybridBuckets = @{}
+    $failedList = New-Object 'System.Collections.Generic.List[object]'
+    $slowestList = New-Object 'System.Collections.Generic.List[object]'
+    $labelMax = 34
+    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
 
-    foreach ($node in $resultNodes) {
-        $rawName = [string]$node.GetAttribute("testName")
-        $testId = [string]$node.GetAttribute("testId")
-        $outcome = [string]$node.GetAttribute("outcome")
-        $durationText = [string]$node.GetAttribute("duration")
+    foreach ($raw in $rawResults) {
+        $rawName = if ([string]::IsNullOrEmpty($raw.RawName)) { "UnknownTest" } else { $raw.RawName }
+        $testId = $raw.TestId
+        $outcome = $raw.Outcome
+        $durationText = $raw.Duration
 
         $durMs = 0.0
         $parsedTs = [TimeSpan]::Zero
-        if (-not [string]::IsNullOrWhiteSpace($durationText) -and [TimeSpan]::TryParse($durationText, [ref]$parsedTs)) {
+        if (-not [string]::IsNullOrWhiteSpace($durationText) -and [TimeSpan]::TryParse($durationText, $invariant, [ref]$parsedTs)) {
             $durMs = $parsedTs.TotalMilliseconds
         }
         $totalMs += $durMs
 
-        $trxClass = if ($unitTestClassMap.ContainsKey($testId)) { $unitTestClassMap[$testId] } else { "" }
-        $fullClass = if (-not [string]::IsNullOrWhiteSpace($trxClass)) { ($trxClass -split ",")[0].Trim() } else { "" }
-        if ([string]::IsNullOrWhiteSpace($fullClass)) {
-            $prefixRaw = ($rawName -split "\(", 2)[0]
-            if ($prefixRaw.Contains(".")) {
-                $fullClass = $prefixRaw.Substring(0, $prefixRaw.LastIndexOf("."))
-            }
+        $trxClass = if (-not [string]::IsNullOrEmpty($testId) -and $unitTestClassMap.ContainsKey($testId)) { $unitTestClassMap[$testId] } else { "" }
+        $fullClass = if (-not [string]::IsNullOrWhiteSpace($trxClass)) {
+            $commaIdx = $trxClass.IndexOf(',')
+            if ($commaIdx -ge 0) { $trxClass.Substring(0, $commaIdx).Trim() } else { $trxClass.Trim() }
         }
-        $shortClass = if (-not [string]::IsNullOrWhiteSpace($fullClass)) { $fullClass.Substring($fullClass.LastIndexOf(".") + 1) } else { "UnknownSuite" }
-        $layer = Resolve-TestLayer $fullClass $shortClass
-        $domain = Resolve-TestDomain $shortClass $layer
+        else {
+            ""
+        }
 
         $parenIdx = $rawName.IndexOf("(")
         $prefix = if ($parenIdx -ge 0) { $rawName.Substring(0, $parenIdx) } else { $rawName }
         $suffix = if ($parenIdx -ge 0) { $rawName.Substring($parenIdx) } else { "" }
+
+        if ([string]::IsNullOrWhiteSpace($fullClass)) {
+            $lastDot = $prefix.LastIndexOf(".")
+            if ($lastDot -gt 0) {
+                $fullClass = $prefix.Substring(0, $lastDot)
+            }
+        }
+
+        $shortClassDot = $fullClass.LastIndexOf(".")
+        $shortClass = if ($shortClassDot -ge 0) { $fullClass.Substring($shortClassDot + 1) } elseif (-not [string]::IsNullOrWhiteSpace($fullClass)) { $fullClass } else { "UnknownSuite" }
+        $layer = Resolve-TestLayer $fullClass $shortClass
+        $domain = Resolve-TestDomain $shortClass $layer
+
         $dotSegments = $prefix.Split(".")
-        $shortPrefix = if ($dotSegments.Length -ge 2) { "$($dotSegments[$dotSegments.Length - 2]).$($dotSegments[$dotSegments.Length - 1])" } else { "$shortClass.$prefix" }
+        $shortPrefix = if ($dotSegments.Length -ge 2) {
+            "$($dotSegments[$dotSegments.Length - 2]).$($dotSegments[$dotSegments.Length - 1])"
+        }
+        else {
+            "$shortClass.$prefix"
+        }
         $displayTitle = $shortPrefix.Replace("_", " ") + $suffix
 
-        $errorMsg = ""
         if ($outcome -ieq "Passed") {
             $status = "passed"; $badge = "[PASS]"; $color = "Green"; $totalPassed++
         }
         elseif ($outcome -ieq "Failed") {
             $status = "failed"; $badge = "[FAIL]"; $color = "Red"; $totalFailed++
-            $errNode = if (-not [string]::IsNullOrWhiteSpace($nsUri)) { $node.SelectSingleNode(".//t:ErrorInfo/t:Message", $ns) } else { $node.SelectSingleNode(".//ErrorInfo/Message") }
-            if ($null -ne $errNode -and -not [string]::IsNullOrWhiteSpace($errNode.InnerText)) {
-                $lines = @($errNode.InnerText -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-                if ($lines.Count -gt 0) {
-                    $joined = ($lines | Select-Object -First 2) -join " | "
-                    $errorMsg = if ($joined.Length -le 180) { $joined } else { $joined.Substring(0, 177) + "..." }
-                }
-            }
         }
         else {
             $status = "skipped"; $badge = "[SKIP]"; $color = "Yellow"; $totalSkipped++
         }
 
-        $records.Add([pscustomobject]@{
-            RawName = $rawName
+        $rec = [pscustomobject]@{
+            RawName     = $rawName
             DisplayName = $displayTitle
-            FullClass = $fullClass
-            ShortClass = $shortClass
-            Layer = $layer
-            Domain = $domain
-            Status = $status
-            Badge = $badge
-            Color = $color
-            DurationMs = $durMs
-            ErrorMsg = $errorMsg
-        })
+            FullClass   = $fullClass
+            ShortClass  = $shortClass
+            Layer       = $layer
+            Domain      = $domain
+            Status      = $status
+            Badge       = $badge
+            Color       = $color
+            DurationMs  = $durMs
+            ErrorMsg    = $raw.ErrorMsg
+        }
+
+        $candLen = $shortClass.Length + 7
+        if ($candLen -gt $labelMax) { $labelMax = $candLen }
+
+        if ($status -eq "failed") {
+            $failedList.Add($rec)
+        }
+
+        if ($TopSlowest -gt 0) {
+            $inserted = $false
+            for ($si = 0; $si -lt $slowestList.Count; $si++) {
+                $curSlow = $slowestList[$si]
+                if ($durMs -gt $curSlow.DurationMs -or
+                    ($durMs -eq $curSlow.DurationMs -and [string]::Compare($displayTitle, $curSlow.DisplayName, [System.StringComparison]::OrdinalIgnoreCase) -lt 0)) {
+                    $slowestList.Insert($si, $rec)
+                    $inserted = $true
+                    break
+                }
+            }
+            if (-not $inserted -and $slowestList.Count -lt $TopSlowest) {
+                $slowestList.Add($rec)
+            }
+            if ($slowestList.Count -gt $TopSlowest) {
+                $slowestList.RemoveAt($slowestList.Count - 1)
+            }
+        }
+
+        [void](Add-RecordToBucket $classBuckets $shortClass $rec)
+        [void](Add-RecordToBucket $layerBuckets $layer $rec)
+        [void](Add-RecordToBucket $domainBuckets $domain $rec)
+
+        if (-not $hybridBuckets.ContainsKey($layer)) {
+            $hybridBuckets[$layer] = @{}
+        }
+        [void](Add-RecordToBucket $hybridBuckets[$layer] $shortClass $rec)
     }
 
-    $totalTests = $records.Count
-    $totalSuites = @($records | Select-Object -ExpandProperty ShortClass -Unique).Count
+    $totalTests = $rawResults.Count
+    $totalSuites = $classBuckets.Count
+    $labelWidth = [Math]::Min($labelMax, 46)
     $modeLabel = switch ($NormalizedGroupBy) {
         "hybrid" { "Layer -> Class" }
-        "layer" { "Layer" }
-        "class" { "Class" }
+        "layer"  { "Layer" }
+        "class"  { "Class" }
         "domain" { "Functional Domain" }
     }
 
-    Write-Host ""
-    Write-Host "===================================================================================="
-    Write-Host "  Test Report — Grouped Summary ($modeLabel)"
-    Write-Host "===================================================================================="
+    Write-ReportLine ""
+    Write-ReportLine "===================================================================================="
+    Write-ReportLine "  Test Report - Grouped Summary ($modeLabel)"
+    Write-ReportLine "===================================================================================="
 
-    $mdLines = New-Object System.Collections.Generic.List[string]
+    $mdLines = New-Object 'System.Collections.Generic.List[string]'
     $mdLines.Add("## SmartBacklogAssistant Test Report ($Configuration)")
     $mdLines.Add("")
     $mdLines.Add("- **Outcome:** $(if ($totalFailed -eq 0) { 'PASSED' } else { 'FAILED' }) | **Passed:** $totalPassed | **Failed:** $totalFailed | **Skipped:** $totalSkipped | **Total:** $totalTests | **Suites:** $totalSuites | **Duration:** $(Format-DurationMs $totalMs) | **Grouping:** ``$NormalizedGroupBy``")
     $mdLines.Add("")
 
-    $labelMax = 34
-    foreach ($r in $records) {
-        $cand = $r.ShortClass.Length + 7
-        if ($cand -gt $labelMax) { $labelMax = $cand }
+    if ($totalTests -eq 0) {
+        Write-ReportLine ""
+        Write-ReportLine "  No test results found in TRX report." "Yellow"
     }
-    $labelWidth = [Math]::Min($labelMax, 46)
-
-    if ($NormalizedGroupBy -eq "hybrid") {
+    elseif ($NormalizedGroupBy -eq "hybrid") {
         $mdLines.Add("| Layer | Suite | Status | Passed | Failed | Skipped | Total | Duration |")
         $mdLines.Add("|---|---|---|---:|---:|---:|---:|---:|")
-        $layers = @($records | Group-Object Layer | Sort-Object { if ($LayerOrder.ContainsKey($_.Name)) { $LayerOrder[$_.Name] } else { 99 } }, Name)
-        foreach ($layerGroup in $layers) {
-            $classGroups = @($layerGroup.Group | Group-Object ShortClass | Sort-Object { if (@($_.Group | Where-Object { $_.Status -eq 'failed' }).Count -gt 0) { 0 } else { 1 } }, { $_.Name.ToLowerInvariant() })
-            $classRows = @()
-            foreach ($cg in $classGroups) {
-                $st = Aggregate-Records $cg.Group
-                $classRows += [pscustomobject]@{ Name = $cg.Name; Stats = $st }
-                $meta = Get-GroupStatus $st.Passed $st.Failed $st.Skipped
-                $mdLines.Add("| $($layerGroup.Name) | ``$($cg.Name)`` | $($meta.Word) | $($st.Passed) | $($st.Failed) | $($st.Skipped) | $($st.Total) | $(Format-DurationMs $st.DurationMs) |")
+        $sortedLayers = Sort-Buckets $layerBuckets.Values $LayerOrder $false
+        foreach ($lb in $sortedLayers) {
+            $layerName = $lb.Key
+            $sortedClasses = Sort-Buckets $hybridBuckets[$layerName].Values $null $true
+            Render-GroupTable $labelWidth "[$layerName] ($($sortedClasses.Count) suites)" $sortedClasses $lb "Subtotal ($layerName)"
+            foreach ($cb in $sortedClasses) {
+                $meta = Get-GroupStatus $cb.Passed $cb.Failed $cb.Skipped
+                $mdLines.Add("| $layerName | ``$($cb.Key)`` | $($meta.Word) | $($cb.Passed) | $($cb.Failed) | $($cb.Skipped) | $($cb.Total) | $(Format-DurationMs $cb.DurationMs) |")
             }
-            $layerStats = Aggregate-Records $layerGroup.Group
-            Render-GroupTable $labelWidth "[$($layerGroup.Name)] ($($classGroups.Count) suites)" $classRows $layerStats "Subtotal ($($layerGroup.Name))"
-            $subMeta = Get-GroupStatus $layerStats.Passed $layerStats.Failed $layerStats.Skipped
-            $mdLines.Add("| **$($layerGroup.Name) Subtotal** | **$($classGroups.Count) suites** | **$($subMeta.Word)** | **$($layerStats.Passed)** | **$($layerStats.Failed)** | **$($layerStats.Skipped)** | **$($layerStats.Total)** | **$(Format-DurationMs $layerStats.DurationMs)** |")
+            $subMeta = Get-GroupStatus $lb.Passed $lb.Failed $lb.Skipped
+            $mdLines.Add("| **$layerName Subtotal** | **$($sortedClasses.Count) suites** | **$($subMeta.Word)** | **$($lb.Passed)** | **$($lb.Failed)** | **$($lb.Skipped)** | **$($lb.Total)** | **$(Format-DurationMs $lb.DurationMs)** |")
         }
     }
     elseif ($NormalizedGroupBy -eq "layer") {
         $mdLines.Add("| Layer | Status | Passed | Failed | Skipped | Total | Duration |")
         $mdLines.Add("|---|---|---:|---:|---:|---:|---:|")
-        $rowsData = @()
-        $layers = @($records | Group-Object Layer | Sort-Object { if ($LayerOrder.ContainsKey($_.Name)) { $LayerOrder[$_.Name] } else { 99 } }, Name)
-        foreach ($lg in $layers) {
-            $st = Aggregate-Records $lg.Group
-            $rowsData += [pscustomobject]@{ Name = $lg.Name; Stats = $st }
-            $meta = Get-GroupStatus $st.Passed $st.Failed $st.Skipped
-            $mdLines.Add("| $($lg.Name) | $($meta.Word) | $($st.Passed) | $($st.Failed) | $($st.Skipped) | $($st.Total) | $(Format-DurationMs $st.DurationMs) |")
+        $sortedLayers = Sort-Buckets $layerBuckets.Values $LayerOrder $false
+        Render-GroupTable $labelWidth "[Layers]" $sortedLayers $null
+        foreach ($lb in $sortedLayers) {
+            $meta = Get-GroupStatus $lb.Passed $lb.Failed $lb.Skipped
+            $mdLines.Add("| $($lb.Key) | $($meta.Word) | $($lb.Passed) | $($lb.Failed) | $($lb.Skipped) | $($lb.Total) | $(Format-DurationMs $lb.DurationMs) |")
         }
-        Render-GroupTable $labelWidth "[Layers]" $rowsData $null
     }
     elseif ($NormalizedGroupBy -eq "class") {
         $mdLines.Add("| Suite | Status | Passed | Failed | Skipped | Total | Duration |")
         $mdLines.Add("|---|---|---:|---:|---:|---:|---:|")
-        $rowsData = @()
-        $classes = @($records | Group-Object ShortClass | Sort-Object { if (@($_.Group | Where-Object { $_.Status -eq 'failed' }).Count -gt 0) { 0 } else { 1 } }, { $_.Name.ToLowerInvariant() })
-        foreach ($cg in $classes) {
-            $st = Aggregate-Records $cg.Group
-            $rowsData += [pscustomobject]@{ Name = $cg.Name; Stats = $st }
-            $meta = Get-GroupStatus $st.Passed $st.Failed $st.Skipped
-            $mdLines.Add("| ``$($cg.Name)`` | $($meta.Word) | $($st.Passed) | $($st.Failed) | $($st.Skipped) | $($st.Total) | $(Format-DurationMs $st.DurationMs) |")
+        $sortedClasses = Sort-Buckets $classBuckets.Values $null $true
+        Render-GroupTable $labelWidth "[Test Classes] ($($sortedClasses.Count) suites)" $sortedClasses $null
+        foreach ($cb in $sortedClasses) {
+            $meta = Get-GroupStatus $cb.Passed $cb.Failed $cb.Skipped
+            $mdLines.Add("| ``$($cb.Key)`` | $($meta.Word) | $($cb.Passed) | $($cb.Failed) | $($cb.Skipped) | $($cb.Total) | $(Format-DurationMs $cb.DurationMs) |")
         }
-        Render-GroupTable $labelWidth "[Test Classes] ($($classes.Count) suites)" $rowsData $null
     }
     elseif ($NormalizedGroupBy -eq "domain") {
         $mdLines.Add("| Domain | Status | Passed | Failed | Skipped | Total | Duration |")
         $mdLines.Add("|---|---|---:|---:|---:|---:|---:|")
-        $rowsData = @()
-        $domains = @($records | Group-Object Domain | Sort-Object { if (@($_.Group | Where-Object { $_.Status -eq 'failed' }).Count -gt 0) { 0 } else { 1 } }, { if ($DomainOrder.ContainsKey($_.Name)) { $DomainOrder[$_.Name] } else { 99 } }, Name)
-        foreach ($dg in $domains) {
-            $st = Aggregate-Records $dg.Group
-            $rowsData += [pscustomobject]@{ Name = $dg.Name; Stats = $st }
-            $meta = Get-GroupStatus $st.Passed $st.Failed $st.Skipped
-            $mdLines.Add("| $($dg.Name) | $($meta.Word) | $($st.Passed) | $($st.Failed) | $($st.Skipped) | $($st.Total) | $(Format-DurationMs $st.DurationMs) |")
+        $sortedDomains = Sort-Buckets $domainBuckets.Values $DomainOrder $true
+        Render-GroupTable $labelWidth "[Functional Domains] ($($sortedDomains.Count) domains)" $sortedDomains $null
+        foreach ($db in $sortedDomains) {
+            $meta = Get-GroupStatus $db.Passed $db.Failed $db.Skipped
+            $mdLines.Add("| $($db.Key) | $($meta.Word) | $($db.Passed) | $($db.Failed) | $($db.Skipped) | $($db.Total) | $(Format-DurationMs $db.DurationMs) |")
         }
-        Render-GroupTable $labelWidth "[Functional Domains] ($($domains.Count) domains)" $rowsData $null
     }
 
-    if ($IsVerbose) {
-        Write-Host ""
-        Write-Host "-------------------- Test Results (Grouped Per-Test Breakdown) --------------------"
-        $grouped = $records | Group-Object {
-            if ($NormalizedGroupBy -eq "domain") { $_.Domain }
-            elseif ($NormalizedGroupBy -eq "layer") { $_.Layer }
-            else { "[$($_.Layer)] $($_.ShortClass)" }
-        } | Sort-Object Name
-
+    if ($IsVerbose -and $totalTests -gt 0) {
+        Write-ReportLine ""
+        Write-ReportLine "-------------------- Test Results (Grouped Per-Test Breakdown) --------------------"
         $mdLines.Add("")
         $mdLines.Add("<details>")
         $mdLines.Add("<summary>Per-Test Breakdown ($totalTests tests)</summary>")
         $mdLines.Add("")
-        foreach ($g in $grouped) {
-            Write-Host ""
-            Write-Host "  $($g.Name) ($($g.Count) tests)"
-            $mdLines.Add("#### $($g.Name) ($($g.Count) tests)")
-            $items = @($g.Group | Sort-Object { if ($_.Status -eq "failed") { 0 } else { 1 } }, { $_.DisplayName.ToLowerInvariant() })
-            foreach ($item in $items) {
-                $dur = Format-DurationMs $item.DurationMs
-                Write-Host -NoNewline "    "
-                Write-Host -NoNewline $item.Badge -ForegroundColor $item.Color
-                Write-Host -NoNewline " $($item.DisplayName) "
-                Write-Host "($dur)" -ForegroundColor DarkGray
-                $mdLines.Add("- ``$($item.Badge)`` $($item.DisplayName) ($dur)")
+
+        $verboseSections = New-Object 'System.Collections.Generic.List[object]'
+        if ($NormalizedGroupBy -eq "domain") {
+            foreach ($db in (Sort-Buckets $domainBuckets.Values $DomainOrder $true)) {
+                $verboseSections.Add([pscustomobject]@{ Header = $db.Key; Items = $db.Items })
             }
         }
+        elseif ($NormalizedGroupBy -eq "layer") {
+            foreach ($lb in (Sort-Buckets $layerBuckets.Values $LayerOrder $false)) {
+                $verboseSections.Add([pscustomobject]@{ Header = $lb.Key; Items = $lb.Items })
+            }
+        }
+        elseif ($NormalizedGroupBy -eq "class") {
+            foreach ($cb in (Sort-Buckets $classBuckets.Values $null $true)) {
+                $firstLayer = $cb.Items[0].Layer
+                $verboseSections.Add([pscustomobject]@{ Header = "[$firstLayer] $($cb.Key)"; Items = $cb.Items })
+            }
+        }
+        else {
+            foreach ($lb in (Sort-Buckets $layerBuckets.Values $LayerOrder $false)) {
+                foreach ($cb in (Sort-Buckets $hybridBuckets[$lb.Key].Values $null $true)) {
+                    $verboseSections.Add([pscustomobject]@{ Header = "[$($lb.Key)] $($cb.Key)"; Items = $cb.Items })
+                }
+            }
+        }
+
+        foreach ($sec in $verboseSections) {
+            $sortedItems = New-Object 'System.Collections.Generic.List[object]'
+            foreach ($item in $sec.Items) {
+                $sortedItems.Add($item)
+            }
+            for ($si = 1; $si -lt $sortedItems.Count; $si++) {
+                $curItem = $sortedItems[$si]
+                $curFail = if ($curItem.Status -eq "failed") { 0 } else { 1 }
+                $sj = $si - 1
+                while ($sj -ge 0) {
+                    $prevItem = $sortedItems[$sj]
+                    $prevFail = if ($prevItem.Status -eq "failed") { 0 } else { 1 }
+                    if ($prevFail -lt $curFail -or
+                        ($prevFail -eq $curFail -and [string]::Compare($prevItem.DisplayName, $curItem.DisplayName, [System.StringComparison]::OrdinalIgnoreCase) -le 0)) {
+                        break
+                    }
+                    $sortedItems[$sj + 1] = $prevItem
+                    $sj--
+                }
+                $sortedItems[$sj + 1] = $curItem
+            }
+
+            $secSb = New-Object System.Text.StringBuilder
+            [void]$secSb.AppendLine("")
+            [void]$secSb.AppendLine("  $($sec.Header) ($($sortedItems.Count) tests)")
+            $mdLines.Add("#### $($sec.Header) ($($sortedItems.Count) tests)")
+            foreach ($item in $sortedItems) {
+                $dur = Format-DurationMs $item.DurationMs
+                [void]$secSb.AppendLine("    $($item.Badge) $($item.DisplayName) ($dur)")
+                $mdLines.Add("- ``$($item.Badge)`` $($item.DisplayName) ($dur)")
+            }
+            Write-ReportBlock $secSb.ToString().TrimEnd("`r", "`n")
+        }
+
         $mdLines.Add("")
         $mdLines.Add("</details>")
     }
 
-    $failedItems = @($records | Where-Object { $_.Status -eq "failed" })
-    if ($failedItems.Count -gt 0) {
-        Write-Host ""
-        Write-Host "  Failed Tests ($($failedItems.Count)):" -ForegroundColor Red
+    if ($failedList.Count -gt 0) {
+        Write-ReportLine ""
+        Write-ReportLine "  Failed Tests ($($failedList.Count)):" "Red"
         $mdLines.Add("")
-        $mdLines.Add("### Failed Tests ($($failedItems.Count))")
+        $mdLines.Add("### Failed Tests ($($failedList.Count))")
         $mdLines.Add("")
-        foreach ($item in $failedItems) {
+        $failSb = New-Object System.Text.StringBuilder
+        foreach ($item in $failedList) {
             $dur = Format-DurationMs $item.DurationMs
-            Write-Host -NoNewline "    "
-            Write-Host -NoNewline "[FAIL]" -ForegroundColor Red
-            Write-Host -NoNewline " $($item.DisplayName) "
-            Write-Host "($dur)" -ForegroundColor DarkGray
+            [void]$failSb.AppendLine("    [FAIL] $($item.DisplayName) ($dur)")
             if (-not [string]::IsNullOrWhiteSpace($item.ErrorMsg)) {
-                Write-Host "           Reason: $($item.ErrorMsg)" -ForegroundColor DarkGray
-                $mdLines.Add("- ``$($item.DisplayName)`` ($dur) — ``$($item.ErrorMsg)``")
+                [void]$failSb.AppendLine("           Reason: $($item.ErrorMsg)")
+                $mdLines.Add("- ``$($item.DisplayName)`` ($dur) - ``$($item.ErrorMsg)``")
             }
             else {
                 $mdLines.Add("- ``$($item.DisplayName)`` ($dur)")
             }
         }
+        Write-ReportBlock $failSb.ToString().TrimEnd("`r", "`n") "Red"
     }
 
-    if ($TopSlowest -gt 0 -and $totalTests -gt 0) {
-        $slowest = @($records | Sort-Object @{ Expression = "DurationMs"; Descending = $true }, @{ Expression = "DisplayName"; Descending = $false } | Select-Object -First $TopSlowest)
-        Write-Host ""
-        Write-Host "  Slowest Tests (Top $($slowest.Count)):"
+    if ($TopSlowest -gt 0 -and $slowestList.Count -gt 0) {
+        Write-ReportLine ""
+        Write-ReportLine "  Slowest Tests (Top $($slowestList.Count)):"
         $mdLines.Add("")
-        $mdLines.Add("### Slowest Tests (Top $($slowest.Count))")
+        $mdLines.Add("### Slowest Tests (Top $($slowestList.Count))")
         $mdLines.Add("")
         $mdLines.Add("| # | Test | Layer | Duration |")
         $mdLines.Add("|---:|---|---|---:|")
+        $slowSb = New-Object System.Text.StringBuilder
         $rank = 1
-        foreach ($item in $slowest) {
+        foreach ($item in $slowestList) {
             $dur = Format-DurationMs $item.DurationMs
-            Write-Host -NoNewline "    $rank. "
-            Write-Host -NoNewline $item.Badge -ForegroundColor $item.Color
-            Write-Host -NoNewline " $($item.DisplayName) "
-            Write-Host "($dur)" -ForegroundColor DarkGray
+            [void]$slowSb.AppendLine("    $rank. $($item.Badge) $($item.DisplayName) ($dur)")
             $mdLines.Add("| $rank | ``$($item.DisplayName)`` | $($item.Layer) | $dur |")
             $rank++
         }
+        Write-ReportBlock $slowSb.ToString().TrimEnd("`r", "`n") "Gray"
     }
 
-    Write-Host ""
-    Write-Host "===================================================================================="
+    Write-ReportLine ""
+    Write-ReportLine "===================================================================================="
     $summaryColor = if ($totalFailed -eq 0) { "Green" } else { "Red" }
-    Write-Host "  Summary: Passed: $totalPassed, Failed: $totalFailed, Skipped: $totalSkipped, Total: $totalTests | Suites: $totalSuites | Duration: $(Format-DurationMs $totalMs)" -ForegroundColor $summaryColor
+    Write-ReportLine "  Summary: Passed: $totalPassed, Failed: $totalFailed, Skipped: $totalSkipped, Total: $totalTests | Suites: $totalSuites | Duration: $(Format-DurationMs $totalMs)" $summaryColor
     if (-not $IsVerbose) {
-        Write-Host "  View: -GroupBy $NormalizedGroupBy (options: hybrid, layer, class, domain) | Run with -Details for per-test lines" -ForegroundColor DarkGray
+        Write-ReportLine "  View: -GroupBy $NormalizedGroupBy (options: hybrid, layer, class, domain) | Run with -Details for per-test lines" "DarkGray"
     }
     else {
-        Write-Host "  View: -GroupBy $NormalizedGroupBy -Details" -ForegroundColor DarkGray
+        Write-ReportLine "  View: -GroupBy $NormalizedGroupBy -Details" "DarkGray"
     }
-    Write-Host "===================================================================================="
+    Write-ReportLine "===================================================================================="
+    Flush-ReportBuffer
 
     $markdownContent = ($mdLines -join "`n") + "`n"
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
     if (-not [string]::IsNullOrWhiteSpace($MarkdownPath)) {
         $parent = Split-Path -Parent $MarkdownPath
         if (-not [string]::IsNullOrWhiteSpace($parent)) {
             New-Item -ItemType Directory -Force -Path $parent | Out-Null
         }
-        Set-Content -Path $MarkdownPath -Value $markdownContent -Encoding UTF8
+        [System.IO.File]::WriteAllText($MarkdownPath, $markdownContent, $utf8NoBom)
     }
     if (-not $NoStepSummary -and -not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
-        Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $markdownContent -Encoding UTF8
+        [System.IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, $markdownContent, $utf8NoBom)
     }
 
     if ($testExit -eq 0 -and $totalFailed -gt 0) {
@@ -520,7 +821,7 @@ try {
     exit $testExit
 }
 finally {
-    if ($null -ne $resultsDir -and (Test-Path $resultsDir)) {
+    if ($null -ne $resultsDir -and (Test-Path -LiteralPath $resultsDir)) {
         Remove-Item -Path $resultsDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
