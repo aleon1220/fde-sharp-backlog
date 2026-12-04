@@ -154,7 +154,7 @@ public sealed class ReleaseBinaryContractTests
                 output);
 
             Assert.Equal(0, exitCode);
-            Assert.Contains("prompts/as-is-v1-prompt.md (bundled in binary)", output.ToString());
+            Assert.Contains("prompts/ai-user-story-work-item-prompt.md (bundled in binary)", output.ToString());
         }
         finally
         {

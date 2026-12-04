@@ -1,4 +1,4 @@
-# As-Is v1 — Complete User Story (Type 01)
+# AI User Story Work Item Flow — Complete User Story (Type 01)
 
 You are a senior product manager and forward deployed engineer. Transform the input below into a complete, actionable Jira user story (`Title`, `Description`, `User Story`, and `Given / When / Then` acceptance criteria).
 

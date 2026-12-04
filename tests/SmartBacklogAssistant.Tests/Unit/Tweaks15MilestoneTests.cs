@@ -296,7 +296,7 @@ public sealed class Tweaks15MilestoneTests
     }
 
     [Fact]
-    public void AsIsV1Workflow_WithFixedTimeProvider_WritesExactTimestampedGoalArtifacts()
+    public void AiUserStoryWorkItemFlow_WithFixedTimeProvider_WritesExactTimestampedGoalArtifacts()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"sba-fixed-time-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
@@ -307,7 +307,7 @@ public sealed class Tweaks15MilestoneTests
             File.WriteAllText(promptFile, "# Prompt\n{{RAW_DATA}}");
 
             var fixedClock = new FixedClockProvider(new DateTimeOffset(2026, 12, 1, 9, 42, 0, TimeSpan.FromHours(-8)));
-            var workflow = new AsIsV1Workflow(
+            var workflow = new AiUserStoryWorkItemFlow(
                 new RawDataCollector(),
                 new PromptTemplateService(),
                 new AiModelOrchestrator(),

@@ -33,7 +33,7 @@ public sealed class CliMenuRunner
         Exit
     }
 
-    private readonly AsIsV1Workflow _workflow;
+    private readonly AiUserStoryWorkItemFlow _workflow;
     private readonly WorkspacePathService _workspaceService;
     private readonly RuntimeEnvironmentService _runtimeEnvService;
     private readonly GeminiSecretProvider _secretProvider;
@@ -65,7 +65,7 @@ public sealed class CliMenuRunner
     private string _lastSelectedAiProvidersKey = "1";
 
     public CliMenuRunner(
-        AsIsV1Workflow workflow,
+        AiUserStoryWorkItemFlow workflow,
         WorkspacePathService? workspaceService = null,
         RuntimeEnvironmentService? runtimeEnvService = null,
         GeminiSecretProvider? secretProvider = null,
@@ -2480,7 +2480,7 @@ public sealed class CliMenuRunner
                 return true;
             }
 
-            previousDraft = AsIsV1Workflow.FormatOutcomeContext(latestOutcome!, preservedWebFindings);
+            previousDraft = AiUserStoryWorkItemFlow.FormatOutcomeContext(latestOutcome!, preservedWebFindings);
             refinementFeedback = feedback.Trim();
             shouldRegenerate = true;
             return true;
@@ -2516,7 +2516,7 @@ public sealed class CliMenuRunner
 
             if (needsScenarioGeneration)
             {
-                previousDraft = AsIsV1Workflow.FormatOutcomeContext(latestOutcome!, preservedWebFindings);
+                previousDraft = AiUserStoryWorkItemFlow.FormatOutcomeContext(latestOutcome!, preservedWebFindings);
                 refinementFeedback = "Convert this draft into Type 01 format with a clear User Story and observable Given/When/Then scenarios while keeping the verified Title and Description.";
                 shouldRegenerate = true;
                 return true;
@@ -6496,8 +6496,8 @@ public sealed class CliMenuRunner
     {
         var resolvedType = tickets[0].BacklogType;
         _lastMarkdownDocuments = tickets.Select(t => t.FormattedMarkdown).ToArray();
-        _lastSupplementalUserStory = AsIsV1Workflow.ResolveSupplementalUserStory(outcome, resolvedType, combinedOutput);
-        _lastSupplementalDescription = AsIsV1Workflow.ResolveSupplementalDescription(outcome, resolvedType, combinedOutput);
+        _lastSupplementalUserStory = AiUserStoryWorkItemFlow.ResolveSupplementalUserStory(outcome, resolvedType, combinedOutput);
+        _lastSupplementalDescription = AiUserStoryWorkItemFlow.ResolveSupplementalDescription(outcome, resolvedType, combinedOutput);
     }
 
     private void RenderAndCacheWizardTickets(

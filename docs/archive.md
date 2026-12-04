@@ -1,6 +1,6 @@
 # Archive — Deprecated Functionality
 
-Historical reference for Smart Backlog Assistant features superseded by the **Tweaks 1.5** milestone (Issues #71–#81). Existing workflows and discovery inputs remain compatible; use the replacement features linked below for active development.
+Historical reference for Smart Backlog Assistant features superseded by the **Tweaks 1.5** milestone (Issues #71–#83). Existing workflows and discovery inputs remain compatible; use the replacement features linked below for active development.
 
 ---
 
@@ -104,6 +104,21 @@ Superseded by the TRX-derived **Grouped Test Summary** report ([Issue #81](https
 # Default concise grouped summary vs. grouped per-test breakdown:
 ./scripts/test.sh -c Release
 ./scripts/test.sh -c Release --group-by hybrid --verbose
+```
+
+---
+
+## Legacy `AsIsV1Workflow` & `prompts/as-is-v1-prompt.md` Naming
+
+Superseded by **`AiUserStoryWorkItemFlow`** ([`AiUserStoryWorkItemFlow.cs`](../src/SmartBacklogAssistant/Workflow/AiUserStoryWorkItemFlow.cs)) and [`prompts/ai-user-story-work-item-prompt.md`](../prompts/ai-user-story-work-item-prompt.md) ([Issue #82](https://github.com/aleon1220/fde-sharp-backlog/issues/82)).
+
+* **Legacy Identifiers:** Earlier milestones referred to the core workflow class as `AsIsV1Workflow`, its integration suite as `AsIsV1WorkflowTests`, and the default prompt template as `prompts/as-is-v1-prompt.md` (with `# As-Is v1` headers across `prompts/*.md`, `Containerfile`, and `k8s/smart-backlog-pod.yaml`).
+* **Current Replacement & Compatibility:** Code, containers, Kubernetes manifests, tests, and active docs now use **`AiUserStoryWorkItemFlow`** and **`prompts/ai-user-story-work-item-prompt.md`**, while [`PromptTemplateService`](../src/SmartBacklogAssistant/Services/PromptTemplateService.cs) preserves a silent backward-compatibility alias for `--prompt prompts/as-is-v1-prompt.md`.
+
+```bash
+# Preferred naming vs. supported legacy --prompt alias:
+backlog process samples/raw-notes.txt --prompt prompts/ai-user-story-work-item-prompt.md --dry-run --offline
+backlog process samples/raw-notes.txt --prompt prompts/as-is-v1-prompt.md --dry-run --offline
 ```
 
 ---

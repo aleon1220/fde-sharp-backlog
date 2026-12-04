@@ -5,20 +5,20 @@ using SmartBacklogAssistant.Workflow;
 
 namespace SmartBacklogAssistant.Tests.Integration;
 
-public sealed class AsIsV1WorkflowTests : IDisposable
+public sealed class AiUserStoryWorkItemFlowTests : IDisposable
 {
     private readonly string _tempDir;
     private readonly string _inputFilePath;
     private readonly string _promptFilePath;
     private readonly string _outputDir;
 
-    public AsIsV1WorkflowTests()
+    public AiUserStoryWorkItemFlowTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), $"sba-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempDir);
 
         _inputFilePath = Path.Combine(_tempDir, "raw-notes.txt");
-        _promptFilePath = Path.Combine(_tempDir, "as-is-v1-prompt.md");
+        _promptFilePath = Path.Combine(_tempDir, "ai-user-story-work-item-prompt.md");
         _outputDir = Path.Combine(_tempDir, "output");
 
         File.WriteAllText(_inputFilePath, """
@@ -31,7 +31,7 @@ public sealed class AsIsV1WorkflowTests : IDisposable
             """);
 
         File.WriteAllText(_promptFilePath, """
-            # As-Is v1 Prompt
+            # AI User Story Work Item Prompt
             Analyze the following raw notes:
             {{RAW_DATA}}
             """);
@@ -845,7 +845,7 @@ public sealed class AsIsV1WorkflowTests : IDisposable
         Assert.DoesNotContain(secret, consoleOutput);
     }
 
-    private static AsIsV1Workflow CreateWorkflow(
+    private static AiUserStoryWorkItemFlow CreateWorkflow(
         GeminiSecretProvider? secretProvider = null,
         GeminiApiClient? geminiApiClient = null,
         Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null,

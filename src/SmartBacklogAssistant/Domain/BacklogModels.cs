@@ -101,7 +101,7 @@ public sealed record RuntimeEnvironmentInfo(
     string KeyPortalUrl);
 
 /// <summary>
-/// Backlog routing decision in practical process as-is v1.
+/// Backlog routing decision in the AI User Story Work Item Flow.
 /// </summary>
 public enum BacklogType
 {

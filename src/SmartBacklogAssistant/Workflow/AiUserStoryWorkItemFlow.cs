@@ -45,10 +45,10 @@ public sealed record WorkflowOptions(
     string? PersistedOpenAiWireApi = null,
     string? PersistedXaiBaseUrl = null);
 
-public sealed class AsIsV1Workflow
+public sealed class AiUserStoryWorkItemFlow
 {
     private const string DefaultGoalExpandFallbackTemplate = """
-        # As-Is v1 — Creative Goal-to-Notes Expansion (Step 1)
+        # AI User Story Work Item Flow — Creative Goal-to-Notes Expansion (Step 1)
         Apply User Story creation principles (INVEST) and domain creativity to turn this Goal into structured discovery context, an enhanced title, a User Story, a checklist, and 3 intuitive Title & Description alternatives.
         {{RAW_DATA}}
         """;
@@ -68,11 +68,11 @@ public sealed class AsIsV1Workflow
     private readonly GeminiApiClient _geminiApiClient;
     private readonly AiProviderOrchestrator _providerOrchestrator;
     private readonly ILoggerFactory _loggerFactory;
-    private readonly ILogger<AsIsV1Workflow> _logger;
+    private readonly ILogger<AiUserStoryWorkItemFlow> _logger;
     private readonly SecretRedactor? _secretRedactor;
     private readonly TimeProvider _timeProvider;
 
-    public AsIsV1Workflow(
+    public AiUserStoryWorkItemFlow(
         RawDataCollector collector,
         PromptTemplateService promptService,
         AiModelOrchestrator orchestrator,
@@ -92,7 +92,7 @@ public sealed class AsIsV1Workflow
         _runtimeEnvService = runtimeEnvService ?? new RuntimeEnvironmentService();
         _secretProvider = secretProvider ?? new GeminiSecretProvider();
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
-        _logger = _loggerFactory.CreateLogger<AsIsV1Workflow>();
+        _logger = _loggerFactory.CreateLogger<AiUserStoryWorkItemFlow>();
         _secretRedactor = (_loggerFactory as StderrLoggerFactory)?.Redactor;
         _geminiApiClient = geminiApiClient ?? new GeminiApiClient(logger: _loggerFactory.CreateLogger<GeminiApiClient>());
         _providerOrchestrator = providerOrchestrator ?? new AiProviderOrchestrator(
@@ -720,7 +720,7 @@ public sealed class AsIsV1Workflow
         else
         {
             promptSourceName = "built-in-fallback";
-            renderedPrompt = _promptService.RenderPromptFromTemplate("# Practical Process As-Is v1\nAnalyze the following raw notes:\n{{RAW_DATA}}", rawData);
+            renderedPrompt = _promptService.RenderPromptFromTemplate("# AI User Story Work Item Flow\nAnalyze the following raw notes:\n{{RAW_DATA}}", rawData);
         }
 
         LogEvents.PromptRendered(_logger, promptSourceName, promptType.ToString(), renderedPrompt.Length);

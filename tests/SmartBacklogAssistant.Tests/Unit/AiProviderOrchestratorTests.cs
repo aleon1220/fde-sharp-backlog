@@ -215,7 +215,7 @@ public sealed class AiProviderOrchestratorTests
                     }
                     """);
 
-            var workflow = new AsIsV1Workflow(
+            var workflow = new AiUserStoryWorkItemFlow(
                 new RawDataCollector(),
                 new PromptTemplateService(),
                 new AiModelOrchestrator(),

@@ -17,9 +17,9 @@ public sealed class CliMenuRunnerTests : IDisposable
         _tempWorkspaceRoot = Path.Combine(Path.GetTempPath(), $"sba-menu-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempWorkspaceRoot);
 
-        _promptFilePath = Path.Combine(_tempWorkspaceRoot, "as-is-v1-prompt.md");
+        _promptFilePath = Path.Combine(_tempWorkspaceRoot, "ai-user-story-work-item-prompt.md");
         File.WriteAllText(_promptFilePath, """
-            # As-Is v1 Prompt
+            # AI User Story Work Item Prompt
             Analyze the following raw notes:
             {{RAW_DATA}}
             """);
@@ -1371,7 +1371,7 @@ public sealed class CliMenuRunnerTests : IDisposable
             loggerFactory: loggerFactory,
             openAiGatewayClient: openAiGatewayClient);
 
-        var workflow = new AsIsV1Workflow(
+        var workflow = new AiUserStoryWorkItemFlow(
             new RawDataCollector(loggerFactory?.CreateLogger<RawDataCollector>()),
             new PromptTemplateService(),
             orchestrator,

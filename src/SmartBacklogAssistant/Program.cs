@@ -251,7 +251,7 @@ public static class Program
             var promptService = new PromptTemplateService();
             var formatter = new JiraBacklogFormatter();
 
-            var workflow = new AsIsV1Workflow(
+            var workflow = new AiUserStoryWorkItemFlow(
                 collector,
                 promptService,
                 modelOrchestrator,
@@ -340,7 +340,7 @@ public static class Program
         var (subcommand, subcommandArg) = ParseSubcommand(args);
 
         var inputPath = GetArgValue(args, "--input", "-i") ?? "samples/raw-notes.txt";
-        var promptPath = GetArgValue(args, "--prompt", "-p") ?? "prompts/as-is-v1-prompt.md";
+        var promptPath = GetArgValue(args, "--prompt", "-p") ?? PromptTemplateService.DefaultPromptFilePath;
         var provider = GetArgValue(args, "--provider");
         var apiKey = GetArgValue(args, "--api-key");
         var backlogType = GetArgValue(args, "--type", "-t");

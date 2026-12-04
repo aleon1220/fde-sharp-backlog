@@ -207,7 +207,7 @@ DOMAIN_MAP = {
     "ClipboardServiceTests": "Interactive CLI & TUI",
     "ConsoleColorWriterTests": "Interactive CLI & TUI",
     "RuntimeEnvironmentServiceTests": "Interactive CLI & TUI",
-    "AsIsV1WorkflowTests": "Workflow & Formatting",
+    "AiUserStoryWorkItemFlowTests": "Workflow & Formatting",
     "DescriptionFormatterTests": "Workflow & Formatting",
     "GoalExpansionSynthesizerTests": "Workflow & Formatting",
     "JiraBacklogFormatterTests": "Workflow & Formatting",

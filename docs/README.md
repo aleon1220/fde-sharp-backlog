@@ -30,8 +30,8 @@ backlog draft "Verify Linux Dogfood Setup" -t 02 --preview --offline
 | Operations | [containers.md](operations/containers.md) | Rootless Linux Podman/OCI container build, volume mounts, and Kubernetes pod deployment |
 | Operations | [github-project.md](operations/github-project.md) | GitHub Project V2 schema, custom fields, saved views, bootstrap scripts, and automated PR lifecycle sync |
 | Project | [engineering-principles.md](project/engineering-principles.md) | Design philosophy, AI-First SDLC contract, Type01/Type02 output parity, and build/lockfile/security discipline |
-| Project | [BACKLOG.md](project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 9`) and prioritized backlog (`SBA-101`–`SBA-122`) |
+| Project | [BACKLOG.md](project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 9`) and prioritized backlog (`SBA-101`–`SBA-123`) |
 | Project | [PLAN.md](project/PLAN.md) | Problem definition, AI-First SDLC architecture, testing approach, and CLI/TUI standards |
-| Reference | [archive.md](archive.md) | Historical archive of deprecated Tweaks 1.5 functionality (legacy filenames, Gemini-only defaults, flat `[4/5 Review Decision]` menu, legacy REPL redraws, split Settings AI entries, and flat test output) |
+| Reference | [archive.md](archive.md) | Historical archive of deprecated Tweaks 1.5 functionality (legacy filenames, Gemini-only defaults, flat `[4/5 Review Decision]` menu, legacy REPL redraws, split Settings AI entries, flat test output, and `AsIsV1Workflow` naming) |
 
 See also: [Root README](../README.md) · [`LICENSES.md`](../assets/badges/LICENSES.md)
