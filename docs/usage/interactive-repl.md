@@ -48,13 +48,16 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
   * **`[8]` Select Log Level:** Configure `Trace`–`None` severity and `text`/`json` `stderr` formatting.
   * **`[0]` Back:** Return to the main menu (`b` / `back` works across all submenus; `q` / `quit` exits).
 
-## Simplified Outcome View & `[4/5 Review Decision]`
+## Simplified Outcome View, `[4/5 Review Decision]`, & `[5/5 Process Completion]`
 
 * **Simplified Outcome Table Header:** After drafting or previewing an item in the interactive REPL, the terminal renders a concise `Outcome (<stage/type>)` header and focused content rows (streamlining the legacy `"Smart Backlog Assistant — Markdown Outcome"` review header and extra stage chrome covered in [archive.md](../archive.md)).
-* **Primary `[4/5 Review Decision]` Options (`[1-3]`):**
-  * **`[1]` Copy full outcome from table (Simple Text):** Default action (`Enter`) that copies unformatted `Title / --- / Description` straight to clipboard.
-  * **`[2]` Select & Copy a field:** Opens the interactive field and format picker highlighting `Title (Clean)` alongside `User Story`, `Description`, `Acceptance Criteria`, Markdown, and Raw Text.
-  * **`[3]` More options:** Opens `[4/5 Review Decision — More Options]` containing `[A]` Accept & Save to `./out`, `[1-3]` Adopt Alternatives, `[M]` Copy Markdown, `[W]` Copy Raw Text table, `[V]` Outcome Verbosity, `[R]` Refine Title/Description, `[T]` Switch format (`Type01`/`Type02`/`Both`), `[P]` Preview only, `[C]` Cancel, and `[0]` Back (replacing the legacy flat `[4/5 Review Decision]` menu in [archive.md](../archive.md) while keeping direct letter shortcuts working).
+* **Primary `[4/5 Review Decision]` Options (`[1-4]`):**
+  * **`[1]` Copy full outcome from table (Simple Text):** Initial default (`Enter`) that copies unformatted `Title / --- / Description` straight to clipboard, then advances focus (`❯`) to `[4]` (`recommended next`) so pressing `Enter` flows directly into Step 5.
+  * **`[2]` Select & Copy a field:** Opens the interactive field and format picker highlighting `Title (Clean)` alongside `User Story`, `Description`, `Acceptance Criteria`, Markdown, and Raw Text, then advances focus to `[4]` on return.
+  * **`[3]` More options:** Opens `[4/5 Review Decision — More Options]` containing `[A]` Accept & Save to `./out`, `[1-3]` Adopt Alternatives, `[M]` Copy Markdown, `[W]` Copy Raw Text table, `[V]` Outcome Verbosity, `[R]` Refine Title/Description, `[T]` Switch format (`Type01`/`Type02`/`Both`), `[P]` Preview only, `[C]` Cancel, `[N]` Next: Complete & Save (Step 5/5), and `[0]` Back (replacing the legacy flat `[4/5 Review Decision]` menu in [archive.md](../archive.md) while keeping direct letter shortcuts working).
+  * **`[4]` Next: Complete & Save (Step 5/5):** Explicitly advances to `[5/5 Process Completion]` (also reachable via `[N]` inside `[3] More options`).
+* **Final `[5/5 Process Completion]` Summary & Actions (`[1-3, 0]`):**
+  * Displays the final framed card (`Outcome` title, `Format`, `Verbosity`, `Clipboard` copied status, `Output Dir`, and `JSON Export`) with `[1]` Accept, Save & Finish (`default`), `[2]` Complete Preview Only (No Files Written), `[3]` Copy Simple Text & Save, and `[0]` Back to `[4/5 Review Decision]`.
 * **Responsive Differential Rendering & Offline `/models`:** Interactive selection uses single-write frame batching, differential keystroke updates (with `Left`/`Right`/`Home`/`End`/`Delete`/`Ctrl+U`/`Ctrl+K` inline editing), and non-blocking curated `/models` output when `--offline` is active or API keys are unset.
 
 ## `/slash` Commands & `@filename` Context Mentions

@@ -1889,6 +1889,7 @@ public sealed class CliMenuRunner
 
             var lastDecisionKey = "1";
             var lastMoreOptionKey = "A";
+            var hasCopiedOutcome = false;
             var regenerateDraft = false;
             while (!regenerateDraft)
             {
@@ -1900,7 +1901,7 @@ public sealed class CliMenuRunner
                         "1",
                         "Copy full outcome from table (Simple Text)",
                         Description: "No format: Title / --- / Description",
-                        IsSelectedValue: true),
+                        IsSelectedValue: !hasCopiedOutcome),
                     new(
                         "2",
                         "Select & Copy a field",
@@ -1908,7 +1909,15 @@ public sealed class CliMenuRunner
                     new(
                         "3",
                         "More options",
-                        Description: $"Save to '{sessionOptions.OutputDirectory}', alternatives, refine, verbosity, markdown/raw")
+                        Description: "Alternatives, refine, verbosity, format, markdown/raw, save"),
+                    new(
+                        "4",
+                        "Next: Complete & Save (Step 5/5)",
+                        BadgeText: hasCopiedOutcome ? "recommended next" : null,
+                        BadgeForeground: hasCopiedOutcome ? ConsoleColor.Black : null,
+                        BadgeBackground: hasCopiedOutcome ? ConsoleColor.Cyan : null,
+                        Description: $"Go to [5/5 Process Completion] to save to '{sessionOptions.OutputDirectory}' or finish preview-only",
+                        IsSelectedValue: hasCopiedOutcome)
                 };
 
                 var initialDecisionIndex = InteractiveSelector.FindOptionIndexByKey(
@@ -1919,7 +1928,7 @@ public sealed class CliMenuRunner
                 var action = InteractiveSelector.SelectMenuOptionWithHighlight(
                     decisionOptions,
                     initialDecisionIndex,
-                    "Choose action (1-3, ↑/↓, b=back, q=quit) [1]: ",
+                    $"Choose action (1-4, ↑/↓, b=back, q=quit) [{lastDecisionKey}]: ",
                     input,
                     color);
                 if (action is null)
@@ -1933,9 +1942,12 @@ public sealed class CliMenuRunner
                     return MenuState.Exit;
                 }
 
-                if (normalizedAction is "" or "1" or "n" or "simple" or "noformat" or "no-format")
+                var effectiveAction = string.IsNullOrEmpty(normalizedAction)
+                    ? lastDecisionKey
+                    : normalizedAction;
+
+                if (effectiveAction is "1" or "n" or "simple" or "noformat" or "no-format")
                 {
-                    lastDecisionKey = "1";
                     CacheWizardTickets(latestOutcome!, latestTickets!, combinedOutput);
                     MarkdownOutcomeRenderer.CopySimpleUnformattedToClipboard(
                         _clipboardService,
@@ -1943,12 +1955,13 @@ public sealed class CliMenuRunner
                         _lastSupplementalUserStory,
                         _lastSupplementalDescription,
                         color);
+                    hasCopiedOutcome = true;
+                    lastDecisionKey = "4";
                     continue;
                 }
 
-                if (normalizedAction is "2" or "s" or "select" or "field" or "fields")
+                if (effectiveAction is "2" or "s" or "select" or "field" or "fields")
                 {
-                    lastDecisionKey = "2";
                     CacheWizardTickets(latestOutcome!, latestTickets!, combinedOutput);
                     var selectResult = PromptCopyFormatLoop(
                         input,
@@ -1962,12 +1975,37 @@ public sealed class CliMenuRunner
                         return MenuState.Exit;
                     }
 
+                    hasCopiedOutcome = true;
+                    lastDecisionKey = "4";
                     continue;
                 }
 
-                if (normalizedAction is "3" or "o" or "more" or "options")
+                if (effectiveAction is "4" or "5" or "next" or "step5" or "done" or "finish" or "complete")
                 {
-                    lastDecisionKey = "3";
+                    lastDecisionKey = "4";
+                    var step5Result = ShowProcessCompletionStep(
+                        combinedOutput,
+                        verbosity,
+                        hasCopiedOutcome,
+                        latestOutcome!,
+                        latestTickets!,
+                        ref sessionOptions,
+                        currentSettings,
+                        input,
+                        output,
+                        color,
+                        returnState);
+                    if (step5Result.HasValue)
+                    {
+                        return step5Result.Value;
+                    }
+
+                    continue;
+                }
+
+                if (effectiveAction is "3" or "o" or "more" or "options")
+                {
+                    lastDecisionKey = hasCopiedOutcome ? "4" : "3";
                     while (true)
                     {
                         color.WriteLine();
@@ -1997,6 +2035,7 @@ public sealed class CliMenuRunner
                         moreOptions.Add(new("T", "Switch format (Type01 / Type02 / Both)", combinedOutput ? "Both" : backlogType, valBadgeFg, valBadgeBg, IsSelectedValue: true));
                         moreOptions.Add(new("P", "Preview only", null, null, null, "Finish without writing files"));
                         moreOptions.Add(new("C", "Cancel / Discard draft"));
+                        moreOptions.Add(new("N", "Next: Complete & Save (Step 5/5)", "Step 5/5", ConsoleColor.Black, ConsoleColor.Cyan, "Proceed to [5/5 Process Completion] summary & finalize"));
                         moreOptions.Add(new("0", "Back to [4/5 Review Decision]"));
 
                         var initialMoreIndex = InteractiveSelector.FindOptionIndexByKey(
@@ -2004,8 +2043,8 @@ public sealed class CliMenuRunner
                             lastMoreOptionKey,
                             fallbackIndex: 0);
                         var morePrompt = hasAlternatives
-                            ? $"More options (A, 1-{latestOutcome!.Alternatives!.Count}, M/W/V/R/T/P/C, 0=back, ↑/↓) [A]: "
-                            : "More options (A/M/W/V/R/T/P/C, 0=back, ↑/↓) [A]: ";
+                            ? $"More options (A, 1-{latestOutcome!.Alternatives!.Count}, M/W/V/R/T/P/C/N, 0=back, ↑/↓) [A]: "
+                            : "More options (A/M/W/V/R/T/P/C/N, 0=back, ↑/↓) [A]: ";
 
                         var moreAction = InteractiveSelector.SelectMenuOptionWithHighlight(
                             moreOptions,
@@ -2029,6 +2068,28 @@ public sealed class CliMenuRunner
                             break;
                         }
 
+                        if (normalizedMore is "n" or "next" or "step5" or "done" or "finish" or "complete")
+                        {
+                            var moreStep5Result = ShowProcessCompletionStep(
+                                combinedOutput,
+                                verbosity,
+                                hasCopiedOutcome,
+                                latestOutcome!,
+                                latestTickets!,
+                                ref sessionOptions,
+                                currentSettings,
+                                input,
+                                output,
+                                color,
+                                returnState);
+                            if (moreStep5Result.HasValue)
+                            {
+                                return moreStep5Result.Value;
+                            }
+
+                            break;
+                        }
+
                         if (int.TryParse(normalizedMore, out var altChoice) &&
                             latestOutcome?.Alternatives is { Count: > 0 } availableAlternatives &&
                             altChoice >= 1 &&
@@ -2042,6 +2103,11 @@ public sealed class CliMenuRunner
                             color.WriteSuccess($"  ✓ Adopted Alternative #{altChoice} ({chosenAlt.Angle}): '{chosenAlt.Title}'");
                             RenderAndCacheWizardTickets(latestOutcome, latestTickets, combinedOutput, color, verbosity == OutcomeVerbosity.Detailed);
                             continue;
+                        }
+
+                        if (normalizedMore is "m" or "md" or "markdown" or "w" or "raw" or "text")
+                        {
+                            hasCopiedOutcome = true;
                         }
 
                         var handledMore = HandleSecondaryReviewAction(
@@ -2080,7 +2146,7 @@ public sealed class CliMenuRunner
 
                         if (!handledMore)
                         {
-                            color.WriteWarning($"  [!] Unknown option '{moreAction.Trim()}'. Choose A, 1-3, M, W, V, R, T, P, C, or 0.");
+                            color.WriteWarning($"  [!] Unknown option '{moreAction.Trim()}'. Choose A, 1-3, M, W, V, R, T, P, C, N, or 0.");
                         }
                     }
 
@@ -2129,10 +2195,164 @@ public sealed class CliMenuRunner
 
                 if (!handledDirect)
                 {
-                    color.WriteWarning($"  [!] Unknown decision '{action.Trim()}'. Choose 1-3, b=back, or q=quit.");
+                    color.WriteWarning($"  [!] Unknown decision '{action.Trim()}'. Choose 1-4, b=back, or q=quit.");
                 }
             }
         }
+    }
+
+    private MenuState? ShowProcessCompletionStep(
+        bool combinedOutput,
+        OutcomeVerbosity verbosity,
+        bool hasCopiedOutcome,
+        ProcessedOutcome latestOutcome,
+        IReadOnlyList<JiraBacklogTicket> latestTickets,
+        ref WorkflowOptions sessionOptions,
+        CliSettings currentSettings,
+        TextReader input,
+        TextWriter output,
+        ConsoleColorWriter color,
+        MenuState returnState)
+    {
+        const string lastStep5Key = "1";
+        while (true)
+        {
+            var formatDisplay = combinedOutput ? "Type01 + Type02 (Both)" : latestTickets[0].BacklogType.ToString();
+            var outputTarget = string.IsNullOrWhiteSpace(sessionOptions.OutputDirectory)
+                ? "(none)"
+                : sessionOptions.OutputDirectory;
+            var clipboardBadge = hasCopiedOutcome ? "copied in Step 4" : "not yet copied";
+
+            color.WriteLine();
+            color.WriteEmphasizedSection(
+                "[5/5 Process Completion]",
+                () =>
+                {
+                    color.WriteMuted($"  Outcome    : {latestTickets[0].Title}");
+                    color.WriteMuted($"  Format     : {formatDisplay} │ Verbosity: {DescriptionFormatter.FormatVerbosityLabel(verbosity)} │ Clipboard: {clipboardBadge}");
+                    color.WriteMuted($"  Output Dir : {outputTarget} │ JSON Export: {(currentSettings.JsonFileOut ? "ON (.md + .json)" : "OFF (.md only)")}");
+                });
+            color.WriteLine();
+
+            var step5Options = new List<HighlightedMenuOption>
+            {
+                new(
+                    "1",
+                    $"Accept, Save & Finish ('{outputTarget}')",
+                    "default",
+                    ConsoleColor.Black,
+                    ConsoleColor.Green,
+                    $"Write .md{(currentSettings.JsonFileOut ? " + .json" : "")} artifact(s) to '{outputTarget}' and complete",
+                    IsSelectedValue: true),
+                new(
+                    "2",
+                    "Complete Preview Only (No Files Written)",
+                    null,
+                    null,
+                    null,
+                    "Keep outcome in session memory for Quick Copy / Preview without saving files"),
+                new(
+                    "3",
+                    "Copy Simple Text & Save",
+                    null,
+                    null,
+                    null,
+                    "Copy unformatted Title / --- / Description to clipboard, save files, and complete"),
+                new(
+                    "0",
+                    "Back to [4/5 Review Decision]",
+                    null,
+                    null,
+                    null,
+                    "Return to Step 4 to copy, adopt alternatives, change verbosity, or refine")
+            };
+
+            var initialIdx = InteractiveSelector.FindOptionIndexByKey(step5Options, lastStep5Key, fallbackIndex: 0);
+            var step5Choice = InteractiveSelector.SelectMenuOptionWithHighlight(
+                step5Options,
+                initialIdx,
+                "Finalize Step 5 (1-3, ↑/↓, 0/b=back to Step 4, q=quit) [1]: ",
+                input,
+                color);
+            if (step5Choice is null)
+            {
+                return MenuState.Exit;
+            }
+
+            var normalized = step5Choice.Trim().ToLowerInvariant();
+            if (normalized is "q" or "quit" or "/exit" or "/quit")
+            {
+                return MenuState.Exit;
+            }
+
+            if (normalized is "0" or "b" or "back" or "/back")
+            {
+                return null;
+            }
+
+            if (normalized is "" or "1" or "a" or "accept" or "save" or "finish" or "done")
+            {
+                CompleteAndPersistDraft(latestTickets, combinedOutput, ref sessionOptions, currentSettings, output, color);
+                return returnState;
+            }
+
+            if (normalized is "2" or "p" or "preview")
+            {
+                CacheWizardTickets(latestOutcome, latestTickets, combinedOutput);
+                CompletePreviewOnlyDraft(latestTickets, combinedOutput, color);
+                return returnState;
+            }
+
+            if (normalized is "3" or "c" or "copy")
+            {
+                CacheWizardTickets(latestOutcome, latestTickets, combinedOutput);
+                MarkdownOutcomeRenderer.CopySimpleUnformattedToClipboard(
+                    _clipboardService,
+                    _lastMarkdownDocuments,
+                    _lastSupplementalUserStory,
+                    _lastSupplementalDescription,
+                    color);
+                CompleteAndPersistDraft(latestTickets, combinedOutput, ref sessionOptions, currentSettings, output, color);
+                return returnState;
+            }
+
+            color.WriteWarning($"  [!] Unknown Step 5 option '{step5Choice.Trim()}'. Choose 1-3, 0/b=back to Step 4, or q=quit.");
+        }
+    }
+
+    private void CompleteAndPersistDraft(
+        IReadOnlyList<JiraBacklogTicket> latestTickets,
+        bool combinedOutput,
+        ref WorkflowOptions sessionOptions,
+        CliSettings currentSettings,
+        TextWriter output,
+        ConsoleColorWriter color)
+    {
+        if (!string.IsNullOrWhiteSpace(sessionOptions.OutputDirectory))
+        {
+            var savedPaths = _workflow.PersistTickets(
+                latestTickets,
+                sessionOptions.OutputDirectory,
+                currentSettings.JsonFileOut,
+                output,
+                sessionOptions.CliTheme);
+            if (savedPaths.Count > 0)
+            {
+                _lastMarkdownDocuments = savedPaths.Select(File.ReadAllText).ToArray();
+            }
+        }
+
+        var savedSummary = combinedOutput ? "Type01 and Type02 items" : $"{latestTickets[0].BacklogType} item";
+        color.WriteSuccess($"[✓] Ready-to-add {savedSummary} '{latestTickets[0].Title}' saved to '{sessionOptions.OutputDirectory}'.");
+    }
+
+    private static void CompletePreviewOnlyDraft(
+        IReadOnlyList<JiraBacklogTicket> latestTickets,
+        bool combinedOutput,
+        ConsoleColorWriter color)
+    {
+        var previewSummary = combinedOutput ? "Type01 and Type02 items" : $"{latestTickets[0].BacklogType} item";
+        color.WriteSuccess($"[Preview] {previewSummary} '{latestTickets[0].Title}' generated. No files written.");
     }
 
     private bool HandleSecondaryReviewAction(
@@ -2224,30 +2444,14 @@ public sealed class CliMenuRunner
 
         if ((allowEmptyAccept && normalizedAction == "") || normalizedAction is "a" or "accept" or "save")
         {
-            if (!string.IsNullOrWhiteSpace(sessionOptions.OutputDirectory))
-            {
-                var savedPaths = _workflow.PersistTickets(
-                    latestTickets!,
-                    sessionOptions.OutputDirectory,
-                    currentSettings.JsonFileOut,
-                    output,
-                    sessionOptions.CliTheme);
-                if (savedPaths.Count > 0)
-                {
-                    _lastMarkdownDocuments = savedPaths.Select(File.ReadAllText).ToArray();
-                }
-            }
-
-            var savedSummary = combinedOutput ? "Type01 and Type02 items" : $"{latestTickets![0].BacklogType} item";
-            color.WriteSuccess($"[✓] Ready-to-add {savedSummary} '{latestTickets![0].Title}' saved to '{sessionOptions.OutputDirectory}'.");
+            CompleteAndPersistDraft(latestTickets!, combinedOutput, ref sessionOptions, currentSettings, output, color);
             completedState = returnState;
             return true;
         }
 
         if (normalizedAction is "p" or "preview")
         {
-            var previewSummary = combinedOutput ? "Type01 and Type02 items" : $"{latestTickets![0].BacklogType} item";
-            color.WriteSuccess($"[Preview] {previewSummary} '{latestTickets![0].Title}' generated. No files written.");
+            CompletePreviewOnlyDraft(latestTickets!, combinedOutput, color);
             completedState = returnState;
             return true;
         }

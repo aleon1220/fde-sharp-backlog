@@ -646,6 +646,8 @@ public sealed class CliMenuRunnerTests : IDisposable
         using var input = new StringReader(
             "1\n1\n2\nDraft to Cancel\nInitial details\n" +
             "c\n" +
+            "1\n2\nStep 5 Preview Only\n\n" +
+            "4\n2\n" +
             "0\n" +
             "/draft \"Slash Draft With Details\" -t 02 -d \"Verify release date & reviewer rules\" --preview\n" +
             "/exit\n");
@@ -662,6 +664,8 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Empty(Directory.GetFiles(dirs.OutputDirectory));
         var consoleText = output.ToString();
         Assert.Contains("Draft cancelled. No files written.", consoleText);
+        Assert.Contains("[5/5 Process Completion]", consoleText);
+        Assert.Contains("[Preview] Type02 item 'Step 5 Preview Only' generated. No files written.", consoleText);
         Assert.Contains("Verify release date & reviewer rules", consoleText);
         Assert.Contains("[Preview] Type02 item 'Slash Draft With Details' generated. No files written.", consoleText);
     }
@@ -991,11 +995,10 @@ public sealed class CliMenuRunnerTests : IDisposable
         var clipboard = new FakeClipboardService();
         var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
 
-        // 3 (Preview) -> Enter (#1) -> 4 (Simple Copy) -> e (Promote to Orchestrator Review) -> v -> 1 (Minimalistic) -> n (Simple Copy) -> a (Save) -> 0 (Exit)
+        // 3 (Preview) -> Enter (#1) -> 4 (Simple Copy) -> e (Promote to Orchestrator Review) -> v -> 1 (Minimalistic) -> 4 (Step 5/5) -> 3 (Copy Simple Text & Save) -> 0 (Exit)
         using var input = new StringReader(
-            "3\n\n4\ne\nv\n1\nn\na\n0\n");
+            "3\n\n4\ne\nv\n1\n4\n3\n0\n");
         using var output = new StringWriter();
-
         var options = new WorkflowOptions(
             InputFilePath: dirs.InputDirectory,
             PromptFilePath: _promptFilePath,
@@ -1008,6 +1011,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         var text = output.ToString();
         Assert.Contains("=== Preview Workspace & Outcomes ===", text);
         Assert.Contains("[4/5 Review Decision]", text);
+        Assert.Contains("[5/5 Process Completion]", text);
         Assert.Equal(2, clipboard.CopiedPayloads.Count);
         Assert.StartsWith("Release Check\n---\n", clipboard.CopiedPayloads[0]);
         Assert.StartsWith("Release Check\n---\n", clipboard.CopiedPayloads[1]);
@@ -1721,17 +1725,21 @@ public sealed class CliMenuRunnerTests : IDisposable
         var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
 
         // [1] Orchestrator -> [1] Draft -> [2] Type02 -> goal -> skip details
-        // -> [1] Copy full outcome (Simple Text) -> [2] Select & Copy field -> title -> [0] back to Review Decision
-        // -> [3] More options -> [0] back to Review Decision -> [3] More options -> [A] Accept & Save -> [0] -> [0] Exit
+        // -> [1] Copy full outcome (advances focus to [4] Next: Step 5/5)
+        // -> Enter (transitions via highlighted [4] to [5/5 Process Completion]) -> [0] Back to [4/5]
+        // -> [2] Select & Copy field -> title -> [0] back to Review Decision
+        // -> [3] More options -> [0] back to Review Decision -> [3] More options -> [N] Step 5/5 -> [1] Accept, Save & Finish -> [0] -> [0] Exit
         using var input = new StringReader(
             "1\n1\n" +
             "2\n" +
             "Streamline Post Outcome UX\n" +
             "\n" +
             "1\n" +
+            "\n" +
+            "0\n" +
             "2\ntitle\n0\n" +
             "3\n0\n" +
-            "3\na\n" +
+            "3\nn\n1\n" +
             "0\n0\n");
         using var output = new StringWriter();
         var options = new WorkflowOptions(
@@ -1751,8 +1759,15 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("❯ [1] Copy full outcome from table (Simple Text)", text);
         Assert.Contains("[2] Select & Copy a field", text);
         Assert.Contains("[3] More options", text);
+        Assert.Contains("❯ [4] Next: Complete & Save (Step 5/5)", text);
+        Assert.Contains("[recommended next]", text);
+        Assert.Contains("[5/5 Process Completion]", text);
+        Assert.Contains("Clipboard: copied in Step 4", text);
+        Assert.Contains("❯ [1] Accept, Save & Finish", text);
         Assert.Contains("Select & Copy a Field or Output Format:", text);
         Assert.Contains("[4/5 Review Decision — More Options]", text);
+        Assert.Contains("[N] Next: Complete & Save (Step 5/5)", text);
+        Assert.Contains("Ready-to-add Type02 item 'Streamline Post Outcome UX' saved to", text);
         Assert.Equal(2, clipboard.CopiedPayloads.Count);
         Assert.StartsWith("Streamline Post Outcome UX\n---\n", clipboard.CopiedPayloads[0]);
         Assert.Equal("Streamline Post Outcome UX", clipboard.CopiedPayloads[1]);

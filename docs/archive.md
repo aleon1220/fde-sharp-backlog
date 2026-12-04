@@ -1,6 +1,6 @@
 # Archive — Deprecated Functionality
 
-Historical reference for Smart Backlog Assistant features superseded by the **Tweaks 1.5** milestone (Issues #71–#79). Existing workflows and discovery inputs remain compatible; use the replacement features linked below for active development.
+Historical reference for Smart Backlog Assistant features superseded by the **Tweaks 1.5** milestone (Issues #71–#80). Existing workflows and discovery inputs remain compatible; use the replacement features linked below for active development.
 
 ---
 
@@ -49,16 +49,16 @@ backlog status
 
 ## Legacy Flat `[4/5 Review Decision]` Menu & Verbose REPL Outcome Header
 
-Superseded by the simplified `Outcome (<stage/type>)` interactive table header and 3-option `[4/5 Review Decision]` flow with **More options** sub-menu (Issue #77) documented in [interactive-repl.md](usage/interactive-repl.md).
+Superseded by the simplified `Outcome (<stage/type>)` interactive table header, `[4/5 Review Decision]` (`[1-4]`, Issue #77 + #80), and `[5/5 Process Completion]` (`[1-3, 0]`, Issue #80) documented in [interactive-repl.md](usage/interactive-repl.md).
 
-* **Legacy Flat 10+ Option `[4/5 Review Decision]` List:** Earlier wizard builds listed `[1-3]` alternatives, `[A]` Accept & Save, `[N]` Copy Simple Text, `[M]` Copy Markdown, `[W]` Copy Raw Text, `[S]` Select & Copy field, `[V]` Verbosity, `[R]` Refine, `[T]` Switch format, `[P]` Preview only, and `[C]` Cancel in one flat list.
+* **Legacy Flat 10+ Option `[4/5 Review Decision]` List & Step 4 Dead-End:** Earlier wizard builds listed `[1-3]` alternatives, `[A]` Accept & Save, `[N]` Copy Simple Text, `[M]` Copy Markdown, `[W]` Copy Raw Text, `[S]` Select & Copy field, `[V]` Verbosity, `[R]` Refine, `[T]` Switch format, `[P]` Preview only, and `[C]` Cancel in one flat list, and Issue #77's initial 3-option Step 4 hid saving/completion inside `[3] More options` without an explicit `[5/5 Process Completion]` screen.
 * **Legacy Interactive Table Chrome:** Earlier REPL previews always printed `"Smart Backlog Assistant — Markdown Outcome"`, the provider badge subtitle, `"Section | Markdown Content"`, an extra `Stage / Type` row, and a premature `[Preview / Dry Run]` footer right before `[4/5 Review Decision]`.
-* **Current Replacement:** `[4/5 Review Decision]` highlights `[1]` Copy full outcome from table (Simple Text), `[2]` Select & Copy a field, and `[3]` More options (housing Save, Alternatives, Markdown/Raw copy, Verbosity, Refine, Format Switch, Preview only, and Cancel while preserving direct power-user letter shortcuts).
+* **Current Replacement:** `[4/5 Review Decision]` highlights `[1]` Copy full outcome from table (Simple Text), `[2]` Select & Copy a field, `[3]` More options (also housing `[N]` Next: Step 5/5 and power-user shortcuts `[A/1-3/M/W/V/R/T/P/C]`), and `[4]` Next: Complete & Save (Step 5/5) — auto-focused (`recommended next`) after copying — transitioning cleanly to the framed `[5/5 Process Completion]` card (`[1]` Accept, Save & Finish default, `[2]` Complete Preview Only, `[3]` Copy Simple Text & Save, `[0]` Back to `[4/5]`).
 
 ```bash
-# Interactive REPL: simplified outcome + streamlined [4/5 Review Decision]
+# Interactive REPL: simplified outcome + [4/5 Review Decision] -> [5/5 Process Completion]
 backlog menu --offline
-# Inside REPL: [1] Orchestrator -> [1] Draft -> review simplified Outcome -> [1]/[2]/[3]
+# Inside REPL: [1] Orchestrator -> [1] Draft -> [1] Copy -> Enter ([4] Step 5/5) -> [1] Accept, Save & Finish
 ```
 
 ---
