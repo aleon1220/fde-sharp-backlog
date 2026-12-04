@@ -34,9 +34,9 @@ How `SmartBacklogAssistant` is built. Read before opening a PR.
 ```bash
 dotnet restore SmartBacklogAssistant.slnx --locked-mode
 dotnet build SmartBacklogAssistant.slnx -c Release -p:TreatWarningsAsErrors=true
-dotnet test SmartBacklogAssistant.slnx -c Release
+./scripts/test.sh -c Release   # or .\scripts\test.ps1 -Configuration Release on Windows (wraps dotnet test with grouped summary)
 ```
 
-* **Secrets:** Never write API keys or tokens to `settings.json`, `stdout`, or unredacted `stderr`. Route secrets through [`GeminiSecretProvider`](../../src/SmartBacklogAssistant/Services/GeminiSecretProvider.cs), [`SessionEnvironmentStore`](../../src/SmartBacklogAssistant/Services/SessionEnvironmentStore.cs), [`ApiKeyManagementService`](../../src/SmartBacklogAssistant/Services/ApiKeyManagementService.cs), and [`SecretRedactor`](../../src/SmartBacklogAssistant/Services/SecretRedactor.cs).
+* **Secrets:** Never write API keys or tokens to `settings.json` (excluded from git via `.gitignore` and validated by [`schemas/settings.schema.json`](../../schemas/settings.schema.json)), `stdout`, or unredacted `stderr`. Route secrets through [`GeminiSecretProvider`](../../src/SmartBacklogAssistant/Services/GeminiSecretProvider.cs), [`SessionEnvironmentStore`](../../src/SmartBacklogAssistant/Services/SessionEnvironmentStore.cs), [`LinuxUserMemoryKeyStore`](../../src/SmartBacklogAssistant/Services/LinuxUserMemoryKeyStore.cs), [`ApiKeyManagementService`](../../src/SmartBacklogAssistant/Services/ApiKeyManagementService.cs), and [`SecretRedactor`](../../src/SmartBacklogAssistant/Services/SecretRedactor.cs).
 
 See also: [logging-and-secrets.md](../configuration/logging-and-secrets.md) · [build-from-source.md](../getting-started/build-from-source.md) · [BACKLOG.md](BACKLOG.md) · [PLAN.md](PLAN.md)

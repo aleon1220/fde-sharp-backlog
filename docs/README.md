@@ -2,8 +2,9 @@
 
 Reference guides, configuration references, operational runbooks, and project architecture for `SmartBacklogAssistant`.
 
-## Quick Navigation for Linux Dogfood Testing
+## Quick Start & Linux Dogfood Testing
 
+* **Run from Source (.NET 10 SDK):** `dotnet run --project src/SmartBacklogAssistant` (see [build-from-source.md](getting-started/build-from-source.md) and run `./scripts/test.sh` / `.\scripts\test.ps1` for grouped test summaries).
 * **1. Install & Configure Workspace:** Start with [install-binary.md](getting-started/install-binary.md) (or [build-from-source.md](getting-started/build-from-source.md)) and set `export SBA_WORKSPACE_ROOT="$HOME/workspace"` per [workspace.md](configuration/workspace.md).
 * **2. Configure Providers & Keys:** Review [providers.md](configuration/providers.md) and [logging-and-secrets.md](configuration/logging-and-secrets.md) to set masked API keys (`backlog keys`) or run `--offline`.
 * **3. Run Headless CLI & Interactive REPL:** Follow copy-pasteable `bash` workflows in [cli.md](usage/cli.md) and [interactive-repl.md](usage/interactive-repl.md).
@@ -30,7 +31,7 @@ backlog draft "Verify Linux Dogfood Setup" -t 02 --preview --offline
 | Operations | [containers.md](operations/containers.md) | Rootless Linux Podman/OCI container build, volume mounts, and Kubernetes pod deployment |
 | Operations | [github-project.md](operations/github-project.md) | GitHub Project V2 schema, custom fields, saved views, bootstrap scripts, and automated PR lifecycle sync |
 | Project | [engineering-principles.md](project/engineering-principles.md) | Design philosophy, AI-First SDLC contract, Type01/Type02 output parity, and build/lockfile/security discipline |
-| Project | [BACKLOG.md](project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 9`) and prioritized backlog (`SBA-101`–`SBA-124`) |
+| Project | [BACKLOG.md](project/BACKLOG.md) | Runtime findings (`Finding 1`–`Finding 9`) and prioritized backlog (`SBA-101`–`SBA-127`) |
 | Project | [PLAN.md](project/PLAN.md) | Problem definition, AI-First SDLC architecture, testing approach, and CLI/TUI standards |
 | Reference | [archive.md](archive.md) | Historical archive of deprecated Tweaks 1.5 functionality (legacy filenames, Gemini-only defaults, flat `[4/5 Review Decision]` menu, legacy REPL redraws, split Settings AI entries, flat test output, `AsIsV1Workflow` naming, and export-only Linux key handling) |
 

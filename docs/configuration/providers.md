@@ -1,4 +1,4 @@
-# Multi-Provider AI Orchestration (`Gemini` & `Microsoft.Copilot.SDK`)
+# Multi-Provider AI Orchestration
 
 Configure, authenticate, discover models for, and verify all supported AI providers under strict Zero Hallucination and Type `01`/`02` formatting rules.
 

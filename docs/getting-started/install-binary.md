@@ -2,7 +2,7 @@
 
 Download, verify, and run pre-built self-contained single-file binaries for `SmartBacklogAssistant` without installing the `.NET SDK` or cloning the repository.
 
-## Install & Run from Tested GitHub Binary
+## Overview
 
 * **CI-Verified Single-File Releases:** Pre-built, self-contained binaries are published by [`.github/workflows/release-binaries.yml`](../../.github/workflows/release-binaries.yml) for `linux-x64`, `win-x64`, and `osx-arm64` **only after** hardened NuGet restores, Release `-warnaserror` builds, unit/integration tests, and out-of-repo standalone binary smoke checks pass green.
 * **Zero External Repo Dependencies:** Built-in `prompts/*.md` templates are embedded inside the executable (`(bundled in binary)`), so no `.NET SDK` or git checkout is required.
@@ -117,7 +117,7 @@ backlog draft "Verify Linux Dogfood Checklist" --type 02 --offline --non-interac
 backlog preview latest --copy simple
 backlog preview --select --copy title 2>/dev/null
 
-# 5. Inspect API key readiness table (available in v1.1.3+ and local './scripts/package-release.sh' builds)
+# 5. Inspect API key readiness table and provider badges
 backlog keys status
 
 # 6. Launch interactive REPL / Assisted Orchestrator (use 'backlog menu --offline' when passing flags)

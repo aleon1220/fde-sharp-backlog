@@ -6,7 +6,7 @@ Default input/output directories, native Linux overrides, and persisted settings
 
 * **Windows Default Root:** `c:\workspace\smart-backlog-assistant\{in,out}`
 * **WSL2 Default Root:** `/mnt/c/workspace/smart-backlog-assistant/{in,out}` (automatic when running on WSL2 where `/mnt/c` mounts `C:\`)
-* **Native Linux / Container Root (`SBA_WORKSPACE_ROOT`):** Because non-Windows builds default to `/mnt/c/workspace` for WSL2 interoperability, native Linux hosts without `/mnt/c/workspace` should export `SBA_WORKSPACE_ROOT` or pass `-w, --workspace <path>`:
+* **Native Linux / Container Root (`SBA_WORKSPACE_ROOT`):** Because non-Windows builds default to `/mnt/c/workspace` for WSL2 interoperability, native Linux hosts without `/mnt/c/workspace` should export `SBA_WORKSPACE_ROOT` or pass `-w, --workspace <path>`.
 * **Custom Input/Output Overrides (`backlog config`):** Use `backlog config --in <dir> --out <dir>` (or `/config` in the REPL) to point `./in` and `./out` to custom directories; pass `default` to reset.
 * **Secret-Free Settings Persistence:** Workspace preferences persist in `<workspace>/smart-backlog-assistant/settings.json`. Plaintext API keys and tokens are **never** written to `settings.json`.
 
@@ -54,7 +54,7 @@ backlog process linux-note.txt --dry-run --offline
   * [`schemas/settings.schema.json`](../../schemas/settings.schema.json) defines every persisted setting (`jsonFileOut`, `theme`, `modelName`, `geminiLive`, `customInputDirectory`, `customOutputDirectory`, `preferredProvider`, `defaultVerbosity`, `logLevel`, `logFormat`, `openAiBaseUrl`, `openAiWireApi`, `xaiBaseUrl`), allowed camelCase enum values, and defaults (`additionalProperties: false`).
   * [`schemas/settings.example.json`](../../schemas/settings.example.json) provides a secret-free template with `$schema` wiring ready for local setup and IDE validation.
 * **Setup Steps (Automatic or Manual):**
-  * **Option A — Guided CLI / REPL Setup (Recommended):** Run `backlog config ...` (or `[4] Settings` inside the interactive REPL) to generate `<workspace>/smart-backlog-assistant/settings.json` automatically with validated values.
+  * **Option A — Guided CLI / REPL Setup (Recommended):** Run `backlog config ...` (or `[4] Workspace & Settings` inside the interactive REPL) to generate `<workspace>/smart-backlog-assistant/settings.json` automatically with validated values.
   * **Option B — Copy Starter Template:** Copy `schemas/settings.example.json` to `<workspace>/smart-backlog-assistant/settings.json` and update `"$schema"` to point to your checkout path for IDE autocomplete; keep API keys strictly in OS environment variables, GCP Secret Manager, or `backlog keys` (never in `settings.json`).
 
 ```bash

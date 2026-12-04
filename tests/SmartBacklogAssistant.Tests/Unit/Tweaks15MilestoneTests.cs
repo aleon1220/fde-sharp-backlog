@@ -479,7 +479,8 @@ public sealed class Tweaks15MilestoneTests
         var unicodeWriter = new ConsoleColorWriter(unicodeOut, enableColor: false, theme: CliThemeStyle.Agy);
         unicodeWriter.WriteEmphasizedSection(
             "=== Agy Output Emphasis ===",
-            () => unicodeWriter.WriteMuted("  Readable summary line"));
+            () => unicodeWriter.WriteMuted("  Readable summary line"),
+            preferUnicode: true);
 
         var unicodeLines = unicodeOut.ToString().Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(4, unicodeLines.Length);
@@ -515,7 +516,8 @@ public sealed class Tweaks15MilestoneTests
 
         Assert.Equal("1", selected);
         var lines = writer.ToString().Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        var ruleLines = lines.Where(l => l.Length >= 56 && l.All(c => c == '─')).ToArray();
+        var expectedRuleChar = color.SupportsUnicodeRules() ? '─' : '-';
+        var ruleLines = lines.Where(l => l.Length >= 56 && l.All(c => c == expectedRuleChar)).ToArray();
         Assert.Equal(2, ruleLines.Length);
         Assert.Contains(lines, l => l.Contains("backlog > "));
     }

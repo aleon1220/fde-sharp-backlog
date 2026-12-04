@@ -823,7 +823,9 @@ public sealed class AiUserStoryWorkItemFlowTests : IDisposable
             keyReader: () => keyQueue.Dequeue(),
             isInteractive: () => true);
 
-        var workflow = CreateWorkflow(secretProvider: secretProvider);
+        var workflow = CreateWorkflow(
+            secretProvider: secretProvider,
+            providerOrchestrator: new AiProviderOrchestrator(environmentReader: _ => null));
 
         using var promptOut = new StringWriter();
         var ticket = workflow.Execute(
