@@ -31,17 +31,21 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
   * Browse active in-memory session drafts (`[session]`), saved Markdown outcomes (`./out/*.md`), JSON exports (`./out/*.json`), and raw input notes (`./in/*.txt`, `./in/*.md`).
   * Filter items with live fuzzy search, copy to clipboard via native Linux utilities or ANSI **OSC 52**, or press `[E]` to open a saved item in the Assisted Orchestrator for refinement.
 * **`[4]` / `s` — Workspace & Settings (`/settings`):**
-  * Displays theme-colored highlight selection (`agy` Cyan, `uv` Green, `kubectl` DarkCyan), provider badges (`[Gemini]`, `[Grok]`, `[OpenAI]`, `[Copilot]`, `[Azure]`, `[Claude]`, `[Manual]`), and live status badges (`provider • model`, `ON`/`OFF`, verbosity, theme, log level, configured key count).
-  * **`[1]` Select AI Provider:** Choose `[1]` `gemini`, `[2]` `copilot-sdk`, `[3]` `openai`, `[4]` `azure`, `[5]` `claude`, `[6]` `grok` (xAI Grok API, new in Tweaks 1.5), or `[7]` `manual` (shifted from `[6]` as noted in [archive.md](../archive.md)), plus `[M]` **AI Model Selection** and `[G]` Gateway URL & `chat`/`responses` wire protocol configuration.
-  * **`[2]` Toggle Live AI API:** Switch between live provider calls and deterministic `--offline` drafting.
-  * **`[3]` Default Outcome Verbosity:** Cycle `Minimalistic (<=25w)`, `Balanced (<=57w)`, and `Detailed (<=95w)`.
-  * **`[4]` Toggle JSON Export:** Enable or disable dual `.md` + `.json` file output.
-  * **`[5]` Select CLI Theme:** Switch between `agy` (default), `uv`, and `kubectl` palettes.
-  * **`[6]` Inspect Directories:** List file counts and byte sizes in `./in` and `./out`.
-  * **`[7]` Runtime & AI Diagnostics:** Render the full workspace and 7-provider readiness table.
-  * **`[8]` View `settings.json`:** Inspect persisted secret-free configuration JSON.
-  * **`[9]` Select Log Level:** Configure `Trace`–`None` severity and `text`/`json` `stderr` formatting.
-  * **`[K]` Manage AI Provider API Keys:** Enter keys with `*` keystroke masking, run offline syntax/prefix validation and optional live endpoint verification, configure Azure endpoints, choose session vs. OS User scope, or clear keys across all 6 API-key providers (`1-6`).
+  * Displays theme-colored highlight selection (`agy` Cyan, `uv` Green, `kubectl` DarkCyan), provider badges (`[Gemini]`, `[Grok]`, `[OpenAI]`, `[Copilot]`, `[Azure]`, `[Claude]`, `[Manual]`), and live status badges (`provider • model`, verbosity, JSON, theme, log level, configured key count).
+  * **`[1]` AI Providers Management (`/providers`):** Consolidated control plane (replacing legacy split `[1]` Provider / `[2]` Live AI / `[K]` Key Manager entries archived in [archive.md](../archive.md)) housing:
+    * **`[1]` Select AI:** Choose `[1]` `gemini`, `[2]` `copilot-sdk`, `[3]` `openai` (**OpenAI Direct** `https://api.openai.com/v1` default or custom gateway URL), `[4]` `azure`, `[5]` `claude`, `[6]` `grok` (xAI Grok API), or `[7]` `manual`, plus `[M]` Model, `[G]` Gateway URL, and `[K]` Keys.
+    * **`[2]` Manage AI Provider API Keys (`/keys`):** Enter keys with `*` keystroke masking, run offline syntax/prefix validation (with inline custom gateway prompt if pasting non-`sk-` proxy tokens such as Vocareum), live endpoint verification, configure OpenAI/Azure endpoints, choose session vs. OS User scope, or clear keys across all 6 API-key providers (`1-6`).
+    * **`[3]` Select Model (`/models`):** Configure provider models, view curated recommendations, and open official model docs.
+    * **`[4]` OpenAI Endpoint & Gateway API:** Explicitly choose **`[1]` OpenAI Direct Default** (`https://api.openai.com/v1`) or **`[2]` Custom OpenAI-Compatible Gateway URL** (type/paste custom URL such as `https://openai.vocareum.com/v1`) plus `chat`/`responses` wire API.
+    * **`[5]` Toggle Live AI API (`/live`):** Switch between live provider calls and deterministic `--offline` drafting.
+    * **`[6]` Verify All Configured Keys (Live):** Run live authentication checks across all configured API-key providers.
+  * **`[2]` Default Outcome Verbosity:** Cycle `Minimalistic (<=25w)`, `Balanced (<=57w)`, and `Detailed (<=95w)`.
+  * **`[3]` Toggle JSON Export:** Enable or disable dual `.md` + `.json` file output.
+  * **`[4]` Select CLI Theme:** Switch between `agy` (default), `uv`, and `kubectl` palettes.
+  * **`[5]` Inspect Directories:** List file counts and byte sizes in `./in` and `./out`.
+  * **`[6]` Runtime & AI Diagnostics:** Render the full workspace and 7-provider readiness table.
+  * **`[7]` View `settings.json`:** Inspect persisted secret-free configuration JSON.
+  * **`[8]` Select Log Level:** Configure `Trace`–`None` severity and `text`/`json` `stderr` formatting.
   * **`[0]` Back:** Return to the main menu (`b` / `back` works across all submenus; `q` / `quit` exits).
 
 ## Simplified Outcome View & `[4/5 Review Decision]`
@@ -56,7 +60,7 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
 ## `/slash` Commands & `@filename` Context Mentions
 
 * **Core Workflow Commands:** `/wizard` (`/orchestrator`, `/bao`), `/generate`, `/process [all|<file>] [--dry-run]`, `/draft "<goal>" [-t 01|02|both] [--details "..."] [--search] [--preview]`, `/preview [file]`, `/copy [simple|clean|raw|md|title|story|desc|ac|alt1]`.
-* **Configuration & Key Commands:** `/settings`, `/keys [status|set|validate|verify|clear|endpoint]`, `/status`, `/config [--json on|off] [--in <dir>] [--out <dir>] [--gateway-url <url>] [--wire-api <chat|responses>]`, `/provider <name>`, `/models`, `/verbosity <min|bal|det>`, `/log-level <level>`, `/log-format <text|json>`, `/verbose`, `/theme <agy|uv|kubectl>`, `/json [on|off]`, `/live [on|off]`.
+* **Configuration & Key Commands:** `/settings`, `/providers` (opens **AI Providers Management**), `/keys [status|set|validate|verify|clear|endpoint]`, `/status`, `/config [--json on|off] [--in <dir>] [--out <dir>] [--gateway-url <url>] [--wire-api <chat|responses>]`, `/provider [<name>]`, `/models`, `/verbosity <min|bal|det>`, `/log-level <level>`, `/log-format <text|json>`, `/verbose`, `/theme <agy|uv|kubectl>`, `/json [on|off]`, `/live [on|off]`.
 * **Session & Context Mentions:** `/help`, `/clear`, `/exit`, plus `@` or `@?` to list context files and `@raw-notes.txt` to process or attach discovery notes directly.
 
 ```bash

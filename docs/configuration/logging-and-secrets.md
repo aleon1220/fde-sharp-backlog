@@ -27,16 +27,16 @@ cat sba-debug.jsonl
 
 ## Interactive Secret Entry, Validation & Keystroke Masking ([Issue #64](https://github.com/aleon1220/fde-sharp-backlog/issues/64))
 
-When API credentials (`gemini`, `openai`, `grok`, `azure`, `claude`, `copilot-sdk`) are entered via `[K] Manage AI Provider API Keys`, `/keys`, or `backlog keys`:
+When API credentials (`gemini`, `openai`, `grok`, `azure`, `claude`, `copilot-sdk`) are entered via **Workspace & Settings -> `[1]` AI Providers Management -> `[2]` Manage AI Provider API Keys** (covering the legacy Settings `[K]` shortcut archived in [archive.md](../archive.md)), `/keys`, or `backlog keys`:
 
 * **TTY Keystroke Masking:**
   * Intercepts characters via `Console.ReadKey(intercept: true)` on interactive TTY sessions and echoes `*` to prevent shoulder-surfing or screen-recording leaks.
   * Supports `Backspace` (`\b \b`) and `Escape` (clears buffer) during entry, and falls back to `TextReader.ReadLine()` when `stdin` is redirected in pipes or tests.
-* **Offline Syntax & Cross-Provider Validation:**
+* **Offline Syntax, Custom Gateway Recovery & Cross-Provider Validation:**
   * Rejects empty values, placeholders (`YOUR_API_KEY`, `****...`), `Bearer ` or `ENV_VAR=` prefixes, URLs, and surrounding quotes before saving.
-  * Detects cross-provider key mismatches (e.g., `AIza...` entered for `openai`, `xai-...` entered for `gemini`, or `sk-ant-...` entered for `grok`) with actionable portal and prefix hints.
+  * Detects cross-provider key mismatches (e.g., `AIza...` entered for `openai`, `xai-...` entered for `gemini`, or `sk-ant-...` entered for `grok`) with actionable portal and prefix hints, and offers an inline custom-gateway URL prompt when pasting non-`sk-` proxy keys (e.g. `https://openai.vocareum.com/v1`).
 * **Optional Live Endpoint Verification (`--verify`):**
-  * Tests connectivity against Google Gemini, OpenAI Gateway (`/models`), xAI Grok (`https://api.x.ai/v1/models`), Azure OpenAI / Foundry (`/models`), Anthropic Claude (`/v1/models`), or GitHub Copilot SDK / `api.github.com/user` with `SecretRedactor`-scrubbed error messages.
+  * Tests connectivity against Google Gemini, OpenAI Direct / custom gateway (`/models`, surfacing a `/chat/completions` fallback hint on custom gateways that return HTTP `404`/`405`), xAI Grok (`https://api.x.ai/v1/models`), Azure OpenAI / Foundry (`/models`), Anthropic Claude (`/v1/models`), or GitHub Copilot SDK / `api.github.com/user` with `SecretRedactor`-scrubbed error messages.
 * **Session-First Storage & POSIX Persistence Guidance:**
   * Stores keys in [`SessionEnvironmentStore`](../../src/SmartBacklogAssistant/Services/SessionEnvironmentStore.cs) (`session` runtime overlay by default) and NEVER writes plaintext secrets to `settings.json` (additionally excluded from git via `.gitignore`, with schema validation in [`schemas/settings.schema.json`](../../schemas/settings.schema.json) per [workspace.md](workspace.md)).
   * On Windows, `--scope user` persists to `EnvironmentVariableTarget.User`; on Linux/macOS, the CLI keeps the key in active session memory and prints the exact POSIX `export` hint for `~/.bashrc` or `~/.zshrc` if persistent shell configuration is desired.

@@ -100,17 +100,19 @@ public sealed class CliMenuRunnerTests : IDisposable
     }
 
     [Fact]
-    public void Run_SettingsTogglePersistsAndUpdatesRootStatus()
+    public void Run_WorkspaceSettings_PersistsJsonThemeAndInspectsDiagnosticsAndExports()
     {
         var workspaceService = new WorkspacePathService(environmentReader: _ => null);
         var settingsService = new CliSettingsService();
         var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        Directory.CreateDirectory(dirs.InputDirectory);
+        Directory.CreateDirectory(dirs.OutputDirectory);
+        File.WriteAllText(Path.Combine(dirs.InputDirectory, "queued.txt"), "queued");
 
-        // [4] Workspace & Settings -> [4] Toggle JSON ON -> [0] Back
-        // -> [2] Create / Generate Backlog -> [1] Draft Goal -> [1] Type01 -> Goal -> Skip details -> [A] Accept & Save -> [0] Back
-        // -> [0] Exit
+        // [4] Workspace & Settings -> [4] Theme (uv -> kubectl) -> [3] Toggle JSON ON -> [5] Inspect Dirs -> [6] Diagnostics -> [7] View settings.json -> [0] Back
+        // -> [2] Create / Generate Backlog -> [1] Draft Goal -> [1] Type01 -> Goal -> Skip details -> [A] Accept & Save -> [0] Back -> [0] Exit
         using var input = new StringReader(
-            "4\n4\n0\n" +
+            "4\n4\n2\n4\n3\n3\n5\n6\n7\n0\n" +
             "2\n1\n1\nEnable JSON Export Setting\n\na\n0\n" +
             "0\n");
         using var output = new StringWriter();
@@ -129,6 +131,7 @@ public sealed class CliMenuRunnerTests : IDisposable
 
         var persistedSettings = settingsService.Load(dirs);
         Assert.True(persistedSettings.JsonFileOut);
+        Assert.Equal(SmartBacklogAssistant.Domain.CliThemeStyle.Kubectl, persistedSettings.Theme);
         Assert.True(File.Exists(settingsService.GetSettingsFilePath(dirs)));
 
         var settingsMdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
@@ -141,8 +144,18 @@ public sealed class CliMenuRunnerTests : IDisposable
 
         var consoleText = output.ToString();
         Assert.Contains("Workspace & Settings", consoleText);
+        Assert.Contains("Theme: agy", consoleText);
+        Assert.Contains("=== CLI Theme Configuration ===", consoleText);
+        Assert.Contains("CLI Theme is now uv (Astral uv Style)", consoleText);
+        Assert.Contains("CLI Theme is now kubectl (Kubernetes CLI Style)", consoleText);
+        Assert.Contains("Theme: kubectl", consoleText);
         Assert.Contains("JSON Export is now ON", consoleText);
         Assert.Contains("Export: .md (JSON: ON)", consoleText);
+        Assert.Contains("queued.txt (6 bytes)", consoleText);
+        Assert.Contains("GEMINI_API_KEY:", consoleText);
+        Assert.Contains("AI Model Enabled", consoleText);
+        Assert.Contains("Settings JSON (", consoleText);
+        Assert.Contains("\"jsonFileOut\": true", consoleText);
     }
 
     [Fact]
@@ -155,13 +168,13 @@ public sealed class CliMenuRunnerTests : IDisposable
         //   [1] Draft -> Type01 -> Implement OAuth2 PKCE Login -> skip details -> [A] Accept & Save
         //   [1] Draft -> Type02 -> Migrate Telemetry to OpenTelemetry -> skip details -> [A] Accept & Save
         //   [1] Draft -> Both -> Generate Both OAuth2 Formats -> skip details -> [A] Accept & Save
-        //   [5] Workspace & Settings -> [7] Runtime & AI Diagnostics -> [0] Back -> [0] Back -> [0] Exit
+        //   [5] Workspace & Settings -> [6] Runtime & AI Diagnostics -> [0] Back -> [0] Back -> [0] Exit
         using var input = new StringReader(
             "1\n" +
             "1\n1\nImplement OAuth2 PKCE Login\n\na\n" +
             "1\n2\nMigrate Telemetry to OpenTelemetry\n\na\n" +
             "1\n3\nGenerate Both OAuth2 Formats\n\na\n" +
-            "5\n7\n0\n" +
+            "5\n6\n0\n" +
             "0\n0\n");
         using var output = new StringWriter();
 
@@ -328,8 +341,11 @@ public sealed class CliMenuRunnerTests : IDisposable
             PromptFilePath: _promptFilePath,
             WorkspaceRoot: _tempWorkspaceRoot);
 
+        // 4 (Settings) -> 1 (AI Providers Management) -> 5 (Toggle Live AI OFF) -> 0 (Settings) -> 0 (Main) -> 0 (Exit)
         var settingsMenu = CreateMenuRunner(workspaceService, settingsService, new GeminiApiClient(httpClient));
-        settingsMenu.Run(options, new StringReader("4\n2\n0\n0\n"), new StringWriter());
+        using var settingsOutput = new StringWriter();
+        settingsMenu.Run(options, new StringReader("4\n1\n5\n0\n0\n0\n"), settingsOutput);
+        Assert.Contains("Live AI API is now OFF", settingsOutput.ToString());
 
         var draftMenu = CreateMenuRunner(workspaceService, settingsService, new GeminiApiClient(httpClient));
         using var output = new StringWriter();
@@ -341,71 +357,6 @@ public sealed class CliMenuRunnerTests : IDisposable
         var mdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
         var mdFile = Assert.Single(mdFiles);
         Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-implement-account-recovery-goal\.md$", Path.GetFileName(mdFile));
-    }
-
-    [Fact]
-    public void Run_SettingsCanInspectDirectoriesDiagnosticsAndPersistedJson()
-    {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        Directory.CreateDirectory(dirs.InputDirectory);
-        Directory.CreateDirectory(dirs.OutputDirectory);
-        File.WriteAllText(Path.Combine(dirs.InputDirectory, "queued.txt"), "queued");
-        File.WriteAllText(Path.Combine(dirs.OutputDirectory, "existing.md"), "artifact");
-
-        // 4 (Settings) -> 4 (Toggle JSON ON so settings.json exists) -> 6 (Inspect Dirs) -> 7 (Runtime Diagnostics) -> 8 (View settings.json) -> 0 -> 0
-        using var input = new StringReader("4\n4\n6\n7\n8\n0\n0\n");
-        using var output = new StringWriter();
-        var menu = CreateMenuRunner(workspaceService, settingsService);
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
-
-        Assert.Equal(0, exitCode);
-        var text = output.ToString();
-        Assert.Contains("queued.txt (6 bytes)", text);
-        Assert.Contains("existing.md (8 bytes)", text);
-        Assert.Contains("GEMINI_API_KEY:", text);
-        Assert.Contains("AI Model Enabled", text);
-        Assert.Contains("Settings JSON (", text);
-        Assert.Contains("\"jsonFileOut\": true", text);
-    }
-
-    [Fact]
-    public void Run_ThemeSelectorSubMenu_DefaultsToAgyAndPersistsUvAndKubectlThemes()
-    {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-
-        // 4 (Workspace & Settings) -> 5 (Select CLI Theme) -> 2 (UV Style) -> 5 (Select CLI Theme) -> 3 (Kubectl Style) -> 0 (Back) -> 0 (Exit)
-        using var input = new StringReader("4\n5\n2\n5\n3\n0\n0\n");
-        using var output = new StringWriter();
-
-        var menu = CreateMenuRunner(workspaceService, settingsService);
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
-
-        Assert.Equal(0, exitCode);
-        var consoleText = output.ToString();
-        Assert.Contains("Theme: agy", consoleText);
-        Assert.Contains("=== CLI Theme Configuration ===", consoleText);
-        Assert.Contains("CLI Theme is now uv (Astral uv Style)", consoleText);
-        Assert.Contains("CLI Theme is now kubectl (Kubernetes CLI Style)", consoleText);
-        Assert.Contains("Theme: kubectl", consoleText);
-
-        var persistedSettings = settingsService.Load(dirs);
-        Assert.Equal(SmartBacklogAssistant.Domain.CliThemeStyle.Kubectl, persistedSettings.Theme);
     }
 
     [Fact]
@@ -971,7 +922,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         // -> @note.txt -> 2 (Type02) -> n (Simple Copy) -> a (Save & back to Wizard)
         // -> 3 (Preview, Refine & Copy .md in Wizard) -> Enter (#1) -> v -> 3 (Detailed) -> t -> 1 (Type01) -> n (Simple Copy) -> a (Save)
         // -> 4 (Quick Copy Last Outcome) -> 4 (Simple Copy) -> 0 (Back to Wizard)
-        // -> 5 (Workspace & Settings) -> 3 (Default Verbosity) -> 1 (Minimalistic) -> 0 (Back to Wizard)
+        // -> 5 (Workspace & Settings) -> 2 (Default Verbosity) -> 1 (Minimalistic) -> 0 (Back to Wizard)
         // -> 6 (Status & AI Diagnostics)
         // -> /verbosity det (persists Detailed)
         // -> 0 (Back to Main) -> 0 (Exit)
@@ -980,7 +931,7 @@ public sealed class CliMenuRunnerTests : IDisposable
             "@note.txt\n2\nn\na\n" +
             "3\n\nv\n3\nt\n1\nn\na\n" +
             "4\n4\n0\n" +
-            "5\n3\n1\n0\n" +
+            "5\n2\n1\n0\n" +
             "6\n" +
             "/verbosity det\n" +
             "0\n0\n");
@@ -1065,22 +1016,31 @@ public sealed class CliMenuRunnerTests : IDisposable
     }
 
     [Fact]
-    public void Run_SettingsAndSubSelectors_HighlightActiveAndLastSelectedOptions()
+    public void Run_AiProvidersManagement_HighlightsActiveSelectionsValidatesModelsAndHandlesCopilotFallback()
     {
         var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var settingsService = new CliSettingsService();
         var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        var menu = CreateMenuRunner(workspaceService);
+        var menu = CreateMenuRunner(
+            workspaceService,
+            settingsService,
+            copilotGateway: new StubCopilotSdkGateway(runtimeAvailable: true, models: []));
 
-        // 4 (Workspace & Settings) -> initial highlight on [1]
-        // -> 5 (CLI Theme) -> sees Agy [selected] -> 2 (UV Style) -> returns to Settings with [5] highlighted
-        // -> 1 (Select AI Provider) -> sees Gemini [selected] -> 2 (copilot-sdk) -> enters Model submenu -> 1 (gpt-5-mini) -> returns to Settings with [1] highlighted
-        // -> 3 (Default Verbosity) -> sees Balanced [selected] -> 3 (Detailed) -> returns to Settings with [3] highlighted
-        // -> 0 (Back to Main Menu, now highlighting [4] Workspace & Settings) -> 0 (Exit)
+        // 4 (Workspace & Settings) -> highlights [1] AI Providers Management
+        // -> 4 (CLI Theme) -> sees Agy [selected] -> 2 (uv) -> highlights [4] Select CLI Theme [uv]
+        // -> 1 (AI Providers Management) -> highlights [1] Select AI
+        // -> 1 (Select AI) -> sees Gemini [selected] -> 1 (Gemini) -> Model submenu -> validates rejections -> 1 (gemini-2.5-flash)
+        // -> 1 (Select AI) -> 2 (copilot-sdk, empty live catalog fallback) -> 1 (gpt-5-mini) -> returns to AI Providers Management [copilot-sdk • gpt-5-mini]
+        // -> 0 (Back to Settings) -> 2 (Default Verbosity) -> sees Balanced [selected] -> 3 (Detailed) -> highlights [2]
+        // -> 0 (Back to Main Menu highlighting [4] Workspace & Settings) -> 0 (Exit)
         using var input = new StringReader(
             "4\n" +
-            "5\n2\n" +
+            "4\n2\n" +
+            "1\n" +
+            "1\n1\ntext-embedding-004\ngpt-4o\ngemini-1.0-pro\n1\n" +
             "1\n2\n1\n" +
-            "3\n3\n" +
+            "0\n" +
+            "2\n3\n" +
             "0\n0\n");
         using var output = new StringWriter();
 
@@ -1095,60 +1055,27 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Equal(0, exitCode);
         var text = output.ToString();
         Assert.Contains("❯ [1] Backlog Assisted Orchestrator", text);
-        Assert.Contains("❯ [1] Select AI Provider [gemini • automatic]", text);
+        Assert.Contains("❯ [1] AI Providers Management [gemini • automatic •", text);
         Assert.Contains("❯ [1] Agy Style (Default) [selected]", text);
-        Assert.Contains("❯ [5] Select CLI Theme [uv]", text);
+        Assert.Contains("❯ [4] Select CLI Theme [uv]", text);
+        Assert.Contains("❯ [1] Select AI [gemini • auto]", text);
         Assert.Contains("❯ [1] Google Gemini (gemini) [selected]", text);
-        Assert.Contains("=== AI Model Selection (copilot-sdk) ===", text);
-        Assert.Contains("❯ [1] Select AI Provider [copilot-sdk • gpt-5-mini]", text);
-        Assert.Contains("❯ [2] Balanced (<= 57 words) [selected]", text);
-        Assert.Contains("❯ [3] Default Outcome Verbosity [Detailed (<=95w)]", text);
-        Assert.Contains("❯ [4] Workspace & Settings [copilot-sdk • gpt-5-mini]", text);
-    }
-
-    [Fact]
-    public void Run_SelectAiProviderAndModelSubmenu_RejectsUnsupportedModelsWithReasonDocsAndRecommendations_ThenAcceptsRecommendedModel()
-    {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        var menu = CreateMenuRunner(workspaceService, settingsService);
-
-        // 4 (Settings) -> 1 (Select AI Provider) -> 1 (Google Gemini -> Model submenu)
-        // -> text-embedding-004 (rejected: non-chat modality)
-        // -> gpt-4o (rejected: cross-provider)
-        // -> gemini-1.0-pro (rejected: retired)
-        // -> 1 (gemini-2.5-flash recommended -> saved & back to Settings)
-        // -> 0 (Back) -> 0 (Exit)
-        using var input = new StringReader(
-            "4\n1\n1\n" +
-            "text-embedding-004\n" +
-            "gpt-4o\n" +
-            "gemini-1.0-pro\n" +
-            "1\n" +
-            "0\n0\n");
-        using var output = new StringWriter();
-
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
-
-        Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("=== AI Model Selection (gemini) ===", text);
         Assert.Contains("Model 'text-embedding-004' is not supported for 'gemini'.", text);
         Assert.Contains("Model 'gpt-4o' is not supported for 'gemini'.", text);
         Assert.Contains("Model 'gemini-1.0-pro' is not supported for 'gemini'.", text);
         Assert.Contains(ModelCatalogService.GeminiModelsDocsUrl, text);
         Assert.Contains("Recommended Models:", text);
-        Assert.Contains("gemini-2.5-flash", text);
         Assert.Contains("gemini model set to 'gemini-2.5-flash'", text);
-        Assert.Contains("❯ [1] Select AI Provider [gemini • gemini-2.5-flash]", text);
-        Assert.Equal("gemini-2.5-flash", settingsService.Load(dirs).ModelName);
+        Assert.Contains("❯ [1] Select AI [gemini • gemini-2.5-flash]", text);
+        Assert.Contains("returned 0 models", text);
+        Assert.Contains("=== AI Model Selection (copilot-sdk) ===", text);
+        Assert.Contains("copilot-sdk model set to 'gpt-5-mini'", text);
+        Assert.Contains("❯ [1] Select AI [copilot-sdk • gpt-5-mini]", text);
+        Assert.Contains("❯ [2] Balanced (<= 57 words) [selected]", text);
+        Assert.Contains("❯ [2] Default Outcome Verbosity [Detailed (<=95w)]", text);
+        Assert.Contains("❯ [4] Workspace & Settings [copilot-sdk • gpt-5-mini]", text);
+        Assert.Equal("gpt-5-mini", settingsService.Load(dirs).ModelName);
     }
 
     [Fact]
@@ -1182,11 +1109,11 @@ public sealed class CliMenuRunnerTests : IDisposable
             settingsService,
             geminiApiClient: new GeminiApiClient(httpClient));
 
-        // 4 (Settings) -> 1 (Provider) -> 1 (Gemini -> live catalog query)
+        // 4 (Settings) -> 1 (AI Providers Management) -> 1 (Select AI) -> 1 (Gemini -> live catalog query)
         // -> gemini-embedding-001 (rejected with actual supported method [embedContent])
-        // -> 1 (select live supported gemini-2.5-flash)
-        // -> 0 (Back) -> 0 (Exit)
-        using var input = new StringReader("4\n1\n1\ngemini-embedding-001\n1\n0\n0\n");
+        // -> 1 (select live supported gemini-2.5-flash -> returns to AI Providers Management)
+        // -> 0 (Settings) -> 0 (Main) -> 0 (Exit)
+        using var input = new StringReader("4\n1\n1\n1\ngemini-embedding-001\n1\n0\n0\n0\n");
         using var output = new StringWriter();
 
         var options = new WorkflowOptions(
@@ -1204,39 +1131,6 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains(ModelCatalogService.GeminiModelsDocsUrl, text);
         Assert.Contains("gemini model set to 'gemini-2.5-flash'", text);
         Assert.Equal("gemini-2.5-flash", settingsService.Load(dirs).ModelName);
-    }
-
-    [Fact]
-    public void Run_SelectCopilotProviderWhenLiveCatalogEmpty_FallsBackToCuratedRecommendations()
-    {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-
-        var menu = CreateMenuRunner(
-            workspaceService,
-            settingsService,
-            copilotGateway: new StubCopilotSdkGateway(runtimeAvailable: true, models: []));
-
-        // 4 (Settings) -> 1 (Provider) -> 2 (copilot-sdk -> live query returns empty [])
-        // -> 1 (gpt-5-mini curated recommendation succeeds)
-        // -> 0 (Back) -> 0 (Exit)
-        using var input = new StringReader("4\n1\n2\n1\n0\n0\n");
-        using var output = new StringWriter();
-
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
-
-        Assert.Equal(0, exitCode);
-        var text = output.ToString();
-        Assert.Contains("returned 0 models", text);
-        Assert.Contains("copilot-sdk model set to 'gpt-5-mini'", text);
-        Assert.Equal("gpt-5-mini", settingsService.Load(dirs).ModelName);
     }
 
     [Fact]
@@ -1350,10 +1244,10 @@ public sealed class CliMenuRunnerTests : IDisposable
         // 2) /log-format json -> switches to NDJSON & persists
         // 3) /log-level invalid-level -> warns cleanly
         // 4) /verbose off -> turns off verbose debug override
-        // 5) 4 (Settings) -> 9 (Select Log Level) -> 1 (Trace) -> 0 (Back to Main)
+        // 5) 4 (Settings) -> 8 (Select Log Level) -> 1 (Trace) -> 0 (Back to Main)
         // 6) /status -> displays Trace & json
         // 7) 0 (Exit)
-        using var input = new StringReader("/log-level debug\n/log-format json\n/log-level bogus\n/verbose off\n4\n9\n1\n0\n/status\n0\n");
+        using var input = new StringReader("/log-level debug\n/log-format json\n/log-level bogus\n/verbose off\n4\n8\n1\n0\n/status\n0\n");
         using var output = new StringWriter();
 
         var exitCode = runner.Run(
@@ -1380,39 +1274,6 @@ public sealed class CliMenuRunnerTests : IDisposable
         // Live stderr received structured NDJSON reconfiguration events without polluting stdout
         Assert.Contains("\"level\":\"Debug\"", stderr.ToString());
         Assert.DoesNotContain("\"eventName\":\"ReplLoggingReconfigured\"", text);
-    }
-
-    [Fact]
-    public void Run_SettingsProviderMenu_ConfiguresOpenAiGatewayUrlWireApiAndProviderSelection()
-    {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        var runner = CreateMenuRunner(
-            workspaceService,
-            settingsService,
-            environmentReader: _ => null);
-
-        // 4 (Settings) -> 1 (AI Provider) -> G (Gateway config) -> URL -> 2 (responses)
-        // -> 3 (Select OpenAI Gateway) -> A (Auto model) -> 0 (Back to Main) -> 0 (Exit)
-        using var input = new StringReader("4\n1\nG\nhttps://gateway.corp.internal/v1\n2\n3\nA\n0\n0\n");
-        using var output = new StringWriter();
-
-        var exitCode = runner.Run(
-            new WorkflowOptions(dirs.InputDirectory, _promptFilePath, WorkspaceRoot: _tempWorkspaceRoot, GeminiLive: false),
-            input,
-            output);
-
-        Assert.Equal(0, exitCode);
-        var text = output.ToString();
-        Assert.Contains("[3] OpenAI Gateway API (openai)", text);
-        Assert.Contains("OpenAI Gateway settings updated (URL: https://gateway.corp.internal/v1, API: responses).", text);
-        Assert.Contains("Active AI Provider set to 'openai'.", text);
-
-        var saved = settingsService.Load(dirs);
-        Assert.Equal(AiProviderType.OpenAiGateway, saved.PreferredProvider);
-        Assert.Equal("https://gateway.corp.internal/v1", saved.OpenAiBaseUrl);
-        Assert.Equal("responses", saved.OpenAiWireApi);
     }
 
     [Fact]
@@ -1452,10 +1313,11 @@ public sealed class CliMenuRunnerTests : IDisposable
         using var input = new StringReader(
             "/provider openai\n" +
             "/config --gateway-url https://proxy.internal/v1 --wire-api responses\n" +
+            "/providers\n0\n" +
             "/models\n" +
             "/draft \"Add OpenAI Gateway REPL\" -t 02 --preview\n" +
             "/status\n" +
-            "4\n7\n0\n0\n");
+            "4\n6\n0\n0\n");
         using var output = new StringWriter();
 
         var exitCode = runner.Run(
@@ -1466,6 +1328,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Equal(0, exitCode);
         var text = output.ToString();
         Assert.Contains("Active AI Provider set to 'openai'.", text);
+        Assert.Contains("=== AI Providers Management ===", text);
         Assert.Contains("Available OpenAI Gateway Models (https://proxy.internal/v1):", text);
         Assert.Contains("gpt-4.1-mini", text);
         Assert.Contains("Add OpenAI Gateway REPL", text);
@@ -1530,7 +1393,7 @@ public sealed class CliMenuRunnerTests : IDisposable
     }
 
     [Fact]
-    public void Run_SettingsKeyManager_ValidatesRejectsMismatchesVerifiesSavesAndClearsWithSettingsSafety()
+    public void Run_AiProvidersManagement_UnifiesOpenAiDefaultCustomVocareumGatewayKeysAndSecurity()
     {
         var workspaceService = new WorkspacePathService();
         var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
@@ -1562,13 +1425,15 @@ public sealed class CliMenuRunnerTests : IDisposable
 
         const string geminiSecret = "AIzaSyMenuGeminiSecret11223344";
         const string wrongProviderKey = "sk-ant-WrongProviderKeyForOpenAi5566";
-        const string openAiSecret = "sk-proj-MenuOpenAiVerified7788";
+        const string vocareumSecret = "voc-MenuVocareumGatewayKey7788";
 
+        var capturedModelUris = new List<string>();
         var openAiHandler = new StubHttpMessageHandler(req =>
         {
             if (req.RequestUri!.AbsolutePath.EndsWith("/models", StringComparison.OrdinalIgnoreCase))
             {
-                return JsonResponse("""{"data":[{"id":"gpt-4.1-mini","owned_by":"openai"}]}""");
+                capturedModelUris.Add(req.RequestUri.AbsoluteUri);
+                return JsonResponse("""{"data":[{"id":"gpt-4o","owned_by":"openai"},{"id":"gpt-4.1-mini","owned_by":"openai"}]}""");
             }
 
             return JsonResponse("""{"choices":[{"message":{"content":"{\"title\":\"Menu Key Test\",\"description\":\"Ok\",\"userStory\":\"As a user...\",\"scenarios\":[{\"given\":\"g\",\"when\":\"w\",\"then\":\"t\"}]}"}}]}""");
@@ -1603,17 +1468,25 @@ public sealed class CliMenuRunnerTests : IDisposable
             secretRedactor: secretRedactor);
 
         // Flow:
-        // 4 (Settings) -> K (API Key Manager)
-        // -> 1 (Gemini, unset -> prompt): placeholder "YOUR_API_KEY" (rejected + re-prompt) -> valid geminiSecret -> "n" (skip live verify) -> "1" (session only)
-        // -> 2 (OpenAI, unset -> prompt): wrongProviderKey (cross-provider mismatch -> re-prompt) -> valid openAiSecret -> "y" (live verify succeeds) -> "2" (user scope)
-        // -> C (Clear) -> 1 (Gemini) -> 1 (Session only)
-        // -> 0 (back to Settings) -> 7 (Runtime Diagnostics) -> 0 (back to Main) -> /status -> 0 (Exit)
+        // 4 (Workspace & Settings) -> 1 (AI Providers Management)
+        // -> 4 (OpenAI Endpoint) -> 2 (Custom URL) -> https://openai.vocareum.com/v1 -> 2 (Responses)
+        // -> 4 (OpenAI Endpoint) -> 1 (OpenAI Direct Default) -> 1 (Chat)
+        // -> 2 (Manage API Keys)
+        //    -> 1 (Gemini): YOUR_API_KEY (rejected) -> valid geminiSecret -> n -> 1 (session)
+        //    -> 2 (OpenAI): wrongProviderKey (mismatch) -> vocareumSecret (non-sk inline custom URL recovery -> y -> https://openai.vocareum.com/v1 -> y verify -> 2 OS user)
+        //    -> C (Clear) -> 1 (Gemini) -> 1 (Session) -> 0 (Back to AI Providers Management)
+        // -> 1 (Select AI) -> 3 (OpenAI / Custom Gateway) -> A (Auto model -> returns to AI Providers Management)
+        // -> 0 (Back to Settings) -> 6 (Diagnostics) -> 0 (Back to Main) -> /status -> 0 (Exit)
         using var input = new StringReader(
-            "4\nK\n" +
+            "4\n1\n" +
+            "4\n2\nhttps://openai.vocareum.com/v1\n2\n" +
+            "4\n1\n1\n" +
+            "2\n" +
             "1\nYOUR_API_KEY\n" + geminiSecret + "\nn\n1\n" +
-            "2\n" + wrongProviderKey + "\n" + openAiSecret + "\ny\n2\n" +
-            "C\n1\n1\n" +
-            "0\n7\n0\n" +
+            "2\n" + wrongProviderKey + "\n" + vocareumSecret + "\ny\nhttps://openai.vocareum.com/v1\ny\n2\n" +
+            "C\n1\n1\n0\n" +
+            "1\n3\nA\n" +
+            "0\n6\n0\n" +
             "/status\n0\n");
         using var output = new StringWriter();
 
@@ -1624,30 +1497,50 @@ public sealed class CliMenuRunnerTests : IDisposable
 
         Assert.Equal(0, exitCode);
         var text = output.ToString();
+        Assert.Contains("❯ [1] AI Providers Management", text);
+        var settingsSectionStart = text.IndexOf("=== Workspace & Settings ===", StringComparison.Ordinal);
+        var settingsSectionEnd = text.IndexOf("=== AI Providers Management ===", settingsSectionStart, StringComparison.Ordinal);
+        var settingsSection = text[settingsSectionStart..settingsSectionEnd];
+        Assert.DoesNotContain("[K] Manage AI Provider API Keys", settingsSection);
+        Assert.Contains("Select option (0-8, ↑/↓, b=back, q=quit):", settingsSection);
+        Assert.Contains("=== AI Providers Management ===", text);
+        Assert.Contains("[1] Select AI", text);
+        Assert.Contains("[2] Manage AI Provider API Keys", text);
+        Assert.Contains("[4] OpenAI Endpoint & Gateway API", text);
+        Assert.Contains("=== Select AI ===", text);
+        Assert.Contains("[3] OpenAI / Custom Gateway (openai)", text);
+        Assert.Contains("OpenAI Gateway settings updated (URL: https://openai.vocareum.com/v1, API: responses).", text);
+        Assert.Contains("OpenAI Gateway settings updated (URL: default (https://api.openai.com/v1), API: chat).", text);
         Assert.Contains("=== AI Provider API Key Manager ===", text);
         Assert.Contains("Rejected placeholder API key", text);
         Assert.Contains("****3344", text);
         Assert.Contains("Mismatched provider key", text);
         Assert.Contains("Anthropic Claude (claude)", text);
+        Assert.Contains("Custom gateway keys (such as Vocareum)", text);
+        Assert.Contains("Custom OpenAI Gateway set to 'https://openai.vocareum.com/v1'", text);
+        Assert.Contains("https://openai.vocareum.com/v1/models", capturedModelUris);
         Assert.Contains("****7788", text);
-        Assert.Contains("OPENAI_API_KEY: configured [****7788]", text);
         Assert.Contains("Cleared Google Gemini REST key [****3344]", text);
+        Assert.Contains("Active AI Provider set to 'openai'.", text);
+        Assert.Contains("OPENAI_API_KEY: configured [****7788]", text);
         Assert.False(processEnv.ContainsKey(GeminiSecretProvider.PrimaryEnvVar));
-        Assert.Equal(openAiSecret, userEnv[OpenAiGatewayClient.ApiKeyEnvVar]);
+        Assert.Equal(vocareumSecret, userEnv[OpenAiGatewayClient.ApiKeyEnvVar]);
         Assert.DoesNotContain(geminiSecret, text);
         Assert.DoesNotContain(wrongProviderKey, text);
-        Assert.DoesNotContain(openAiSecret, text);
+        Assert.DoesNotContain(vocareumSecret, text);
         Assert.DoesNotContain(geminiSecret, logErr.ToString());
-        Assert.DoesNotContain(openAiSecret, logErr.ToString());
+        Assert.DoesNotContain(vocareumSecret, logErr.ToString());
+
+        var saved = settingsService.Load(dirs);
+        Assert.Equal(AiProviderType.OpenAiGateway, saved.PreferredProvider);
+        Assert.Equal("https://openai.vocareum.com/v1", saved.OpenAiBaseUrl);
+        Assert.Equal("chat", saved.OpenAiWireApi);
 
         var settingsPath = settingsService.GetSettingsFilePath(dirs);
-        if (File.Exists(settingsPath))
-        {
-            var json = File.ReadAllText(settingsPath);
-            Assert.DoesNotContain(geminiSecret, json);
-            Assert.DoesNotContain(openAiSecret, json);
-            Assert.DoesNotContain("apiKey", json, StringComparison.OrdinalIgnoreCase);
-        }
+        var json = File.ReadAllText(settingsPath);
+        Assert.DoesNotContain(geminiSecret, json);
+        Assert.DoesNotContain(vocareumSecret, json);
+        Assert.DoesNotContain("apiKey", json, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -1753,7 +1646,7 @@ public sealed class CliMenuRunnerTests : IDisposable
             $"/keys set azure {azureSecret} --verify\n" +
             "/provider azure\n" +
             "/models\n" +
-            "4\n7\n0\n" +
+            "4\n6\n0\n" +
             "0\n");
         using var output = new StringWriter();
 

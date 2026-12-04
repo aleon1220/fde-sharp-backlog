@@ -320,7 +320,7 @@ public static class TerminalUx
                                 ? ModelCatalogService.AnthropicModelsDocsUrl
                                 : ModelCatalogService.GeminiModelsDocsUrl;
 
-            return $"Selected model may be retired, embedding/media-only, or restricted by your plan/region/policy. Official docs: {docs} — or run 'backlog models' / Workspace & Settings -> [1] Select AI Provider.";
+            return $"Selected model may be retired, embedding/media-only, or restricted by your plan/region/policy. Official docs: {docs} — or run 'backlog models' / Workspace & Settings -> [1] AI Providers Management.";
         }
 
         return null;

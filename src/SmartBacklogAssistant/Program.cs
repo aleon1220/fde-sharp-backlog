@@ -1320,7 +1320,7 @@ public static class Program
         {
             throw new ApiKeyValidationException(
                 "No AI provider API keys are currently configured.",
-                "Run 'backlog keys set <provider>' or open Workspace & Settings -> [K] Manage AI Provider API Keys.");
+                "Run 'backlog keys set <provider>' or open Workspace & Settings -> [1] AI Providers Management.");
         }
 
         if (failureCount > 0)
@@ -1803,7 +1803,7 @@ public static class Program
                 output.WriteLine("EXAMPLES:");
                 output.WriteLine("  backlog config --json on --in ./in --out ./out");
                 output.WriteLine("  backlog config --provider grok --model grok-4.7");
-                output.WriteLine("  backlog config --provider openai --gateway-url https://gateway.internal/v1 --model gpt-4.1-mini");
+                output.WriteLine("  backlog config --provider openai --gateway-url https://openai.vocareum.com/v1 --model gpt-4o");
                 output.WriteLine("  backlog config --provider copilot-sdk --theme uv --log-level debug --log-format json");
                 return;
 
@@ -1827,7 +1827,7 @@ public static class Program
                 output.WriteLine("  --scope <session|user|all> Storage scope (default: session; 'user' persists on Windows; 'all' for clear)");
                 output.WriteLine("  --verify                 Execute live API authentication check before saving/confirming");
                 output.WriteLine("  --offline                Skip live API verification (format validation only)");
-                output.WriteLine("  --gateway-url <url>      Custom OpenAI/xAI Gateway or Azure OpenAI endpoint URL");
+                output.WriteLine("  --gateway-url <url>      Custom OpenAI/xAI Gateway or Azure OpenAI endpoint URL (e.g. https://openai.vocareum.com/v1)");
                 output.WriteLine("  --json                   Emit masked key readiness as JSON (never includes plaintext)");
                 output.WriteLine();
                 output.WriteLine("EXAMPLES:");
@@ -1835,6 +1835,7 @@ public static class Program
                 output.WriteLine("  backlog keys set grok --verify                       # Set XAI_API_KEY from https://console.x.ai");
                 output.WriteLine("  backlog keys set gemini --verify");
                 output.WriteLine("  backlog keys set openai --api-key sk-proj-... --scope user");
+                output.WriteLine("  backlog keys set openai --gateway-url https://openai.vocareum.com/v1 --verify");
                 output.WriteLine("  backlog keys validate all");
                 output.WriteLine("  backlog keys verify claude");
                 output.WriteLine("  backlog keys clear openai --scope all");

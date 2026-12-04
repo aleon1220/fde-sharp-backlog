@@ -57,8 +57,14 @@ public sealed class OpenAiGatewayClientTests
 
         Assert.Equal("https://settings.gateway.internal/v1", fromSettings.BaseUrl);
         Assert.Equal("settings.json", fromSettings.BaseUrlSource);
+        Assert.True(fromSettings.IsCustomBaseUrl);
         Assert.Equal(OpenAiWireApi.Responses, fromSettings.WireApi);
         Assert.False(fromSettings.IsConfiguredForLive);
+
+        var directDefault = OpenAiGatewayClient.ResolveConfiguration(environmentReader: _ => null);
+        Assert.Equal(OpenAiGatewayClient.DefaultBaseUrl, directDefault.BaseUrl);
+        Assert.False(directDefault.IsCustomBaseUrl);
+        Assert.Equal(OpenAiWireApi.ChatCompletions, directDefault.WireApi);
     }
 
     [Fact]
@@ -90,6 +96,8 @@ public sealed class OpenAiGatewayClientTests
 
     [Theory]
     [InlineData("https://api.openai.com/v1/", true, "https://api.openai.com/v1")]
+    [InlineData("https://openai.vocareum.com/v1/", true, "https://openai.vocareum.com/v1")]
+    [InlineData("https://openai.vocareum.com", true, "https://openai.vocareum.com")]
     [InlineData("http://localhost:11434", true, "http://localhost:11434")]
     [InlineData("https://proxy.internal/llm/v1/", true, "https://proxy.internal/llm/v1")]
     [InlineData("", false, "")]
@@ -123,6 +131,10 @@ public sealed class OpenAiGatewayClientTests
             OpenAiGatewayClient.BuildGenerationEndpointUri("https://api.openai.com/v1", OpenAiWireApi.ChatCompletions, "gpt-4o").AbsoluteUri);
 
         Assert.Equal(
+            "https://openai.vocareum.com/v1/chat/completions",
+            OpenAiGatewayClient.BuildGenerationEndpointUri("https://openai.vocareum.com/v1", OpenAiWireApi.ChatCompletions, "gpt-4o").AbsoluteUri);
+
+        Assert.Equal(
             "https://api.openai.com/v1/responses",
             OpenAiGatewayClient.BuildGenerationEndpointUri("https://api.openai.com/v1", OpenAiWireApi.Responses, "gpt-4o").AbsoluteUri);
 
@@ -145,6 +157,10 @@ public sealed class OpenAiGatewayClientTests
         Assert.Equal(
             "https://gateway.internal/v1/models",
             OpenAiGatewayClient.BuildModelsEndpointUri("https://gateway.internal").AbsoluteUri);
+
+        Assert.Equal(
+            "https://openai.vocareum.com/v1/models",
+            OpenAiGatewayClient.BuildModelsEndpointUri("https://openai.vocareum.com/v1").AbsoluteUri);
 
         Assert.Equal(
             "https://proxy.corp/llm/models",

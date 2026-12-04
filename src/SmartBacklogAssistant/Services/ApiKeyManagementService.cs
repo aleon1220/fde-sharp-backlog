@@ -241,7 +241,7 @@ public sealed partial class ApiKeyManagementService
             PrimaryEnvVar: OpenAiGatewayClient.ApiKeyEnvVar,
             AliasEnvVars: [],
             KeyPortalUrl: OpenAiApiKeysUrl,
-            ExpectedFormatHint: "Starts with 'sk-' (e.g. sk-proj-...), or a >=12-char gateway token when --gateway-url / OPENAI_BASE_URL is configured."),
+            ExpectedFormatHint: "Starts with 'sk-' for OpenAI Direct (api.openai.com/v1), or a >=12-char gateway token for custom URLs (e.g. https://openai.vocareum.com/v1 via --gateway-url / OPENAI_BASE_URL)."),
         AiProviderType.AzureOpenAi => new ProviderKeyMetadata(
             Provider: AiProviderType.AzureOpenAi,
             Code: "azure",
@@ -332,15 +332,20 @@ public sealed partial class ApiKeyManagementService
                     persistedBaseUrl: persistedOpenAiBaseUrl,
                     explicitWireApi: explicitOpenAiWireApi,
                     persistedWireApi: persistedOpenAiWireApi);
+                var endpointMode = openAiConfig.IsCustomBaseUrl ? "custom" : "default";
                 detail = !openAiConfig.IsValidBaseUrl
                     ? openAiConfig.ValidationError!
                     : isConfigured
-                        ? $"{activeEnvVar} [{maskedKey}] @ {openAiConfig.BaseUrl} ({openAiConfig.WireApiCode})"
-                        : $"Set {metadata.PrimaryEnvVar} @ {openAiConfig.BaseUrl} ({openAiConfig.WireApiCode})";
+                        ? $"{activeEnvVar} [{maskedKey}] @ {openAiConfig.BaseUrl} ({endpointMode} • {openAiConfig.WireApiCode})"
+                        : $"Set {metadata.PrimaryEnvVar} @ {openAiConfig.BaseUrl} ({endpointMode} • {openAiConfig.WireApiCode})";
                 if (!openAiConfig.IsValidBaseUrl)
                 {
                     companionWarning = true;
                     companionNote = openAiConfig.ValidationError;
+                }
+                else if (string.Equals(openAiConfig.BaseUrlSource, $"Env {OpenAiGatewayClient.AzureEndpointEnvVar}", StringComparison.Ordinal))
+                {
+                    companionNote = $"Inheriting {OpenAiGatewayClient.AzureEndpointEnvVar}; configure OpenAI Gateway URL explicitly to use api.openai.com/v1 or a custom gateway.";
                 }
 
                 break;
@@ -636,7 +641,7 @@ public sealed partial class ApiKeyManagementService
                     AccessibleModelCount: null,
                     Summary: $"No {metadata.DisplayName} API key is currently configured.",
                     ErrorMessage: $"No API key configured for '{metadata.Code}' ({metadata.PrimaryEnvVar}).",
-                    ActionableHint: $"Run 'backlog keys set {metadata.Code}' or Workspace & Settings -> [K] Manage AI Provider API Keys.");
+                    ActionableHint: $"Run 'backlog keys set {metadata.Code}' or Workspace & Settings -> [1] AI Providers Management.");
             }
         }
 
@@ -661,6 +666,7 @@ public sealed partial class ApiKeyManagementService
 
         var sw = Stopwatch.StartNew();
         var endpointChecked = metadata.KeyPortalUrl;
+        var isCustomOpenAiGateway = false;
 
         try
         {
@@ -691,6 +697,7 @@ public sealed partial class ApiKeyManagementService
                         explicitApiKey: trimmed,
                         explicitBaseUrl: explicitOpenAiBaseUrl,
                         persistedBaseUrl: persistedOpenAiBaseUrl);
+                    isCustomOpenAiGateway = config.IsCustomBaseUrl;
                     endpointChecked = config.IsValidBaseUrl
                         ? OpenAiGatewayClient.BuildModelsEndpointUri(config.BaseUrl, config.AzureApiVersion).GetLeftPart(UriPartial.Path)
                         : config.BaseUrl;
@@ -863,7 +870,7 @@ public sealed partial class ApiKeyManagementService
             var statusCode = TryExtractHttpStatusCode(redactedError);
             var hint = ex is ApiKeyValidationException customEx && !string.IsNullOrWhiteSpace(customEx.ActionableHint)
                 ? customEx.ActionableHint
-                : BuildLiveVerificationHint(provider, statusCode);
+                : BuildLiveVerificationHint(provider, statusCode, isCustomOpenAiGateway);
 
             LogEvents.ApiKeyLiveVerificationFailed(_logger, metadata.Code, maskedKey, endpointChecked, redactedError);
             return new ApiKeyLiveVerificationResult(
@@ -1225,7 +1232,7 @@ public sealed partial class ApiKeyManagementService
                     persistedBaseUrl: persistedOpenAiBaseUrl);
                 if (!gatewayConfig.IsCustomBaseUrl && !trimmed.StartsWith("sk-", StringComparison.Ordinal))
                 {
-                    return $"Invalid OpenAI API key [{maskedKey}]: standard OpenAI keys start with 'sk-' (e.g. 'sk-proj-...'). Configure --gateway-url / OPENAI_BASE_URL if using a non-OpenAI proxy key.";
+                    return $"Invalid OpenAI API key [{maskedKey}]: standard OpenAI keys start with 'sk-' (e.g. 'sk-proj-...'). Configure a custom gateway URL (e.g. https://openai.vocareum.com/v1 via --gateway-url, OPENAI_BASE_URL, or AI Providers Management) if using a non-OpenAI proxy key.";
                 }
 
                 return null;
@@ -1486,7 +1493,10 @@ public sealed partial class ApiKeyManagementService
             : null;
     }
 
-    private static string BuildLiveVerificationHint(AiProviderType provider, int? statusCode)
+    private static string BuildLiveVerificationHint(
+        AiProviderType provider,
+        int? statusCode,
+        bool isCustomOpenAiGateway = false)
     {
         var meta = GetMetadata(provider);
         if (statusCode == 429)
@@ -1494,10 +1504,15 @@ public sealed partial class ApiKeyManagementService
             return $"Provider rate limit reached for '{meta.Code}'. Wait briefly and re-verify.";
         }
 
+        if (provider == AiProviderType.OpenAiGateway && isCustomOpenAiGateway && statusCode is 404 or 405 or 501)
+        {
+            return $"Custom gateway returned HTTP {statusCode} on /models (some OpenAI-compatible gateways such as https://openai.vocareum.com/v1 only expose /chat/completions). Save the key and test with 'backlog draft --preview'.";
+        }
+
         return provider switch
         {
             AiProviderType.GoogleGemini => $"Verify your Gemini key at {meta.KeyPortalUrl} and confirm Generative Language API access.",
-            AiProviderType.OpenAiGateway => $"Verify {meta.PrimaryEnvVar} and gateway URL (--gateway-url / {OpenAiGatewayClient.BaseUrlEnvVar}).",
+            AiProviderType.OpenAiGateway => $"Verify {meta.PrimaryEnvVar} and gateway URL (https://api.openai.com/v1 default, or custom URL e.g. https://openai.vocareum.com/v1 via --gateway-url / {OpenAiGatewayClient.BaseUrlEnvVar}).",
             AiProviderType.XaiGrok => $"Verify {meta.PrimaryEnvVar} at {meta.KeyPortalUrl} and confirm model permissions ({ModelCatalogService.XaiModelsDocsUrl}).",
             AiProviderType.AzureOpenAi => $"Verify {meta.PrimaryEnvVar} and {OpenAiGatewayClient.AzureEndpointEnvVar} in Azure Portal / Foundry ({meta.KeyPortalUrl}).",
             AiProviderType.AnthropicClaude => $"Verify {meta.PrimaryEnvVar} at {meta.KeyPortalUrl}.",

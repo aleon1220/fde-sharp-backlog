@@ -1,6 +1,6 @@
 # Archive — Deprecated Functionality
 
-Historical reference for Smart Backlog Assistant features superseded by the **Tweaks 1.5** milestone (Issues #71–#77). Existing workflows and discovery inputs remain compatible; use the replacement features linked below for active development.
+Historical reference for Smart Backlog Assistant features superseded by the **Tweaks 1.5** milestone (Issues #71–#79). Existing workflows and discovery inputs remain compatible; use the replacement features linked below for active development.
 
 ---
 
@@ -74,6 +74,21 @@ Superseded by single-write batched frame output and zero-DSR differential prompt
 ```bash
 # Non-blocking offline model discovery inside headless CLI or REPL (/models):
 backlog models --provider gemini --offline
+```
+
+---
+
+## Legacy Split Settings AI Menu Entries (`[1]` Provider, `[2]` Live AI, `[K]` Keys)
+
+Superseded by the unified **AI Providers Management** control plane (`Workspace & Settings -> [1] AI Providers Management`) and explicit OpenAI Direct vs. Custom Gateway configuration ([Issue #79](https://github.com/aleon1220/fde-sharp-backlog/issues/79)) documented in [interactive-repl.md](usage/interactive-repl.md) and [providers.md](configuration/providers.md).
+
+* **Legacy Fragmented Settings Entries (`[1..9, K]`):** Earlier Settings menus split `[1]` Select AI Provider, `[2]` Toggle Live AI API, `[9]` Select Log Level, and `[K]` Manage AI Provider API Keys across top-level `Workspace & Settings`, requiring multiple hops when entering custom OpenAI gateway URLs before API keys.
+* **Current Replacement (`Workspace & Settings [1..8]`):** `Workspace & Settings` now groups all AI controls under **`[1] AI Providers Management`** (`[1] Select AI`, `[2] Manage AI Provider API Keys`, `[3] Select Model`, `[4] OpenAI Endpoint & Gateway API` with OpenAI Direct `https://api.openai.com/v1` default vs. pasted custom URLs such as `https://openai.vocareum.com/v1`, `[5] Toggle Live AI API`, and `[6] Verify All Configured Keys`), streamlining Settings to `[1..8]` while keeping `/providers`, `/provider`, `/keys`, `/models`, and `/live` slash commands working directly.
+
+```bash
+# Direct REPL access to the unified AI Providers hub or OpenAI custom gateway setup:
+# In REPL: /providers   (or [4] Workspace & Settings -> [1] AI Providers Management)
+backlog config --provider openai --gateway-url https://openai.vocareum.com/v1 --wire-api chat
 ```
 
 ---

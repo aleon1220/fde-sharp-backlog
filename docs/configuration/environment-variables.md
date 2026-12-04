@@ -18,9 +18,9 @@ export SBA_LOG_LEVEL="Warning"
 | --- | --- | --- |
 | `SBA_WORKSPACE_ROOT` | Workspace root directory override | Overrides default `/mnt/c/workspace` (WSL2) and `c:\workspace` (Windows); creates `<root>/smart-backlog-assistant/{in,out}`; overridden by `-w, --workspace` |
 | `SBA_OSC52` | ANSI OSC 52 terminal clipboard toggle | Set `1`/`on`/`true` to force OSC 52 clipboard output (auto-wraps for `tmux` when `TMUX` is set) or `0`/`off`/`false` to disable |
-| `GEMINI_API_KEY` | Google Gemini REST API key | Primary Gemini key (aliases: `GOOGLE_API_KEY`, `AI_API_KEY`); managed via `keys` / `[K]` or `--api-key`; never written to `settings.json` |
-| `OPENAI_API_KEY` | OpenAI Gateway / compatible proxy API key | Sent as `Authorization: Bearer` (or Azure `api-key` on Azure hosts); overridden by `--api-key`; never written to `settings.json` |
-| `OPENAI_BASE_URL` | Custom OpenAI Gateway base URL | Defaults to `https://api.openai.com/v1`; supports bare domains, custom subpaths, and Azure endpoints; overridden by `--gateway-url` (`--base-url`) |
+| `GEMINI_API_KEY` | Google Gemini REST API key | Primary Gemini key (aliases: `GOOGLE_API_KEY`, `AI_API_KEY`); managed via `keys` / AI Providers Management or `--api-key`; never written to `settings.json` |
+| `OPENAI_API_KEY` | OpenAI Direct / custom gateway API key | Sent as `Authorization: Bearer` (or Azure `api-key` on Azure hosts); overridden by `--api-key`; never written to `settings.json` |
+| `OPENAI_BASE_URL` | Custom OpenAI Gateway base URL | Defaults to OpenAI Direct `https://api.openai.com/v1`; supports custom OpenAI-compatible endpoints (e.g. `https://openai.vocareum.com/v1`), custom subpaths, and Azure endpoints; overridden by `--gateway-url` (`--base-url`) |
 | `OPENAI_WIRE_API` | OpenAI Gateway wire protocol | `chat` (`/v1/chat/completions`, default) or `responses` (`/v1/responses`); alias `OPENAI_API_MODE`; overridden by `--wire-api` |
 | `OPENAI_MODEL` | Default OpenAI Gateway model ID | Defaults to `gpt-4o`; supports standard IDs (`gpt-4.1-mini`) and `vendor/model` gateway slugs |
 | `XAI_API_KEY` / `GROK_API_KEY` | xAI Grok REST API key | Sent as `Authorization: Bearer` against `https://api.x.ai/v1`; auto-strips outer quotes/`Bearer `; managed via `keys set grok` or `--api-key`; obtain from `https://console.x.ai`; never written to `settings.json` |
@@ -32,8 +32,8 @@ export SBA_LOG_LEVEL="Warning"
 | `COPILOT_CLI_URL` | Attached remote runtime over TCP | Accepts `host:port`, `http://host:port`, or `[::1]:port` (`RuntimeConnection.ForTcp`) |
 | `COPILOT_SDK_DEFAULT_CONNECTION` | Default local transport | `inprocess` (SDK v2 default) or `stdio` |
 | `COPILOT_MODEL` / `GEMINI_MODEL` | Copilot / Gemini model ID override | Defaults: `gpt-5-mini` (`copilot-sdk`), `gemini-3.8-flash` (`gemini`) |
-| `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_ENDPOINT` | Azure OpenAI / AI Foundry key & endpoint | Managed via `[K]` / `keys set azure` or env vars; supports direct HTTP & BYOK Copilot SDK modes |
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` | Anthropic Claude API key & optional base URL | Managed via `[K]` / `keys set claude` or env vars; supports live verification & model listing |
+| `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_ENDPOINT` | Azure OpenAI / AI Foundry key & endpoint | Managed via AI Providers Management / `keys set azure` or env vars; supports direct HTTP & BYOK Copilot SDK modes |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` | Anthropic Claude API key & optional base URL | Managed via AI Providers Management / `keys set claude` or env vars; supports live verification & model listing |
 | `SBA_LOG_LEVEL` | Diagnostic `stderr` log severity | `Trace`, `Debug`, `Information`, `Warning` (default), `Error`, `Critical`, `None` (`Quiet`) |
 | `SBA_LOG_FORMAT` | Diagnostic `stderr` log format | `text` (default timestamped) or `json` (structured NDJSON); always routed to `stderr` |
 | `NUGET_PROXY_FEED_URL` | Upstream NuGet caching proxy URL | HTTPS feed URL (GitHub Packages, Azure Artifacts, Artifactory); set `NUGET_PROXY_ONLY=true` to disable direct `nuget.org` fallback |

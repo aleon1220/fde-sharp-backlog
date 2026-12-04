@@ -73,7 +73,7 @@ TITLE="$(backlog preview latest --copy title 2>/dev/null)"
 # Persist workspace settings in $SBA_WORKSPACE_ROOT/smart-backlog-assistant/settings.json
 backlog config --json on --in ./in --out ./out --theme uv --provider copilot-sdk --verbosity bal --log-level info --log-format text
 backlog config --provider grok --model grok-4.7
-backlog config --provider openai --gateway-url https://proxy.internal/v1 --wire-api responses -m gpt-4.1-mini
+backlog config --provider openai --gateway-url https://openai.vocareum.com/v1 --wire-api chat -m gpt-4o
 backlog config --show
 ```
 
@@ -90,6 +90,7 @@ backlog keys status --json
 backlog keys set gemini
 backlog keys set grok --verify
 backlog keys set openai --verify --scope user
+backlog keys set openai --gateway-url https://openai.vocareum.com/v1 --verify
 backlog keys set azure --gateway-url https://<resource>.openai.azure.com --verify
 backlog keys validate claude
 backlog keys verify all

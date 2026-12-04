@@ -78,7 +78,7 @@
       "type": ["string", "null"],
       "format": "uri",
       "default": null,
-      "description": "Custom OpenAI-compatible gateway base URL persisted for the 'openai' provider (defaults to https://api.openai.com/v1 when null)."
+      "description": "Custom OpenAI-compatible gateway base URL persisted for the 'openai' provider (for example https://openai.vocareum.com/v1; defaults to OpenAI Direct https://api.openai.com/v1 when null)."
     },
     "openAiWireApi": {
       "type": ["string", "null"],
