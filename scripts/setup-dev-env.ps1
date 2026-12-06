@@ -13,6 +13,44 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $ScriptDir "..")).Path
 $SolutionPath = Join-Path $RepoRoot "SmartBacklogAssistant.slnx"
 
+$UseColor = [string]::IsNullOrEmpty($env:NO_COLOR) -and ($env:TERM -ne "dumb")
+$IconOk = [char]::ConvertFromUtf32(0x2705)
+$IconWarn = [char]::ConvertFromUtf32(0x26A0)
+$IconFail = [char]::ConvertFromUtf32(0x274C)
+
+function Write-ColorLine {
+    param(
+        [string]$Text = "",
+        [string]$Color = ""
+    )
+    if (-not $UseColor -or [string]::IsNullOrEmpty($Color)) {
+        Write-Host $Text
+    }
+    else {
+        Write-Host $Text -ForegroundColor $Color
+    }
+}
+
+function Write-StatusLine {
+    param(
+        [string]$Badge,
+        [string]$BadgeColor,
+        [string]$Message,
+        [string]$MessageColor = ""
+    )
+    if (-not $UseColor) {
+        Write-Host ("{0} {1}" -f $Badge, $Message)
+        return
+    }
+    Write-Host -NoNewline ("{0} " -f $Badge) -ForegroundColor $BadgeColor
+    if ([string]::IsNullOrEmpty($MessageColor)) {
+        Write-Host $Message
+    }
+    else {
+        Write-Host $Message -ForegroundColor $MessageColor
+    }
+}
+
 if ($Help) {
     @"
 Usage: .\scripts\setup-dev-env.ps1 [OPTIONS]
@@ -76,8 +114,8 @@ function Get-ScopedEnvValue {
     return $null
 }
 
-Write-Host "=== SmartBacklogAssistant Developer Environment Pre-Flight (Windows) ==="
-Write-Host ("Repository : {0}" -f $RepoRoot)
+Write-ColorLine "=== SmartBacklogAssistant Developer Environment Pre-Flight (Windows) ===" "Cyan"
+Write-ColorLine ("Repository : {0}" -f $RepoRoot) "DarkGray"
 
 $failures = 0
 
@@ -85,8 +123,8 @@ $failures = 0
 $dotnetInfo = Resolve-DotNetExecutable
 $dotnetBin = $null
 if ($null -eq $dotnetInfo) {
-    Write-Host "[FAIL] .NET 10 SDK not found on PATH or in `$HOME\.dotnet."
-    Write-Host "       Install .NET 10 SDK: https://dotnet.microsoft.com/download/dotnet/10.0"
+    Write-StatusLine ("{0} [FAIL]" -f $IconFail) "Red" ".NET 10 SDK not found on PATH or in `$HOME\.dotnet." "Red"
+    Write-ColorLine "          Install .NET 10 SDK: https://dotnet.microsoft.com/download/dotnet/10.0" "Yellow"
     $failures++
 }
 else {
@@ -108,13 +146,13 @@ else {
     }
 
     if ($major -lt 10) {
-        Write-Host ("[FAIL] Found .NET SDK '{0}' at '{1}', but .NET 10.0+ SDK is required." -f $dotnetVersion, $dotnetBin)
+        Write-StatusLine ("{0} [FAIL]" -f $IconFail) "Red" ("Found .NET SDK '{0}' at '{1}', but .NET 10.0+ SDK is required." -f $dotnetVersion, $dotnetBin) "Red"
         $failures++
     }
     else {
-        Write-Host ("[OK]   .NET SDK {0} ({1})" -f $dotnetVersion, $dotnetBin)
+        Write-StatusLine ("{0} [OK]  " -f $IconOk) "Green" (".NET SDK {0} ({1})" -f $dotnetVersion, $dotnetBin)
         if ($dotnetInfo.ViaUserHome) {
-            Write-Host "[INFO] Add user-scoped .NET to PATH: `$env:PATH = `"`$env:USERPROFILE\.dotnet;`$env:PATH`""
+            Write-StatusLine ("{0} [WARN]" -f $IconWarn) "Yellow" "Add user-scoped .NET to PATH: `$env:PATH = `"`$env:USERPROFILE\.dotnet;`$env:PATH`"" "Cyan"
         }
     }
 }
@@ -137,18 +175,18 @@ $sbaOutDir = Join-Path $sbaProjectRoot "out"
 if ($InitWorkspace) {
     New-Item -ItemType Directory -Force -Path $sbaInDir | Out-Null
     New-Item -ItemType Directory -Force -Path $sbaOutDir | Out-Null
-    Write-Host ("[OK]   Workspace initialized: {0} (in + out ready)" -f $sbaProjectRoot)
+    Write-StatusLine ("{0} [OK]  " -f $IconOk) "Green" ("Workspace initialized: {0} (in + out ready)" -f $sbaProjectRoot)
 }
 elseif ((Test-Path -LiteralPath $sbaInDir -PathType Container) -and (Test-Path -LiteralPath $sbaOutDir -PathType Container)) {
-    Write-Host ("[OK]   Workspace ready: {0}" -f $sbaProjectRoot)
+    Write-StatusLine ("{0} [OK]  " -f $IconOk) "Green" ("Workspace ready: {0}" -f $sbaProjectRoot)
 }
 else {
-    Write-Host ("[INFO] Workspace root: {0} (run with -InitWorkspace or set SBA_WORKSPACE_ROOT)" -f $effectiveWorkspace)
+    Write-StatusLine ("{0} [WARN]" -f $IconWarn) "Yellow" ("Workspace root missing/uninitialized: {0} (run with -InitWorkspace or set SBA_WORKSPACE_ROOT)" -f $effectiveWorkspace) "Yellow"
 }
 
 # 3. AI Provider Credentials & CLI Readiness (Masked Only)
 Write-Host ""
-Write-Host "--- AI Provider Readiness (Secrets Masked) ---"
+Write-ColorLine "--- AI Provider Readiness (Secrets Masked) ---" "Cyan"
 $envGroups = @(
     @{ Label = "Google Gemini "; Vars = @("GEMINI_API_KEY", "GOOGLE_API_KEY", "AI_API_KEY") },
     @{ Label = "OpenAI Gateway"; Vars = @("OPENAI_API_KEY") },
@@ -171,61 +209,61 @@ foreach ($group in $envGroups) {
     }
 
     if ($null -ne $found) {
-        Write-Host ("[OK]   {0} : {1} [{2}] ({3})" -f $group.Label, $foundName, (Mask-Secret $found.Value), $found.Scope)
+        Write-StatusLine ("{0} [OK]  " -f $IconOk) "Green" ("{0} : {1} [{2}] ({3})" -f $group.Label, $foundName, (Mask-Secret $found.Value), $found.Scope)
     }
     else {
-        Write-Host ("[INFO] {0} : not set (optional; or use --offline / 'backlog keys set')" -f $group.Label)
+        Write-StatusLine ("{0} [WARN]" -f $IconWarn) "Yellow" ("{0} : {1} not set (optional; or use --offline / 'backlog keys set')" -f $group.Label, $IconFail) "Red"
     }
 }
 
 $copilotCmd = Get-Command "copilot" -ErrorAction SilentlyContinue
 if ($copilotCmd) {
-    Write-Host ("[OK]   Copilot CLI   : {0}" -f $copilotCmd.Source)
+    Write-StatusLine ("{0} [OK]  " -f $IconOk) "Green" ("Copilot CLI   : {0}" -f $copilotCmd.Source)
 }
 else {
-    Write-Host "[INFO] Copilot CLI   : not found on PATH (optional for copilot-sdk)"
+    Write-StatusLine ("{0} [WARN]" -f $IconWarn) "Yellow" ("Copilot CLI   : {0} not found on PATH (optional for copilot-sdk)" -f $IconFail) "Red"
 }
 
 $ghCmd = Get-Command "gh" -ErrorAction SilentlyContinue
 if ($ghCmd) {
-    Write-Host ("[OK]   GitHub CLI    : {0}" -f $ghCmd.Source)
+    Write-StatusLine ("{0} [OK]  " -f $IconOk) "Green" ("GitHub CLI    : {0}" -f $ghCmd.Source)
 }
 else {
-    Write-Host "[INFO] GitHub CLI    : not found on PATH (optional)"
+    Write-StatusLine ("{0} [WARN]" -f $IconWarn) "Yellow" ("GitHub CLI    : {0} not found on PATH (optional)" -f $IconFail) "Red"
 }
 
 # 4. Container & WSL2 Readiness
 Write-Host ""
-Write-Host "--- Container & Virtualization Tooling ---"
+Write-ColorLine "--- Container & Virtualization Tooling ---" "Cyan"
 $podmanCmd = Get-Command "podman" -ErrorAction SilentlyContinue
 $dockerCmd = Get-Command "docker" -ErrorAction SilentlyContinue
 if ($podmanCmd) {
-    Write-Host ("[OK]   Podman        : {0}" -f $podmanCmd.Source)
+    Write-StatusLine ("{0} [OK]  " -f $IconOk) "Green" ("Podman        : {0}" -f $podmanCmd.Source)
 }
 elseif ($dockerCmd) {
-    Write-Host ("[OK]   Docker        : {0}" -f $dockerCmd.Source)
+    Write-StatusLine ("{0} [OK]  " -f $IconOk) "Green" ("Docker        : {0}" -f $dockerCmd.Source)
 }
 else {
-    Write-Host "[INFO] Container CLI : neither podman nor docker found on PATH (optional)"
+    Write-StatusLine ("{0} [WARN]" -f $IconWarn) "Yellow" ("Container CLI : {0} neither podman nor docker found on PATH (optional)" -f $IconFail) "Red"
 }
 
 $wslCmd = Get-Command "wsl" -ErrorAction SilentlyContinue
 if ($wslCmd) {
-    Write-Host ("[OK]   WSL2 CLI      : {0}" -f $wslCmd.Source)
+    Write-StatusLine ("{0} [OK]  " -f $IconOk) "Green" ("WSL2 CLI      : {0}" -f $wslCmd.Source)
 }
 else {
-    Write-Host "[INFO] WSL2 CLI      : not found (optional)"
+    Write-StatusLine ("{0} [WARN]" -f $IconWarn) "Yellow" ("WSL2 CLI      : {0} not found (optional)" -f $IconFail) "Red"
 }
 
 if ($failures -gt 0) {
     Write-Host ""
-    Write-Host ("[FAIL] Pre-flight failed with {0} required dependency issue(s)." -f $failures) -ForegroundColor Red
+    Write-ColorLine ("{0} [FAIL] Pre-flight failed with {1} required dependency issue(s)." -f $IconFail, $failures) "Red"
     exit 1
 }
 
 if ($VerifyBuild) {
     Write-Host ""
-    Write-Host "--- Verifying Locked Restore, Release Build & Grouped Tests ---"
+    Write-ColorLine "--- Verifying Locked Restore, Release Build & Grouped Tests ---" "Cyan"
     & (Join-Path $ScriptDir "restore-nuget.ps1") -LockedMode:$true -Solution $SolutionPath
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -237,4 +275,4 @@ if ($VerifyBuild) {
 }
 
 Write-Host ""
-Write-Host "[OK]   Developer environment pre-flight complete."
+Write-StatusLine ("{0} [OK]  " -f $IconOk) "Green" "Developer environment pre-flight complete."

@@ -57,7 +57,10 @@ try {
 catch {
     $isRedirected = $true
 }
-$UseColor = (-not $isRedirected) -and [string]::IsNullOrEmpty($env:NO_COLOR)
+$UseColor = (-not $isRedirected -or $env:GITHUB_ACTIONS -eq "true" -or $env:FORCE_COLOR -eq "1") -and [string]::IsNullOrEmpty($env:NO_COLOR) -and ($env:TERM -ne "dumb")
+$IconOk = [char]::ConvertFromUtf32(0x2705)
+$IconWarn = [char]::ConvertFromUtf32(0x26A0)
+$IconFail = [char]::ConvertFromUtf32(0x274C)
 $PlainBuffer = if ($UseColor) { $null } else { New-Object System.Text.StringBuilder 8192 }
 
 function Write-ReportLine {
@@ -122,7 +125,7 @@ function Resolve-DotNetExecutable {
         }
     }
 
-    throw ".NET 10 SDK not found on PATH or in user-scoped .dotnet directory."
+    throw "$IconFail .NET 10 SDK not found on PATH or in user-scoped .dotnet directory."
 }
 
 $DomainMap = @{
@@ -313,7 +316,7 @@ $effectiveTrx = $TrxFile
 try {
     if (-not [string]::IsNullOrWhiteSpace($effectiveTrx)) {
         if (-not (Test-Path -LiteralPath $effectiveTrx -PathType Leaf)) {
-            throw "Specified -TrxFile '$effectiveTrx' was not found."
+            throw "$IconFail Specified -TrxFile '$effectiveTrx' was not found."
         }
     }
     else {
@@ -334,7 +337,12 @@ try {
         $resultsDir = Join-Path ([System.IO.Path]::GetTempPath()) ("sba-test-results-" + [System.Guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Force -Path $resultsDir | Out-Null
         $effectiveTrx = Join-Path $resultsDir "results.trx"
-        Write-Host "Running SmartBacklogAssistant test suite ($Configuration)..."
+        if ($UseColor) {
+            Write-Host "Running SmartBacklogAssistant test suite ($Configuration)..." -ForegroundColor Cyan
+        }
+        else {
+            Write-Host "Running SmartBacklogAssistant test suite ($Configuration)..."
+        }
 
         $dotnetArgs = New-Object 'System.Collections.Generic.List[string]'
         $dotnetArgs.Add("test")
@@ -629,7 +637,7 @@ try {
 
     if ($totalTests -eq 0) {
         Write-ReportLine ""
-        Write-ReportLine "  No test results found in TRX report." "Yellow"
+        Write-ReportLine "  $IconWarn No test results found in TRX report." "Yellow"
     }
     elseif ($NormalizedGroupBy -eq "hybrid") {
         $mdLines.Add("| Layer | Suite | Status | Passed | Failed | Skipped | Total | Duration |")
@@ -751,14 +759,14 @@ try {
 
     if ($failedList.Count -gt 0) {
         Write-ReportLine ""
-        Write-ReportLine "  Failed Tests ($($failedList.Count)):" "Red"
+        Write-ReportLine "  $IconFail Failed Tests ($($failedList.Count)):" "Red"
         $mdLines.Add("")
         $mdLines.Add("### Failed Tests ($($failedList.Count))")
         $mdLines.Add("")
         $failSb = New-Object System.Text.StringBuilder
         foreach ($item in $failedList) {
             $dur = Format-DurationMs $item.DurationMs
-            [void]$failSb.AppendLine("    [FAIL] $($item.DisplayName) ($dur)")
+            [void]$failSb.AppendLine("    [FAIL] $IconFail $($item.DisplayName) ($dur)")
             if (-not [string]::IsNullOrWhiteSpace($item.ErrorMsg)) {
                 [void]$failSb.AppendLine("           Reason: $($item.ErrorMsg)")
                 $mdLines.Add("- ``$($item.DisplayName)`` ($dur) - ``$($item.ErrorMsg)``")
@@ -792,7 +800,8 @@ try {
     Write-ReportLine ""
     Write-ReportLine "===================================================================================="
     $summaryColor = if ($totalFailed -eq 0) { "Green" } else { "Red" }
-    Write-ReportLine "  Summary: Passed: $totalPassed, Failed: $totalFailed, Skipped: $totalSkipped, Total: $totalTests | Suites: $totalSuites | Duration: $(Format-DurationMs $totalMs)" $summaryColor
+    $summaryIcon = if ($totalFailed -gt 0) { $IconFail } elseif ($totalSkipped -gt 0) { $IconWarn } else { $IconOk }
+    Write-ReportLine "  $summaryIcon Summary: Passed: $totalPassed, Failed: $totalFailed, Skipped: $totalSkipped, Total: $totalTests | Suites: $totalSuites | Duration: $(Format-DurationMs $totalMs)" $summaryColor
     if (-not $IsVerbose) {
         Write-ReportLine "  View: -GroupBy $NormalizedGroupBy (options: hybrid, layer, class, domain) | Run with -Details for per-test lines" "DarkGray"
     }

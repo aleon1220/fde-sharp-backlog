@@ -10,6 +10,18 @@ VERSION=""
 OUTPUT_DIR="$REPO_ROOT/artifacts/release"
 SKIP_SMOKE="false"
 
+if [[ -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
+  C_RED=$'\033[31m'
+  C_GREEN=$'\033[32m'
+  C_YELLOW=$'\033[33m'
+  C_CYAN=$'\033[36m'
+  C_BOLD=$'\033[1m'
+  C_DIM=$'\033[90m'
+  C_RESET=$'\033[0m'
+else
+  C_RED="" C_GREEN="" C_YELLOW="" C_CYAN="" C_BOLD="" C_DIM="" C_RESET=""
+fi
+
 usage() {
   cat <<'EOF'
 Usage: ./scripts/package-release.sh [OPTIONS]
@@ -35,7 +47,7 @@ resolve_dotnet() {
     printf '%s\n' "${HOME}/.dotnet/dotnet"
     return 0
   fi
-  echo "error: .NET 10 SDK not found on PATH or at \$HOME/.dotnet/dotnet." >&2
+  echo "${C_BOLD}${C_RED}❌ error:${C_RESET} ${C_RED}.NET 10 SDK not found on PATH or at \$HOME/.dotnet/dotnet.${C_RESET}" >&2
   return 1
 }
 
@@ -49,7 +61,7 @@ detect_rid() {
     Darwin:arm64) echo "osx-arm64" ;;
     Darwin:x86_64) echo "osx-x64" ;;
     *)
-      echo "error: Unsupported OS/arch '$os_name:$arch_name'. Pass --rid explicitly." >&2
+      echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Unsupported OS/arch '$os_name:$arch_name'. Pass --rid explicitly." >&2
       return 1
       ;;
   esac
@@ -62,7 +74,7 @@ compute_sha256() {
   elif command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "$file_path" | awk '{print $1}'
   else
-    echo "error: Neither sha256sum nor shasum is installed." >&2
+    echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Neither sha256sum nor shasum is installed." >&2
     return 1
   fi
 }
@@ -70,17 +82,17 @@ compute_sha256() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --rid)
-      [[ $# -ge 2 ]] || { echo "error: --rid requires a value" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "${C_BOLD}${C_RED}❌ error:${C_RESET} --rid requires a value" >&2; exit 2; }
       RID="$2"
       shift 2
       ;;
     --version)
-      [[ $# -ge 2 ]] || { echo "error: --version requires a value" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "${C_BOLD}${C_RED}❌ error:${C_RESET} --version requires a value" >&2; exit 2; }
       VERSION="$2"
       shift 2
       ;;
     --output-dir)
-      [[ $# -ge 2 ]] || { echo "error: --output-dir requires a value" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "${C_BOLD}${C_RED}❌ error:${C_RESET} --output-dir requires a value" >&2; exit 2; }
       OUTPUT_DIR="$2"
       shift 2
       ;;
@@ -93,7 +105,7 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     *)
-      echo "error: Unknown option '$1'" >&2
+      echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Unknown option '$1'" >&2
       usage >&2
       exit 2
       ;;
@@ -111,7 +123,7 @@ fi
 
 CLEAN_VERSION="${VERSION#v}"
 if [[ ! "$CLEAN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-  echo "error: Invalid semantic version '$VERSION'. Expected formats like 1.1.0, v1.1.0, or v1.2.0-rc.1." >&2
+  echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Invalid semantic version '$VERSION'. Expected formats like 1.1.0, v1.1.0, or v1.2.0-rc.1." >&2
   exit 2
 fi
 
@@ -138,10 +150,10 @@ STAGE_PARENT="$WORK_DIR/stage"
 STAGE_DIR="$STAGE_PARENT/$PACKAGE_NAME"
 mkdir -p "$PUBLISH_DIR" "$STAGE_DIR"
 
-echo "Packaging SmartBacklogAssistant release artifact:"
-echo "  dotnet     : $DOTNET_BIN ($("$DOTNET_BIN" --version))"
-echo "  version    : v$CLEAN_VERSION"
-echo "  rid        : $RID"
+echo "${C_BOLD}${C_CYAN}Packaging SmartBacklogAssistant release artifact:${C_RESET}"
+echo "  dotnet     : ${C_GREEN}$DOTNET_BIN${C_RESET} ($("$DOTNET_BIN" --version))"
+echo "  version    : ${C_CYAN}v$CLEAN_VERSION${C_RESET}"
+echo "  rid        : ${C_CYAN}$RID${C_RESET}"
 echo "  output-dir : $OUTPUT_DIR"
 
 "$DOTNET_BIN" restore "$PROJECT_PATH" \
@@ -167,7 +179,7 @@ echo "  output-dir : $OUTPUT_DIR"
   -o "$PUBLISH_DIR"
 
 if [[ ! -f "$PUBLISH_DIR/SmartBacklogAssistant" ]]; then
-  echo "error: Expected published binary '$PUBLISH_DIR/SmartBacklogAssistant' was not produced." >&2
+  echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Expected published binary '$PUBLISH_DIR/SmartBacklogAssistant' was not produced." >&2
   exit 1
 fi
 
@@ -189,15 +201,15 @@ tar -C "$STAGE_PARENT" -czf "$ARCHIVE_PATH" "$PACKAGE_NAME"
 HASH_HEX="$(compute_sha256 "$ARCHIVE_PATH")"
 printf '%s  %s\n' "$HASH_HEX" "$ARCHIVE_NAME" > "${ARCHIVE_PATH}.sha256"
 
-echo "Created archive : $ARCHIVE_PATH"
-echo "SHA-256         : $HASH_HEX"
+echo "${C_GREEN}✅ [OK]${C_RESET} Created archive : $ARCHIVE_PATH"
+echo "${C_GREEN}✅ [OK]${C_RESET} SHA-256         : $HASH_HEX"
 
 if [[ "$SKIP_SMOKE" == "true" ]]; then
-  echo "Skipping smoke verification (--skip-smoke)."
+  echo "${C_YELLOW}⚠️ [WARN]${C_RESET} Skipping smoke verification (--skip-smoke)."
   exit 0
 fi
 
-echo "Running out-of-repo packaged & standalone binary smoke verification..."
+echo "${C_BOLD}${C_CYAN}Running out-of-repo packaged & standalone binary smoke verification...${C_RESET}"
 
 # 1. Verify extracted archive outside git checkout
 SMOKE_ARCHIVE_DIR="$WORK_DIR/smoke-archive"
@@ -205,14 +217,14 @@ SMOKE_ARCHIVE_WS="$WORK_DIR/smoke-archive-ws"
 mkdir -p "$SMOKE_ARCHIVE_DIR" "$SMOKE_ARCHIVE_WS"
 ACTUAL_HASH="$(compute_sha256 "$ARCHIVE_PATH")"
 if [[ "$ACTUAL_HASH" != "$HASH_HEX" ]]; then
-  echo "error: Archive checksum mismatch ($ACTUAL_HASH != $HASH_HEX)." >&2
+  echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Archive checksum mismatch ($ACTUAL_HASH != $HASH_HEX)." >&2
   exit 1
 fi
 tar -C "$SMOKE_ARCHIVE_DIR" -xzf "$ARCHIVE_PATH"
 EXTRACTED_DIR="$SMOKE_ARCHIVE_DIR/$PACKAGE_NAME"
 
 VERSION_OUT="$(cd "$SMOKE_ARCHIVE_DIR" && "$EXTRACTED_DIR/SmartBacklogAssistant" --version)"
-echo "  archive --version : $VERSION_OUT"
+echo "  archive --version : ${C_CYAN}$VERSION_OUT${C_RESET}"
 printf '%s\n' "$VERSION_OUT" | grep -Fq "v${CLEAN_VERSION}"
 
 (cd "$SMOKE_ARCHIVE_DIR" && "$EXTRACTED_DIR/backlog" --help | grep -Fq "SUBCOMMANDS")
@@ -235,4 +247,4 @@ printf '%s\n' "$STATUS_BARE" | grep -Fq "(bundled in binary)"
 (cd "$WORK_DIR" && "$SMOKE_BARE_DIR/backlog" -w "$SMOKE_BARE_WS" draft "Verify Standalone Type02 Schedule" --type 02 --preview --offline --non-interactive | grep -Fq "schedule (Type02)")
 (cd "$WORK_DIR" && "$SMOKE_BARE_DIR/backlog" -w "$SMOKE_BARE_WS" process -i "$WORK_DIR/standalone-notes.txt" --dry-run --offline --non-interactive | grep -Fq "Standalone Smoke")
 
-echo "Smoke verification passed for extracted archive and standalone single-file binary!"
+echo "${C_GREEN}✅ [OK]${C_RESET} ${C_BOLD}Smoke verification passed for extracted archive and standalone single-file binary!${C_RESET}"

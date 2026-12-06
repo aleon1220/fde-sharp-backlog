@@ -169,7 +169,10 @@ public sealed class NuGetHardeningContractTests
             RedirectStandardError = true,
             UseShellExecute = false
         };
+        psi.Environment.Remove("NO_COLOR");
+        psi.Environment["TERM"] = "xterm-256color";
         psi.Environment["GEMINI_API_KEY"] = fakeSecret;
+        psi.Environment.Remove("ANTHROPIC_API_KEY");
 
         using var proc = Process.Start(psi)!;
         var stdout = proc.StandardOutput.ReadToEnd();
@@ -177,8 +180,13 @@ public sealed class NuGetHardeningContractTests
         proc.WaitForExit();
 
         Assert.Equal(0, proc.ExitCode);
-        Assert.Contains(".NET SDK 10.", stdout);
+        Assert.Contains(".NET SDK", stdout);
+        Assert.Contains("10.", stdout);
         Assert.Contains("****9876", stdout);
+        Assert.Contains("\x1b[", stdout);
+        Assert.Contains("✅", stdout);
+        Assert.Contains("⚠️", stdout);
+        Assert.Contains("❌", stdout);
         Assert.DoesNotContain(fakeSecret, stdout);
         Assert.DoesNotContain(fakeSecret, stderr);
     }
