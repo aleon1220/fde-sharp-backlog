@@ -5,12 +5,19 @@ Set up a local `.NET 10` development and UAT environment using isolated NuGet so
 ## Prerequisites & Hardened NuGet Restore (UAT & Pre-Production Runners)
 
 * **.NET 10 SDK** (`dotnet --version` >= `10.0`)
+* **One-Command Developer Bootstrap & Pre-Flight ([Issue #31](https://github.com/aleon1220/fde-sharp-backlog/issues/31) · `SBA-105`):**
+  * Run [`scripts/setup-dev-env.sh`](../../scripts/setup-dev-env.sh) (Linux/macOS) or [`scripts/setup-dev-env.ps1`](../../scripts/setup-dev-env.ps1) (Windows) to check `.NET 10 SDK` (including `$HOME/.dotnet`), workspace readiness (`SBA_WORKSPACE_ROOT`), masked AI provider credentials (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, `GITHUB_TOKEN`, `copilot` CLI), Podman/Docker, and Linux clipboard tools.
+  * Pass `--verify-build` (`-VerifyBuild` on Windows) to run locked NuGet restore, zero-warning Release build, and the grouped test suite in one step.
 * **Isolated Sources & Lockfile Determinism ([Issue #57](https://github.com/aleon1220/fde-sharp-backlog/issues/57)):**
   * Root [`nuget.config`](../../nuget.config) uses `<clear />` inside `<packageSources>` and `<disabledPackageSources>` while pinning `https://api.nuget.org/v3/index.json` (`protocolVersion="3"`), isolating restores from stale or disabled global/machine `NuGet.Config` entries.
   * [`Directory.Build.props`](../../Directory.Build.props) enables `RestorePackagesWithLockFile` (committed [`src/SmartBacklogAssistant/packages.lock.json`](../../src/SmartBacklogAssistant/packages.lock.json) and [`tests/SmartBacklogAssistant.Tests/packages.lock.json`](../../tests/SmartBacklogAssistant.Tests/packages.lock.json)) and automatically enforces `RestoreLockedMode=true` when `ContinuousIntegrationBuild=true`.
 * **Recommended One-Command Hardened Restore (Linux / macOS / Windows):**
 
 ```bash
+# Pre-flight developer environment check (add --verify-build for restore + Release build + grouped tests)
+./scripts/setup-dev-env.sh
+./scripts/setup-dev-env.sh --verify-build
+
 # Linux / macOS / WSL2 (enables HTTP retries, enforces --locked-mode, optionally repairs user NuGet.Config)
 ./scripts/restore-nuget.sh --locked-mode --fix-user-config
 
@@ -20,14 +27,15 @@ NUGET_ENABLE_ENHANCED_HTTP_RETRY=true dotnet restore SmartBacklogAssistant.slnx 
 ```
 
 ```powershell
-# Windows / PowerShell (hardened restore with HTTP retries + --locked-mode)
+# Windows / PowerShell pre-flight + hardened restore
+.\scripts\setup-dev-env.ps1 -VerifyBuild
 .\scripts\restore-nuget.ps1 -LockedMode $true -FixUserConfig
 ```
 
 * **Upstream Caching Proxies, Local Fallback Feeds & Ephemeral Token Auth:**
   * **Caching Proxy & Fallback Feeds:** Set `NUGET_PROXY_FEED_URL` (e.g., GitHub Packages `https://nuget.pkg.github.com/<owner>/index.json` or Azure Artifacts upstream to `nuget.org`; add `NUGET_PROXY_ONLY=true` for proxy-only air-gapped runners), `NUGET_FALLBACK_FEED_DIR` (local `.nupkg` directory), and/or `NUGET_FALLBACK_PACKAGES_DIR` (or repo-local `.nuget/fallback` expanded cache).
   * **Token-Scoped / Workload Identity CI Auth (Zero Static PATs):** Supply short-lived credentials via `NUGET_AUTH_TOKEN`, `VSS_NUGET_ACCESSTOKEN`, or `GITHUB_TOKEN` (for GitHub Packages) — [`scripts/restore-nuget.sh`](../../scripts/restore-nuget.sh) and [`scripts/restore-nuget.ps1`](../../scripts/restore-nuget.ps1) pass credentials in memory via `NuGetPackageSourceCredentials_upstream_proxy` without persisting secrets to disk, and [`SecretRedactor`](../../src/SmartBacklogAssistant/Services/SecretRedactor.cs) redacts `NUGET_AUTH_TOKEN` / `VSS_NUGET_ACCESSTOKEN` from CLI `stderr` diagnostics.
-  * **Pre-Production CI Gate:** [`.github/workflows/preprod-nuget-uat.yml`](../../.github/workflows/preprod-nuget-uat.yml) verifies lockfile-cached restores on `ubuntu-latest` and `windows-latest`, simulates poisoned user `NuGet.Config` drift, enables `id-token: write` for OIDC workload identity, and runs UAT smoke checks.
+  * **CI & Pre-Production Gates:** [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs locked restore, Release `-p:TreatWarningsAsErrors=true` build, grouped test summaries (`./scripts/test.sh` / `.\scripts\test.ps1`), bootstrap pre-flight, and headless CLI smoke checks on `ubuntu-latest` and `windows-latest`; [`.github/workflows/preprod-nuget-uat.yml`](../../.github/workflows/preprod-nuget-uat.yml) additionally simulates poisoned user `NuGet.Config` drift and enables `id-token: write` for OIDC workload identity.
 
 > [!NOTE]
 > **Troubleshooting Non-Clean Setups & Lockfiles During UAT ([Issue #57](https://github.com/aleon1220/fde-sharp-backlog/issues/57)):**
