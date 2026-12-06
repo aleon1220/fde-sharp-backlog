@@ -10,7 +10,8 @@ namespace SmartBacklogAssistant.Services;
 public sealed class PromptTemplateService
 {
     public const string RawDataPlaceholder = "{{RAW_DATA}}";
-    public const string DefaultPromptFilePath = "prompts/as-is-v1-prompt.md";
+    public const string DefaultPromptFilePath = "prompts/ai-user-story-work-item-prompt.md";
+    internal const string LegacyDefaultPromptFilePath = "prompts/as-is-v1-prompt.md";
     public const string Type01PromptFilePath = "prompts/prompt-goal-type01.md";
     public const string Type02PromptFilePath = "prompts/prompt-goal-type02.md";
     public const string GoalExpandPromptFilePath = "prompts/prompt-goal-expand.md";
@@ -40,7 +41,7 @@ public sealed class PromptTemplateService
 
     public bool IsBuiltInPromptPath(string? promptFilePath) =>
         !string.IsNullOrWhiteSpace(promptFilePath) &&
-        (MatchesBuiltInPath(promptFilePath, DefaultPromptFilePath) ||
+        (IsDefaultOrLegacyPromptPath(promptFilePath) ||
          MatchesBuiltInPath(promptFilePath, Type01PromptFilePath) ||
          MatchesBuiltInPath(promptFilePath, Type02PromptFilePath) ||
          MatchesBuiltInPath(promptFilePath, GoalExpandPromptFilePath));
@@ -52,7 +53,8 @@ public sealed class PromptTemplateService
             throw new ArgumentException("Prompt file path cannot be empty.", nameof(promptFilePath));
         }
 
-        if (!PathsMatch(promptFilePath, DefaultPromptFilePath))
+        if (!PathsMatch(promptFilePath, DefaultPromptFilePath) &&
+            !PathsMatch(promptFilePath, LegacyDefaultPromptFilePath))
         {
             return promptFilePath;
         }
@@ -194,6 +196,11 @@ public sealed class PromptTemplateService
             }
         }
 
+        if (PathsMatch(promptFilePath, LegacyDefaultPromptFilePath))
+        {
+            return TryFindExistingPromptPath(DefaultPromptFilePath);
+        }
+
         return null;
     }
 
@@ -225,9 +232,9 @@ public sealed class PromptTemplateService
             return null;
         }
 
-        if (MatchesBuiltInPath(promptFilePath, DefaultPromptFilePath))
+        if (IsDefaultOrLegacyPromptPath(promptFilePath))
         {
-            return "as-is-v1-prompt.md";
+            return "ai-user-story-work-item-prompt.md";
         }
 
         if (MatchesBuiltInPath(promptFilePath, Type01PromptFilePath))
@@ -247,6 +254,10 @@ public sealed class PromptTemplateService
 
         return null;
     }
+
+    private static bool IsDefaultOrLegacyPromptPath(string promptFilePath) =>
+        MatchesBuiltInPath(promptFilePath, DefaultPromptFilePath) ||
+        MatchesBuiltInPath(promptFilePath, LegacyDefaultPromptFilePath);
 
     private static bool PathsMatch(string firstPath, string secondPath)
     {

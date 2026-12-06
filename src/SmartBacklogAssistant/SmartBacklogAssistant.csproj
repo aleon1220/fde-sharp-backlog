@@ -25,6 +25,11 @@
              CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="..\..\prompts\**\*.md"
                       LogicalName="SmartBacklogAssistant.prompts.%(Filename)%(Extension)" />
+    <Content Include="..\..\assets\badges\**\*.*"
+             Link="assets\badges\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="..\..\assets\badges\**\*.svg"
+                      LogicalName="SmartBacklogAssistant.assets.badges.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

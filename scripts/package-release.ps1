@@ -34,11 +34,18 @@ Parameters:
 function Resolve-DotNetExecutable {
     $cmd = Get-Command "dotnet" -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
-    if ($env:USERPROFILE) {
-        $candidate = Join-Path $env:USERPROFILE ".dotnet\dotnet.exe"
-        if (Test-Path $candidate) { return $candidate }
+
+    $candidates = @()
+    if (-not [string]::IsNullOrEmpty($env:USERPROFILE)) {
+        $candidates += (Join-Path $env:USERPROFILE ".dotnet\dotnet.exe")
     }
-    throw ".NET 10 SDK not found on PATH or under $env:USERPROFILE\.dotnet."
+    if (-not [string]::IsNullOrEmpty($env:HOME)) {
+        $candidates += (Join-Path $env:HOME ".dotnet/dotnet")
+    }
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    throw ".NET 10 SDK not found on PATH or in user-scoped .dotnet directory."
 }
 
 $dotnetBin = Resolve-DotNetExecutable
@@ -118,6 +125,7 @@ try {
 
     Copy-Item -Path $publishedExe -Destination (Join-Path $stageDir $exeName)
     Copy-Item -Path (Join-Path $RepoRoot "prompts") -Destination (Join-Path $stageDir "prompts") -Recurse
+    Copy-Item -Path (Join-Path $RepoRoot "assets") -Destination (Join-Path $stageDir "assets") -Recurse
     New-Item -ItemType Directory -Force -Path (Join-Path $stageDir "samples") | Out-Null
     Copy-Item -Path (Join-Path $RepoRoot "samples\raw-notes.txt") -Destination (Join-Path $stageDir "samples\raw-notes.txt")
     Copy-Item -Path (Join-Path $RepoRoot "README.md") -Destination (Join-Path $stageDir "README.md")
@@ -181,13 +189,14 @@ try {
     Copy-Item -Path $extractedExe -Destination $bareBin
 
     $notePath = Join-Path $workDir "standalone-notes.txt"
-    @(
+    $noteLines = @(
         "Discovery Note - Standalone Smoke"
         "Requirement: As an operator, I want standalone binary execution so that no SDK build is needed."
         "Precondition: Binary is on PATH."
         "Action: Run process."
         "Expected Outcome: Outcome renders cleanly."
-    ) | Set-Content -Path $notePath -Encoding UTF8
+    )
+    [System.IO.File]::WriteAllLines($notePath, $noteLines, [System.Text.UTF8Encoding]::new($false))
 
     Push-Location $workDir
     try {

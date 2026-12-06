@@ -154,10 +154,11 @@ public sealed class AiProviderOrchestratorTests
 
         var matrix = orchestrator.InspectProviderMatrix(secret, AiProviderType.GitHubCopilot, liveEnabled: true);
 
-        Assert.Equal(6, matrix.Count);
+        Assert.Equal(7, matrix.Count);
         Assert.Contains(matrix, p => p.Provider == AiProviderType.GoogleGemini && p.IsReady);
         Assert.Contains(matrix, p => p.Provider == AiProviderType.GitHubCopilot && p.IsReady && p.Mode == "SDK Ready");
         Assert.Contains(matrix, p => p.Provider == AiProviderType.OpenAiGateway && !p.IsReady && p.Mode == "Needs Key");
+        Assert.Contains(matrix, p => p.Provider == AiProviderType.XaiGrok && !p.IsReady && p.Mode == "Needs Key");
         Assert.Contains(matrix, p => p.Provider == AiProviderType.ManualPrompt && p.IsReady);
     }
 
@@ -214,7 +215,7 @@ public sealed class AiProviderOrchestratorTests
                     }
                     """);
 
-            var workflow = new AsIsV1Workflow(
+            var workflow = new AiUserStoryWorkItemFlow(
                 new RawDataCollector(),
                 new PromptTemplateService(),
                 new AiModelOrchestrator(),
@@ -240,7 +241,9 @@ public sealed class AiProviderOrchestratorTests
 
             Assert.Equal("Copilot Generated SSO Story", ticket.Title);
             Assert.Contains("✓ Generated structured Type01 draft via Copilot SDK", output.ToString());
-            Assert.True(File.Exists(Path.Combine(outputDir, "type01-copilot-generated-sso-story.md")));
+            var savedFiles = Directory.GetFiles(outputDir, "*.md");
+            Assert.Single(savedFiles);
+            Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-copilot-generated-sso-story-goal\.md$", Path.GetFileName(savedFiles[0]));
         }
         finally
         {

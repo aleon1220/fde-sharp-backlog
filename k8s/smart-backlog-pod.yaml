@@ -4,7 +4,7 @@ metadata:
   name: smart-backlog-assistant
   labels:
     app: smart-backlog-assistant
-    use-case: as-is-v1
+    use-case: ai-user-story-work-item
 spec:
   restartPolicy: Never
   containers:
@@ -14,7 +14,7 @@ spec:
         - "--input"
         - "samples/raw-notes.txt"
         - "--prompt"
-        - "prompts/as-is-v1-prompt.md"
+        - "prompts/ai-user-story-work-item-prompt.md"
         - "--provider"
         - "manual"
         - "--type"

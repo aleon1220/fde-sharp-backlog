@@ -17,9 +17,9 @@ public sealed class CliMenuRunnerTests : IDisposable
         _tempWorkspaceRoot = Path.Combine(Path.GetTempPath(), $"sba-menu-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempWorkspaceRoot);
 
-        _promptFilePath = Path.Combine(_tempWorkspaceRoot, "as-is-v1-prompt.md");
+        _promptFilePath = Path.Combine(_tempWorkspaceRoot, "ai-user-story-work-item-prompt.md");
         File.WriteAllText(_promptFilePath, """
-            # As-Is v1 Prompt
+            # AI User Story Work Item Prompt
             Analyze the following raw notes:
             {{RAW_DATA}}
             """);
@@ -57,10 +57,11 @@ public sealed class CliMenuRunnerTests : IDisposable
         var exitCode = menu.Run(options, input, output);
 
         Assert.Equal(0, exitCode);
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.md")));
-        Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.json")));
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "type01-automated-failover-check.md")));
-        Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "type01-automated-failover-check.json")));
+        var processMdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        Assert.Single(processMdFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-automated-failover-check-goal\.md$", Path.GetFileName(processMdFiles[0]));
+        Assert.Empty(Directory.GetFiles(dirs.OutputDirectory, "*.json"));
+        Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.md")));
 
         var consoleText = output.ToString();
         Assert.Contains("Smart Backlog Assistant", consoleText);
@@ -99,17 +100,19 @@ public sealed class CliMenuRunnerTests : IDisposable
     }
 
     [Fact]
-    public void Run_SettingsTogglePersistsAndUpdatesRootStatus()
+    public void Run_WorkspaceSettings_PersistsJsonThemeAndInspectsDiagnosticsAndExports()
     {
         var workspaceService = new WorkspacePathService(environmentReader: _ => null);
         var settingsService = new CliSettingsService();
         var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        Directory.CreateDirectory(dirs.InputDirectory);
+        Directory.CreateDirectory(dirs.OutputDirectory);
+        File.WriteAllText(Path.Combine(dirs.InputDirectory, "queued.txt"), "queued");
 
-        // [4] Workspace & Settings -> [4] Toggle JSON ON -> [0] Back
-        // -> [2] Create / Generate Backlog -> [1] Draft Goal -> [1] Type01 -> Goal -> Skip details -> [A] Accept & Save -> [0] Back
-        // -> [0] Exit
+        // [4] Workspace & Settings -> [4] Theme (uv -> kubectl) -> [3] Toggle JSON ON -> [5] Inspect Dirs -> [6] Diagnostics -> [7] View settings.json -> [0] Back
+        // -> [2] Create / Generate Backlog -> [1] Draft Goal -> [1] Type01 -> Goal -> Skip details -> [A] Accept & Save -> [0] Back -> [0] Exit
         using var input = new StringReader(
-            "4\n4\n0\n" +
+            "4\n4\n2\n4\n3\n3\n5\n6\n7\n0\n" +
             "2\n1\n1\nEnable JSON Export Setting\n\na\n0\n" +
             "0\n");
         using var output = new StringWriter();
@@ -128,17 +131,31 @@ public sealed class CliMenuRunnerTests : IDisposable
 
         var persistedSettings = settingsService.Load(dirs);
         Assert.True(persistedSettings.JsonFileOut);
+        Assert.Equal(SmartBacklogAssistant.Domain.CliThemeStyle.Kubectl, persistedSettings.Theme);
         Assert.True(File.Exists(settingsService.GetSettingsFilePath(dirs)));
 
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.md")));
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.json")));
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "type01-enable-json-export-setting.md")));
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "type01-enable-json-export-setting.json")));
+        var settingsMdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var settingsJsonFiles = Directory.GetFiles(dirs.OutputDirectory, "*.json");
+        Assert.Single(settingsMdFiles);
+        Assert.Single(settingsJsonFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-enable-json-export-setting-goal\.md$", Path.GetFileName(settingsMdFiles[0]));
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-enable-json-export-setting-goal\.json$", Path.GetFileName(settingsJsonFiles[0]));
+        Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.md")));
 
         var consoleText = output.ToString();
         Assert.Contains("Workspace & Settings", consoleText);
+        Assert.Contains("Theme: agy", consoleText);
+        Assert.Contains("=== CLI Theme Configuration ===", consoleText);
+        Assert.Contains("CLI Theme is now uv (Astral uv Style)", consoleText);
+        Assert.Contains("CLI Theme is now kubectl (Kubernetes CLI Style)", consoleText);
+        Assert.Contains("Theme: kubectl", consoleText);
         Assert.Contains("JSON Export is now ON", consoleText);
         Assert.Contains("Export: .md (JSON: ON)", consoleText);
+        Assert.Contains("queued.txt (6 bytes)", consoleText);
+        Assert.Contains("GEMINI_API_KEY:", consoleText);
+        Assert.Contains("AI Model Enabled", consoleText);
+        Assert.Contains("Settings JSON (", consoleText);
+        Assert.Contains("\"jsonFileOut\": true", consoleText);
     }
 
     [Fact]
@@ -151,13 +168,13 @@ public sealed class CliMenuRunnerTests : IDisposable
         //   [1] Draft -> Type01 -> Implement OAuth2 PKCE Login -> skip details -> [A] Accept & Save
         //   [1] Draft -> Type02 -> Migrate Telemetry to OpenTelemetry -> skip details -> [A] Accept & Save
         //   [1] Draft -> Both -> Generate Both OAuth2 Formats -> skip details -> [A] Accept & Save
-        //   [5] Workspace & Settings -> [7] Runtime & AI Diagnostics -> [0] Back -> [0] Back -> [0] Exit
+        //   [5] Workspace & Settings -> [6] Runtime & AI Diagnostics -> [0] Back -> [0] Back -> [0] Exit
         using var input = new StringReader(
             "1\n" +
             "1\n1\nImplement OAuth2 PKCE Login\n\na\n" +
             "1\n2\nMigrate Telemetry to OpenTelemetry\n\na\n" +
             "1\n3\nGenerate Both OAuth2 Formats\n\na\n" +
-            "5\n7\n0\n" +
+            "5\n6\n0\n" +
             "0\n0\n");
         using var output = new StringWriter();
 
@@ -173,13 +190,16 @@ public sealed class CliMenuRunnerTests : IDisposable
 
         Assert.Equal(0, exitCode);
 
-        var type01MdPath = Path.Combine(dirs.OutputDirectory, "type01-implement-oauth2-pkce-login.md");
-        var type02MdPath = Path.Combine(dirs.OutputDirectory, "type02-migrate-telemetry-to-opentelemetry.md");
-        var combinedType01Path = Path.Combine(dirs.OutputDirectory, "type01-generate-both-oauth2-formats.md");
-        var combinedType02Path = Path.Combine(dirs.OutputDirectory, "type02-generate-both-oauth2-formats.md");
+        var mdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        Assert.Equal(4, mdFiles.Length);
 
-        Assert.True(File.Exists(type01MdPath));
-        Assert.True(File.Exists(type02MdPath));
+        var type01MdPath = Assert.Single(mdFiles, f => Path.GetFileName(f).EndsWith("-implement-oauth2-pkce-login-goal.md", StringComparison.Ordinal));
+        var type02MdPath = Assert.Single(mdFiles, f => Path.GetFileName(f).EndsWith("-migrate-telemetry-to-opentelemetry-goal.md", StringComparison.Ordinal));
+        var combinedType01Path = Assert.Single(mdFiles, f => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(f), @"^\d{4}-\d{2}-\d{2}_\d{4}-generate-both-oauth2-formats-goal\.md$"));
+        var combinedType02Path = Assert.Single(mdFiles, f => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(f), @"^\d{4}-\d{2}-\d{2}_\d{4}-generate-both-oauth2-formats-type02-goal\.md$"));
+
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-implement-oauth2-pkce-login-goal\.md$", Path.GetFileName(type01MdPath));
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-migrate-telemetry-to-opentelemetry-goal\.md$", Path.GetFileName(type02MdPath));
         Assert.True(File.Exists(combinedType01Path));
         Assert.True(File.Exists(combinedType02Path));
 
@@ -251,7 +271,10 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("Goal: Implement account recovery", generationRequest);
         Assert.DoesNotContain("Context: Backlog goal added", generationRequest);
         Assert.Contains("✓ Generated structured Type01 draft via Google Gemini", output.ToString());
-        Assert.Contains("Account recovery", File.ReadAllText(Path.Combine(dirs.OutputDirectory, "type01-account-recovery.md")));
+        var accountFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var accountFile = Assert.Single(accountFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-account-recovery-goal\.md$", Path.GetFileName(accountFile));
+        Assert.Contains("Account recovery", File.ReadAllText(accountFile));
     }
 
     [Fact]
@@ -318,8 +341,11 @@ public sealed class CliMenuRunnerTests : IDisposable
             PromptFilePath: _promptFilePath,
             WorkspaceRoot: _tempWorkspaceRoot);
 
+        // 4 (Settings) -> 1 (AI Providers Management) -> 5 (Toggle Live AI OFF) -> 0 (Settings) -> 0 (Main) -> 0 (Exit)
         var settingsMenu = CreateMenuRunner(workspaceService, settingsService, new GeminiApiClient(httpClient));
-        settingsMenu.Run(options, new StringReader("4\n2\n0\n0\n"), new StringWriter());
+        using var settingsOutput = new StringWriter();
+        settingsMenu.Run(options, new StringReader("4\n1\n5\n0\n0\n0\n"), settingsOutput);
+        Assert.Contains("Live AI API is now OFF", settingsOutput.ToString());
 
         var draftMenu = CreateMenuRunner(workspaceService, settingsService, new GeminiApiClient(httpClient));
         using var output = new StringWriter();
@@ -328,72 +354,9 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.False(settingsService.Load(dirs).GeminiLive);
         Assert.Equal(0, apiRequestCount);
         Assert.Contains("✓ Generated deterministic Type01 draft", output.ToString());
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "type01-implement-account-recovery.md")));
-    }
-
-    [Fact]
-    public void Run_SettingsCanInspectDirectoriesDiagnosticsAndPersistedJson()
-    {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        Directory.CreateDirectory(dirs.InputDirectory);
-        Directory.CreateDirectory(dirs.OutputDirectory);
-        File.WriteAllText(Path.Combine(dirs.InputDirectory, "queued.txt"), "queued");
-        File.WriteAllText(Path.Combine(dirs.OutputDirectory, "existing.md"), "artifact");
-
-        // 4 (Settings) -> 4 (Toggle JSON ON so settings.json exists) -> 6 (Inspect Dirs) -> 7 (Runtime Diagnostics) -> 8 (View settings.json) -> 0 -> 0
-        using var input = new StringReader("4\n4\n6\n7\n8\n0\n0\n");
-        using var output = new StringWriter();
-        var menu = CreateMenuRunner(workspaceService, settingsService);
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
-
-        Assert.Equal(0, exitCode);
-        var text = output.ToString();
-        Assert.Contains("queued.txt (6 bytes)", text);
-        Assert.Contains("existing.md (8 bytes)", text);
-        Assert.Contains("GEMINI_API_KEY:", text);
-        Assert.Contains("AI Model Enabled", text);
-        Assert.Contains("Settings JSON (", text);
-        Assert.Contains("\"jsonFileOut\": true", text);
-    }
-
-    [Fact]
-    public void Run_ThemeSelectorSubMenu_DefaultsToAgyAndPersistsUvAndKubectlThemes()
-    {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-
-        // 4 (Workspace & Settings) -> 5 (Select CLI Theme) -> 2 (UV Style) -> 5 (Select CLI Theme) -> 3 (Kubectl Style) -> 0 (Back) -> 0 (Exit)
-        using var input = new StringReader("4\n5\n2\n5\n3\n0\n0\n");
-        using var output = new StringWriter();
-
-        var menu = CreateMenuRunner(workspaceService, settingsService);
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
-
-        Assert.Equal(0, exitCode);
-        var consoleText = output.ToString();
-        Assert.Contains("Theme: agy", consoleText);
-        Assert.Contains("=== CLI Theme Configuration ===", consoleText);
-        Assert.Contains("CLI Theme is now uv (Astral uv Style)", consoleText);
-        Assert.Contains("CLI Theme is now kubectl (Kubernetes CLI Style)", consoleText);
-        Assert.Contains("Theme: kubectl", consoleText);
-
-        var persistedSettings = settingsService.Load(dirs);
-        Assert.Equal(SmartBacklogAssistant.Domain.CliThemeStyle.Kubectl, persistedSettings.Theme);
+        var mdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var mdFile = Assert.Single(mdFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-implement-account-recovery-goal\.md$", Path.GetFileName(mdFile));
     }
 
     [Fact]
@@ -556,8 +519,9 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("Web Research Findings:", postBodies[1]);
         Assert.Contains("blockbuster genres", postBodies[1]);
 
-        var savedPath = Path.Combine(dirs.OutputDirectory, "type02-verify-geocaching-2026-hiding-movie-theme-rules.md");
-        Assert.True(File.Exists(savedPath));
+        var mdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var savedPath = Assert.Single(mdFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-verify-geocaching-2026-hiding-movie-goal\.md$", Path.GetFileName(savedPath));
         Assert.Contains("Confirm 2026 hiding movie theme guidelines", File.ReadAllText(savedPath));
     }
 
@@ -665,11 +629,11 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("[4/5 Review Decision]", consoleText);
         Assert.Contains("Ready-to-add Type02 item 'Refined 2026 Geocaching Movie Theme Check' saved", consoleText);
 
-        var finalFile = Path.Combine(dirs.OutputDirectory, "type02-refined-2026-geocaching-movie-theme-check.md");
-        Assert.True(File.Exists(finalFile));
+        var refinedFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var finalFile = Assert.Single(refinedFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-refined-2026-geocaching-movie-theme-goal\.md$", Path.GetFileName(finalFile));
         Assert.Contains("Refined scope with souvenir deadline and HQ blog link.", File.ReadAllText(finalFile));
-        Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "type01-draft-v1-theme-check.md")));
-        Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "type02-draft-v1-theme-check.md")));
+        Assert.Empty(Directory.GetFiles(dirs.OutputDirectory, "*-draft-v1-theme-check*"));
     }
 
     [Fact]
@@ -682,6 +646,8 @@ public sealed class CliMenuRunnerTests : IDisposable
         using var input = new StringReader(
             "1\n1\n2\nDraft to Cancel\nInitial details\n" +
             "c\n" +
+            "1\n2\nStep 5 Preview Only\n\n" +
+            "4\n2\n" +
             "0\n" +
             "/draft \"Slash Draft With Details\" -t 02 -d \"Verify release date & reviewer rules\" --preview\n" +
             "/exit\n");
@@ -698,6 +664,8 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Empty(Directory.GetFiles(dirs.OutputDirectory));
         var consoleText = output.ToString();
         Assert.Contains("Draft cancelled. No files written.", consoleText);
+        Assert.Contains("[5/5 Process Completion]", consoleText);
+        Assert.Contains("[Preview] Type02 item 'Step 5 Preview Only' generated. No files written.", consoleText);
         Assert.Contains("Verify release date & reviewer rules", consoleText);
         Assert.Contains("[Preview] Type02 item 'Slash Draft With Details' generated. No files written.", consoleText);
     }
@@ -714,6 +682,7 @@ public sealed class CliMenuRunnerTests : IDisposable
             "2\n" +
             "check Geocaching 2026 hiding movie theme\n" +
             "\n" +
+            "3\n" +
             "2\n" +
             "a\n" +
             "0\n0\n");
@@ -728,12 +697,17 @@ public sealed class CliMenuRunnerTests : IDisposable
 
         Assert.Equal(0, exitCode);
         var consoleText = output.ToString();
-        Assert.Contains("[1] Adopt Alternative #1", consoleText);
+        Assert.Contains("❯ [1] Copy full outcome from table (Simple Text)", consoleText);
+        Assert.Contains("[2] Select & Copy a field", consoleText);
+        Assert.Contains("[3] More options", consoleText);
+        Assert.Contains("[4/5 Review Decision — More Options]", consoleText);
         Assert.Contains("❯ [A] Accept & Save", consoleText);
+        Assert.Contains("[1] Adopt Alternative #1", consoleText);
         Assert.Contains("✓ Adopted Alternative #2 (User Value / Story): 'Align Stakeholder Criteria for Geocaching 2026 Hiding Movie Theme'", consoleText);
 
-        var savedFile = Path.Combine(dirs.OutputDirectory, "type02-align-stakeholder-criteria-for-geocaching-2026-hiding-movie-theme.md");
-        Assert.True(File.Exists(savedFile));
+        var adoptedFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var savedFile = Assert.Single(adoptedFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-align-stakeholder-criteria-for-goal\.md$", Path.GetFileName(savedFile));
         var content = File.ReadAllText(savedFile);
         Assert.Contains("# [Jira - schedule (Type02)] Align Stakeholder Criteria for Geocaching 2026 Hiding Movie Theme", content);
         Assert.Contains("**Objective (User Value / Story):**", content);
@@ -764,7 +738,7 @@ public sealed class CliMenuRunnerTests : IDisposable
             "1\n" +
             "2\n" +
             "0\n" +
-            "/preview type02-check-geocaching-2026-hiding-movie-theme\n" +
+            "/preview geocaching\n" +
             "/copy raw\n" +
             "/exit\n");
         using var output = new StringWriter();
@@ -836,7 +810,9 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("=== Preview Workspace & Outcomes ===", text);
         Assert.Contains("✓ Copied Raw Text outcome to clipboard", text);
         Assert.Single(clipboard.CopiedPayloads);
-        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, "type02-simplify-cli-menu.md")));
+        var shortcutFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        var shortcutFile = Assert.Single(shortcutFiles);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-simplify-cli-menu-goal\.md$", Path.GetFileName(shortcutFile));
     }
 
     [Fact]
@@ -909,7 +885,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Equal(0, exitCode);
         var text = output.ToString();
         Assert.Contains("Selectable Output Formats & Jira Fields:", text);
-        Assert.Contains("✓ Matched 'type02-build-osc52-clipboard.md'", text);
+        Assert.Matches(@"✓ Matched '\d{4}-\d{2}-\d{2}_\d{4}-build-osc52-clipboard-goal\.md'", text);
         Assert.Contains("✓ Copied Clean Plain Text outcome to clipboard", text);
         Assert.Contains("✓ Copied Title to clipboard", text);
         Assert.Contains("✓ Copied Description to clipboard", text);
@@ -950,7 +926,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         // -> @note.txt -> 2 (Type02) -> n (Simple Copy) -> a (Save & back to Wizard)
         // -> 3 (Preview, Refine & Copy .md in Wizard) -> Enter (#1) -> v -> 3 (Detailed) -> t -> 1 (Type01) -> n (Simple Copy) -> a (Save)
         // -> 4 (Quick Copy Last Outcome) -> 4 (Simple Copy) -> 0 (Back to Wizard)
-        // -> 5 (Workspace & Settings) -> 3 (Default Verbosity) -> 1 (Minimalistic) -> 0 (Back to Wizard)
+        // -> 5 (Workspace & Settings) -> 2 (Default Verbosity) -> 1 (Minimalistic) -> 0 (Back to Wizard)
         // -> 6 (Status & AI Diagnostics)
         // -> /verbosity det (persists Detailed)
         // -> 0 (Back to Main) -> 0 (Exit)
@@ -959,7 +935,7 @@ public sealed class CliMenuRunnerTests : IDisposable
             "@note.txt\n2\nn\na\n" +
             "3\n\nv\n3\nt\n1\nn\na\n" +
             "4\n4\n0\n" +
-            "5\n3\n1\n0\n" +
+            "5\n2\n1\n0\n" +
             "6\n" +
             "/verbosity det\n" +
             "0\n0\n");
@@ -991,8 +967,9 @@ public sealed class CliMenuRunnerTests : IDisposable
             Assert.DoesNotContain("**", copied);
         }
 
-        Assert.NotEmpty(Directory.GetFiles(dirs.OutputDirectory, "type02-*.md"));
-        Assert.NotEmpty(Directory.GetFiles(dirs.OutputDirectory, "type01-*.md"));
+        var outMdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
+        Assert.True(outMdFiles.Length >= 2);
+        Assert.All(outMdFiles, file => Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-.*-goal\.md$", Path.GetFileName(file)));
     }
 
     [Fact]
@@ -1018,11 +995,10 @@ public sealed class CliMenuRunnerTests : IDisposable
         var clipboard = new FakeClipboardService();
         var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
 
-        // 3 (Preview) -> Enter (#1) -> 4 (Simple Copy) -> e (Promote to Orchestrator Review) -> v -> 1 (Minimalistic) -> n (Simple Copy) -> a (Save) -> 0 (Exit)
+        // 3 (Preview) -> Enter (#1) -> 4 (Simple Copy) -> e (Promote to Orchestrator Review) -> v -> 1 (Minimalistic) -> 4 (Step 5/5) -> 3 (Copy Simple Text & Save) -> 0 (Exit)
         using var input = new StringReader(
-            "3\n\n4\ne\nv\n1\nn\na\n0\n");
+            "3\n\n4\ne\nv\n1\n4\n3\n0\n");
         using var output = new StringWriter();
-
         var options = new WorkflowOptions(
             InputFilePath: dirs.InputDirectory,
             PromptFilePath: _promptFilePath,
@@ -1035,6 +1011,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         var text = output.ToString();
         Assert.Contains("=== Preview Workspace & Outcomes ===", text);
         Assert.Contains("[4/5 Review Decision]", text);
+        Assert.Contains("[5/5 Process Completion]", text);
         Assert.Equal(2, clipboard.CopiedPayloads.Count);
         Assert.StartsWith("Release Check\n---\n", clipboard.CopiedPayloads[0]);
         Assert.StartsWith("Release Check\n---\n", clipboard.CopiedPayloads[1]);
@@ -1043,22 +1020,31 @@ public sealed class CliMenuRunnerTests : IDisposable
     }
 
     [Fact]
-    public void Run_SettingsAndSubSelectors_HighlightActiveAndLastSelectedOptions()
+    public void Run_AiProvidersManagement_HighlightsActiveSelectionsValidatesModelsAndHandlesCopilotFallback()
     {
         var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var settingsService = new CliSettingsService();
         var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        var menu = CreateMenuRunner(workspaceService);
+        var menu = CreateMenuRunner(
+            workspaceService,
+            settingsService,
+            copilotGateway: new StubCopilotSdkGateway(runtimeAvailable: true, models: []));
 
-        // 4 (Workspace & Settings) -> initial highlight on [1]
-        // -> 5 (CLI Theme) -> sees Agy [selected] -> 2 (UV Style) -> returns to Settings with [5] highlighted
-        // -> 1 (Select AI Provider) -> sees Gemini [selected] -> 2 (copilot-sdk) -> enters Model submenu -> 1 (gpt-5-mini) -> returns to Settings with [1] highlighted
-        // -> 3 (Default Verbosity) -> sees Balanced [selected] -> 3 (Detailed) -> returns to Settings with [3] highlighted
-        // -> 0 (Back to Main Menu, now highlighting [4] Workspace & Settings) -> 0 (Exit)
+        // 4 (Workspace & Settings) -> highlights [1] AI Providers Management
+        // -> 4 (CLI Theme) -> sees Agy [selected] -> 2 (uv) -> highlights [4] Select CLI Theme [uv]
+        // -> 1 (AI Providers Management) -> highlights [1] Select AI
+        // -> 1 (Select AI) -> sees Gemini [selected] -> 1 (Gemini) -> Model submenu -> validates rejections -> 1 (gemini-2.5-flash)
+        // -> 1 (Select AI) -> 2 (copilot-sdk, empty live catalog fallback) -> 1 (gpt-5-mini) -> returns to AI Providers Management [copilot-sdk • gpt-5-mini]
+        // -> 0 (Back to Settings) -> 2 (Default Verbosity) -> sees Balanced [selected] -> 3 (Detailed) -> highlights [2]
+        // -> 0 (Back to Main Menu highlighting [4] Workspace & Settings) -> 0 (Exit)
         using var input = new StringReader(
             "4\n" +
-            "5\n2\n" +
+            "4\n2\n" +
+            "1\n" +
+            "1\n1\ntext-embedding-004\ngpt-4o\ngemini-1.0-pro\n1\n" +
             "1\n2\n1\n" +
-            "3\n3\n" +
+            "0\n" +
+            "2\n3\n" +
             "0\n0\n");
         using var output = new StringWriter();
 
@@ -1073,60 +1059,27 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Equal(0, exitCode);
         var text = output.ToString();
         Assert.Contains("❯ [1] Backlog Assisted Orchestrator", text);
-        Assert.Contains("❯ [1] Select AI Provider [gemini • automatic]", text);
+        Assert.Contains("❯ [1] AI Providers Management [gemini • automatic •", text);
         Assert.Contains("❯ [1] Agy Style (Default) [selected]", text);
-        Assert.Contains("❯ [5] Select CLI Theme [uv]", text);
+        Assert.Contains("❯ [4] Select CLI Theme [uv]", text);
+        Assert.Contains("❯ [1] Select AI [gemini • auto]", text);
         Assert.Contains("❯ [1] Google Gemini (gemini) [selected]", text);
-        Assert.Contains("=== AI Model Selection (copilot-sdk) ===", text);
-        Assert.Contains("❯ [1] Select AI Provider [copilot-sdk • gpt-5-mini]", text);
-        Assert.Contains("❯ [2] Balanced (<= 57 words) [selected]", text);
-        Assert.Contains("❯ [3] Default Outcome Verbosity [Detailed (<=95w)]", text);
-        Assert.Contains("❯ [4] Workspace & Settings [copilot-sdk • gpt-5-mini]", text);
-    }
-
-    [Fact]
-    public void Run_SelectAiProviderAndModelSubmenu_RejectsUnsupportedModelsWithReasonDocsAndRecommendations_ThenAcceptsRecommendedModel()
-    {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        var menu = CreateMenuRunner(workspaceService, settingsService);
-
-        // 4 (Settings) -> 1 (Select AI Provider) -> 1 (Google Gemini -> Model submenu)
-        // -> text-embedding-004 (rejected: non-chat modality)
-        // -> gpt-4o (rejected: cross-provider)
-        // -> gemini-1.0-pro (rejected: retired)
-        // -> 1 (gemini-2.5-flash recommended -> saved & back to Settings)
-        // -> 0 (Back) -> 0 (Exit)
-        using var input = new StringReader(
-            "4\n1\n1\n" +
-            "text-embedding-004\n" +
-            "gpt-4o\n" +
-            "gemini-1.0-pro\n" +
-            "1\n" +
-            "0\n0\n");
-        using var output = new StringWriter();
-
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
-
-        Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("=== AI Model Selection (gemini) ===", text);
         Assert.Contains("Model 'text-embedding-004' is not supported for 'gemini'.", text);
         Assert.Contains("Model 'gpt-4o' is not supported for 'gemini'.", text);
         Assert.Contains("Model 'gemini-1.0-pro' is not supported for 'gemini'.", text);
         Assert.Contains(ModelCatalogService.GeminiModelsDocsUrl, text);
         Assert.Contains("Recommended Models:", text);
-        Assert.Contains("gemini-2.5-flash", text);
         Assert.Contains("gemini model set to 'gemini-2.5-flash'", text);
-        Assert.Contains("❯ [1] Select AI Provider [gemini • gemini-2.5-flash]", text);
-        Assert.Equal("gemini-2.5-flash", settingsService.Load(dirs).ModelName);
+        Assert.Contains("❯ [1] Select AI [gemini • gemini-2.5-flash]", text);
+        Assert.Contains("returned 0 models", text);
+        Assert.Contains("=== AI Model Selection (copilot-sdk) ===", text);
+        Assert.Contains("copilot-sdk model set to 'gpt-5-mini'", text);
+        Assert.Contains("❯ [1] Select AI [copilot-sdk • gpt-5-mini]", text);
+        Assert.Contains("❯ [2] Balanced (<= 57 words) [selected]", text);
+        Assert.Contains("❯ [2] Default Outcome Verbosity [Detailed (<=95w)]", text);
+        Assert.Contains("❯ [4] Workspace & Settings [copilot-sdk • gpt-5-mini]", text);
+        Assert.Equal("gpt-5-mini", settingsService.Load(dirs).ModelName);
     }
 
     [Fact]
@@ -1160,11 +1113,11 @@ public sealed class CliMenuRunnerTests : IDisposable
             settingsService,
             geminiApiClient: new GeminiApiClient(httpClient));
 
-        // 4 (Settings) -> 1 (Provider) -> 1 (Gemini -> live catalog query)
+        // 4 (Settings) -> 1 (AI Providers Management) -> 1 (Select AI) -> 1 (Gemini -> live catalog query)
         // -> gemini-embedding-001 (rejected with actual supported method [embedContent])
-        // -> 1 (select live supported gemini-2.5-flash)
-        // -> 0 (Back) -> 0 (Exit)
-        using var input = new StringReader("4\n1\n1\ngemini-embedding-001\n1\n0\n0\n");
+        // -> 1 (select live supported gemini-2.5-flash -> returns to AI Providers Management)
+        // -> 0 (Settings) -> 0 (Main) -> 0 (Exit)
+        using var input = new StringReader("4\n1\n1\n1\ngemini-embedding-001\n1\n0\n0\n0\n");
         using var output = new StringWriter();
 
         var options = new WorkflowOptions(
@@ -1182,39 +1135,6 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains(ModelCatalogService.GeminiModelsDocsUrl, text);
         Assert.Contains("gemini model set to 'gemini-2.5-flash'", text);
         Assert.Equal("gemini-2.5-flash", settingsService.Load(dirs).ModelName);
-    }
-
-    [Fact]
-    public void Run_SelectCopilotProviderWhenLiveCatalogEmpty_FallsBackToCuratedRecommendations()
-    {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-
-        var menu = CreateMenuRunner(
-            workspaceService,
-            settingsService,
-            copilotGateway: new StubCopilotSdkGateway(runtimeAvailable: true, models: []));
-
-        // 4 (Settings) -> 1 (Provider) -> 2 (copilot-sdk -> live query returns empty [])
-        // -> 1 (gpt-5-mini curated recommendation succeeds)
-        // -> 0 (Back) -> 0 (Exit)
-        using var input = new StringReader("4\n1\n2\n1\n0\n0\n");
-        using var output = new StringWriter();
-
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
-
-        Assert.Equal(0, exitCode);
-        var text = output.ToString();
-        Assert.Contains("returned 0 models", text);
-        Assert.Contains("copilot-sdk model set to 'gpt-5-mini'", text);
-        Assert.Equal("gpt-5-mini", settingsService.Load(dirs).ModelName);
     }
 
     [Fact]
@@ -1328,10 +1248,10 @@ public sealed class CliMenuRunnerTests : IDisposable
         // 2) /log-format json -> switches to NDJSON & persists
         // 3) /log-level invalid-level -> warns cleanly
         // 4) /verbose off -> turns off verbose debug override
-        // 5) 4 (Settings) -> 9 (Select Log Level) -> 1 (Trace) -> 0 (Back to Main)
+        // 5) 4 (Settings) -> 8 (Select Log Level) -> 1 (Trace) -> 0 (Back to Main)
         // 6) /status -> displays Trace & json
         // 7) 0 (Exit)
-        using var input = new StringReader("/log-level debug\n/log-format json\n/log-level bogus\n/verbose off\n4\n9\n1\n0\n/status\n0\n");
+        using var input = new StringReader("/log-level debug\n/log-format json\n/log-level bogus\n/verbose off\n4\n8\n1\n0\n/status\n0\n");
         using var output = new StringWriter();
 
         var exitCode = runner.Run(
@@ -1358,39 +1278,6 @@ public sealed class CliMenuRunnerTests : IDisposable
         // Live stderr received structured NDJSON reconfiguration events without polluting stdout
         Assert.Contains("\"level\":\"Debug\"", stderr.ToString());
         Assert.DoesNotContain("\"eventName\":\"ReplLoggingReconfigured\"", text);
-    }
-
-    [Fact]
-    public void Run_SettingsProviderMenu_ConfiguresOpenAiGatewayUrlWireApiAndProviderSelection()
-    {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        var runner = CreateMenuRunner(
-            workspaceService,
-            settingsService,
-            environmentReader: _ => null);
-
-        // 4 (Settings) -> 1 (AI Provider) -> G (Gateway config) -> URL -> 2 (responses)
-        // -> 3 (Select OpenAI Gateway) -> A (Auto model) -> 0 (Back to Main) -> 0 (Exit)
-        using var input = new StringReader("4\n1\nG\nhttps://gateway.corp.internal/v1\n2\n3\nA\n0\n0\n");
-        using var output = new StringWriter();
-
-        var exitCode = runner.Run(
-            new WorkflowOptions(dirs.InputDirectory, _promptFilePath, WorkspaceRoot: _tempWorkspaceRoot, GeminiLive: false),
-            input,
-            output);
-
-        Assert.Equal(0, exitCode);
-        var text = output.ToString();
-        Assert.Contains("[3] OpenAI Gateway API (openai)", text);
-        Assert.Contains("OpenAI Gateway settings updated (URL: https://gateway.corp.internal/v1, API: responses).", text);
-        Assert.Contains("Active AI Provider set to 'openai'.", text);
-
-        var saved = settingsService.Load(dirs);
-        Assert.Equal(AiProviderType.OpenAiGateway, saved.PreferredProvider);
-        Assert.Equal("https://gateway.corp.internal/v1", saved.OpenAiBaseUrl);
-        Assert.Equal("responses", saved.OpenAiWireApi);
     }
 
     [Fact]
@@ -1430,10 +1317,11 @@ public sealed class CliMenuRunnerTests : IDisposable
         using var input = new StringReader(
             "/provider openai\n" +
             "/config --gateway-url https://proxy.internal/v1 --wire-api responses\n" +
+            "/providers\n0\n" +
             "/models\n" +
             "/draft \"Add OpenAI Gateway REPL\" -t 02 --preview\n" +
             "/status\n" +
-            "4\n7\n0\n0\n");
+            "4\n6\n0\n0\n");
         using var output = new StringWriter();
 
         var exitCode = runner.Run(
@@ -1444,6 +1332,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Equal(0, exitCode);
         var text = output.ToString();
         Assert.Contains("Active AI Provider set to 'openai'.", text);
+        Assert.Contains("=== AI Providers Management ===", text);
         Assert.Contains("Available OpenAI Gateway Models (https://proxy.internal/v1):", text);
         Assert.Contains("gpt-4.1-mini", text);
         Assert.Contains("Add OpenAI Gateway REPL", text);
@@ -1482,7 +1371,7 @@ public sealed class CliMenuRunnerTests : IDisposable
             loggerFactory: loggerFactory,
             openAiGatewayClient: openAiGatewayClient);
 
-        var workflow = new AsIsV1Workflow(
+        var workflow = new AiUserStoryWorkItemFlow(
             new RawDataCollector(loggerFactory?.CreateLogger<RawDataCollector>()),
             new PromptTemplateService(),
             orchestrator,
@@ -1508,7 +1397,7 @@ public sealed class CliMenuRunnerTests : IDisposable
     }
 
     [Fact]
-    public void Run_SettingsKeyManager_ValidatesRejectsMismatchesVerifiesSavesAndClearsWithSettingsSafety()
+    public void Run_AiProvidersManagement_UnifiesOpenAiDefaultCustomVocareumGatewayKeysAndSecurity()
     {
         var workspaceService = new WorkspacePathService();
         var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
@@ -1540,13 +1429,15 @@ public sealed class CliMenuRunnerTests : IDisposable
 
         const string geminiSecret = "AIzaSyMenuGeminiSecret11223344";
         const string wrongProviderKey = "sk-ant-WrongProviderKeyForOpenAi5566";
-        const string openAiSecret = "sk-proj-MenuOpenAiVerified7788";
+        const string vocareumSecret = "voc-MenuVocareumGatewayKey7788";
 
+        var capturedModelUris = new List<string>();
         var openAiHandler = new StubHttpMessageHandler(req =>
         {
             if (req.RequestUri!.AbsolutePath.EndsWith("/models", StringComparison.OrdinalIgnoreCase))
             {
-                return JsonResponse("""{"data":[{"id":"gpt-4.1-mini","owned_by":"openai"}]}""");
+                capturedModelUris.Add(req.RequestUri.AbsoluteUri);
+                return JsonResponse("""{"data":[{"id":"gpt-4o","owned_by":"openai"},{"id":"gpt-4.1-mini","owned_by":"openai"}]}""");
             }
 
             return JsonResponse("""{"choices":[{"message":{"content":"{\"title\":\"Menu Key Test\",\"description\":\"Ok\",\"userStory\":\"As a user...\",\"scenarios\":[{\"given\":\"g\",\"when\":\"w\",\"then\":\"t\"}]}"}}]}""");
@@ -1581,17 +1472,25 @@ public sealed class CliMenuRunnerTests : IDisposable
             secretRedactor: secretRedactor);
 
         // Flow:
-        // 4 (Settings) -> K (API Key Manager)
-        // -> 1 (Gemini, unset -> prompt): placeholder "YOUR_API_KEY" (rejected + re-prompt) -> valid geminiSecret -> "n" (skip live verify) -> "1" (session only)
-        // -> 2 (OpenAI, unset -> prompt): wrongProviderKey (cross-provider mismatch -> re-prompt) -> valid openAiSecret -> "y" (live verify succeeds) -> "2" (user scope)
-        // -> C (Clear) -> 1 (Gemini) -> 1 (Session only)
-        // -> 0 (back to Settings) -> 7 (Runtime Diagnostics) -> 0 (back to Main) -> /status -> 0 (Exit)
+        // 4 (Workspace & Settings) -> 1 (AI Providers Management)
+        // -> 4 (OpenAI Endpoint) -> 2 (Custom URL) -> https://openai.vocareum.com/v1 -> 2 (Responses)
+        // -> 4 (OpenAI Endpoint) -> 1 (OpenAI Direct Default) -> 1 (Chat)
+        // -> 2 (Manage API Keys)
+        //    -> 1 (Gemini): YOUR_API_KEY (rejected) -> valid geminiSecret -> n -> 1 (session)
+        //    -> 2 (OpenAI): wrongProviderKey (mismatch) -> vocareumSecret (non-sk inline custom URL recovery -> y -> https://openai.vocareum.com/v1 -> y verify -> 2 OS user)
+        //    -> C (Clear) -> 1 (Gemini) -> 1 (Session) -> 0 (Back to AI Providers Management)
+        // -> 1 (Select AI) -> 3 (OpenAI / Custom Gateway) -> A (Auto model -> returns to AI Providers Management)
+        // -> 0 (Back to Settings) -> 6 (Diagnostics) -> 0 (Back to Main) -> /status -> 0 (Exit)
         using var input = new StringReader(
-            "4\nK\n" +
+            "4\n1\n" +
+            "4\n2\nhttps://openai.vocareum.com/v1\n2\n" +
+            "4\n1\n1\n" +
+            "2\n" +
             "1\nYOUR_API_KEY\n" + geminiSecret + "\nn\n1\n" +
-            "2\n" + wrongProviderKey + "\n" + openAiSecret + "\ny\n2\n" +
-            "C\n1\n1\n" +
-            "0\n7\n0\n" +
+            "2\n" + wrongProviderKey + "\n" + vocareumSecret + "\ny\nhttps://openai.vocareum.com/v1\ny\n2\n" +
+            "C\n1\n1\n0\n" +
+            "1\n3\nA\n" +
+            "0\n6\n0\n" +
             "/status\n0\n");
         using var output = new StringWriter();
 
@@ -1602,30 +1501,50 @@ public sealed class CliMenuRunnerTests : IDisposable
 
         Assert.Equal(0, exitCode);
         var text = output.ToString();
+        Assert.Contains("❯ [1] AI Providers Management", text);
+        var settingsSectionStart = text.IndexOf("=== Workspace & Settings ===", StringComparison.Ordinal);
+        var settingsSectionEnd = text.IndexOf("=== AI Providers Management ===", settingsSectionStart, StringComparison.Ordinal);
+        var settingsSection = text[settingsSectionStart..settingsSectionEnd];
+        Assert.DoesNotContain("[K] Manage AI Provider API Keys", settingsSection);
+        Assert.Contains("Select option (0-8, ↑/↓, b=back, q=quit):", settingsSection);
+        Assert.Contains("=== AI Providers Management ===", text);
+        Assert.Contains("[1] Select AI", text);
+        Assert.Contains("[2] Manage AI Provider API Keys", text);
+        Assert.Contains("[4] OpenAI Endpoint & Gateway API", text);
+        Assert.Contains("=== Select AI ===", text);
+        Assert.Contains("[3] OpenAI / Custom Gateway (openai)", text);
+        Assert.Contains("OpenAI Gateway settings updated (URL: https://openai.vocareum.com/v1, API: responses).", text);
+        Assert.Contains("OpenAI Gateway settings updated (URL: default (https://api.openai.com/v1), API: chat).", text);
         Assert.Contains("=== AI Provider API Key Manager ===", text);
         Assert.Contains("Rejected placeholder API key", text);
         Assert.Contains("****3344", text);
         Assert.Contains("Mismatched provider key", text);
         Assert.Contains("Anthropic Claude (claude)", text);
+        Assert.Contains("Custom gateway keys (such as Vocareum)", text);
+        Assert.Contains("Custom OpenAI Gateway set to 'https://openai.vocareum.com/v1'", text);
+        Assert.Contains("https://openai.vocareum.com/v1/models", capturedModelUris);
         Assert.Contains("****7788", text);
-        Assert.Contains("OPENAI_API_KEY: configured [****7788]", text);
         Assert.Contains("Cleared Google Gemini REST key [****3344]", text);
+        Assert.Contains("Active AI Provider set to 'openai'.", text);
+        Assert.Contains("OPENAI_API_KEY: configured [****7788]", text);
         Assert.False(processEnv.ContainsKey(GeminiSecretProvider.PrimaryEnvVar));
-        Assert.Equal(openAiSecret, userEnv[OpenAiGatewayClient.ApiKeyEnvVar]);
+        Assert.Equal(vocareumSecret, userEnv[OpenAiGatewayClient.ApiKeyEnvVar]);
         Assert.DoesNotContain(geminiSecret, text);
         Assert.DoesNotContain(wrongProviderKey, text);
-        Assert.DoesNotContain(openAiSecret, text);
+        Assert.DoesNotContain(vocareumSecret, text);
         Assert.DoesNotContain(geminiSecret, logErr.ToString());
-        Assert.DoesNotContain(openAiSecret, logErr.ToString());
+        Assert.DoesNotContain(vocareumSecret, logErr.ToString());
+
+        var saved = settingsService.Load(dirs);
+        Assert.Equal(AiProviderType.OpenAiGateway, saved.PreferredProvider);
+        Assert.Equal("https://openai.vocareum.com/v1", saved.OpenAiBaseUrl);
+        Assert.Equal("chat", saved.OpenAiWireApi);
 
         var settingsPath = settingsService.GetSettingsFilePath(dirs);
-        if (File.Exists(settingsPath))
-        {
-            var json = File.ReadAllText(settingsPath);
-            Assert.DoesNotContain(geminiSecret, json);
-            Assert.DoesNotContain(openAiSecret, json);
-            Assert.DoesNotContain("apiKey", json, StringComparison.OrdinalIgnoreCase);
-        }
+        var json = File.ReadAllText(settingsPath);
+        Assert.DoesNotContain(geminiSecret, json);
+        Assert.DoesNotContain(vocareumSecret, json);
+        Assert.DoesNotContain("apiKey", json, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -1731,7 +1650,7 @@ public sealed class CliMenuRunnerTests : IDisposable
             $"/keys set azure {azureSecret} --verify\n" +
             "/provider azure\n" +
             "/models\n" +
-            "4\n7\n0\n" +
+            "4\n6\n0\n" +
             "0\n");
         using var output = new StringWriter();
 
@@ -1751,6 +1670,108 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("AZURE_OPENAI_ENDPOINT: https://foundry-repl.openai.azure.com", text);
         Assert.DoesNotContain(claudeSecret, text);
         Assert.DoesNotContain(azureSecret, text);
+    }
+
+    [Fact]
+    public void Run_ModelsSlashCommandWithGemini_OfflineAndMissingKey_ShowsRecommendationsWithoutPrompting()
+    {
+        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        Directory.CreateDirectory(dirs.InputDirectory);
+        Directory.CreateDirectory(dirs.OutputDirectory);
+
+        var envStore = new SessionEnvironmentStore(externalReader: _ => null);
+        var secretProvider = new GeminiSecretProvider(
+            environmentReader: envStore.Read,
+            environmentWriter: envStore.WriteProcess);
+        var runner = CreateMenuRunner(
+            workspaceService,
+            environmentReader: envStore.Read,
+            secretProvider: secretProvider);
+
+        using var offlineInput = new StringReader("/models\n0\n");
+        using var offlineOutput = new StringWriter();
+        var offlineExit = runner.Run(
+            new WorkflowOptions(dirs.InputDirectory, _promptFilePath, WorkspaceRoot: _tempWorkspaceRoot, GeminiLive: false),
+            offlineInput,
+            offlineOutput);
+
+        Assert.Equal(0, offlineExit);
+        var offlineText = offlineOutput.ToString();
+        Assert.Contains("Offline mode (--offline) active; showing curated Google Gemini recommendations.", offlineText);
+        Assert.Contains("Recommended Models (gemini):", offlineText);
+        Assert.DoesNotContain("Enter your Gemini API key to proceed", offlineText);
+
+        using var liveMissingInput = new StringReader("/models\n0\n");
+        using var liveMissingOutput = new StringWriter();
+        var liveMissingExit = runner.Run(
+            new WorkflowOptions(dirs.InputDirectory, _promptFilePath, WorkspaceRoot: _tempWorkspaceRoot, GeminiLive: true),
+            liveMissingInput,
+            liveMissingOutput);
+
+        Assert.Equal(0, liveMissingExit);
+        var liveMissingText = liveMissingOutput.ToString();
+        Assert.Contains("GEMINI_API_KEY not configured; showing curated Google Gemini recommendations.", liveMissingText);
+        Assert.Contains("Recommended Models (gemini):", liveMissingText);
+        Assert.DoesNotContain("Enter your Gemini API key to proceed", liveMissingText);
+    }
+
+    [Fact]
+    public void Run_ReviewDecision_SimplifiedMainMenuAndMoreOptionsFlow_CopiesOutcomeFieldAndSavesCleanly()
+    {
+        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        var clipboard = new FakeClipboardService();
+        var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
+
+        // [1] Orchestrator -> [1] Draft -> [2] Type02 -> goal -> skip details
+        // -> [1] Copy full outcome (advances focus to [4] Next: Step 5/5)
+        // -> Enter (transitions via highlighted [4] to [5/5 Process Completion]) -> [0] Back to [4/5]
+        // -> [2] Select & Copy field -> title -> [0] back to Review Decision
+        // -> [3] More options -> [0] back to Review Decision -> [3] More options -> [N] Step 5/5 -> [1] Accept, Save & Finish -> [0] -> [0] Exit
+        using var input = new StringReader(
+            "1\n1\n" +
+            "2\n" +
+            "Streamline Post Outcome UX\n" +
+            "\n" +
+            "1\n" +
+            "\n" +
+            "0\n" +
+            "2\ntitle\n0\n" +
+            "3\n0\n" +
+            "3\nn\n1\n" +
+            "0\n0\n");
+        using var output = new StringWriter();
+        var options = new WorkflowOptions(
+            InputFilePath: dirs.InputDirectory,
+            PromptFilePath: _promptFilePath,
+            WorkspaceRoot: _tempWorkspaceRoot,
+            GeminiLive: false);
+
+        var exitCode = menu.Run(options, input, output);
+
+        Assert.Equal(0, exitCode);
+        var text = output.ToString();
+        Assert.Contains("Outcome (schedule (Type02))", text);
+        Assert.DoesNotContain("Smart Backlog Assistant — Markdown Outcome", text);
+        Assert.DoesNotContain("[Preview / Dry Run]", text);
+        Assert.Contains("[4/5 Review Decision]", text);
+        Assert.Contains("❯ [1] Copy full outcome from table (Simple Text)", text);
+        Assert.Contains("[2] Select & Copy a field", text);
+        Assert.Contains("[3] More options", text);
+        Assert.Contains("❯ [4] Next: Complete & Save (Step 5/5)", text);
+        Assert.Contains("[recommended next]", text);
+        Assert.Contains("[5/5 Process Completion]", text);
+        Assert.Contains("Clipboard: copied in Step 4", text);
+        Assert.Contains("❯ [1] Accept, Save & Finish", text);
+        Assert.Contains("Select & Copy a Field or Output Format:", text);
+        Assert.Contains("[4/5 Review Decision — More Options]", text);
+        Assert.Contains("[N] Next: Complete & Save (Step 5/5)", text);
+        Assert.Contains("Ready-to-add Type02 item 'Streamline Post Outcome UX' saved to", text);
+        Assert.Equal(2, clipboard.CopiedPayloads.Count);
+        Assert.StartsWith("Streamline Post Outcome UX\n---\n", clipboard.CopiedPayloads[0]);
+        Assert.Equal("Streamline Post Outcome UX", clipboard.CopiedPayloads[1]);
+        Assert.Single(Directory.GetFiles(dirs.OutputDirectory, "*.md"));
     }
 
     private sealed class StubCopilotSdkGateway(

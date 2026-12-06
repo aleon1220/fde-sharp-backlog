@@ -1,0 +1,16 @@
+{
+  "$schema": "./settings.schema.json",
+  "jsonFileOut": false,
+  "theme": "agy",
+  "modelName": null,
+  "geminiLive": true,
+  "customInputDirectory": null,
+  "customOutputDirectory": null,
+  "preferredProvider": "googleGemini",
+  "defaultVerbosity": "balanced",
+  "logLevel": "warning",
+  "logFormat": "text",
+  "openAiBaseUrl": null,
+  "openAiWireApi": null,
+  "xaiBaseUrl": null
+}

@@ -176,6 +176,7 @@ chmod 755 "$STAGE_DIR/SmartBacklogAssistant"
 ln -s SmartBacklogAssistant "$STAGE_DIR/backlog"
 
 cp -R "$REPO_ROOT/prompts" "$STAGE_DIR/prompts"
+cp -R "$REPO_ROOT/assets" "$STAGE_DIR/assets"
 mkdir -p "$STAGE_DIR/samples"
 cp "$REPO_ROOT/samples/raw-notes.txt" "$STAGE_DIR/samples/raw-notes.txt"
 cp "$REPO_ROOT/README.md" "$STAGE_DIR/README.md"

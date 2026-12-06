@@ -23,7 +23,10 @@ public enum AiProviderType
     GitHubCopilot = 4,
 
     [Description("OpenAI Gateway API (Direct HTTP /v1/chat/completions or /v1/responses)")]
-    OpenAiGateway = 5
+    OpenAiGateway = 5,
+
+    [Description("xAI Grok API (Direct HTTP https://api.x.ai/v1)")]
+    XaiGrok = 6
 }
 
 /// <summary>
@@ -98,7 +101,7 @@ public sealed record RuntimeEnvironmentInfo(
     string KeyPortalUrl);
 
 /// <summary>
-/// Backlog routing decision in practical process as-is v1.
+/// Backlog routing decision in the AI User Story Work Item Flow.
 /// </summary>
 public enum BacklogType
 {
@@ -222,4 +225,5 @@ public sealed record CliSettings(
     Microsoft.Extensions.Logging.LogLevel? LogLevel = null,
     LogOutputFormat? LogFormat = null,
     string? OpenAiBaseUrl = null,
-    string? OpenAiWireApi = null);
+    string? OpenAiWireApi = null,
+    string? XaiBaseUrl = null);

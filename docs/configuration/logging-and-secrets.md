@@ -9,7 +9,7 @@ Diagnostic telemetry uses `Microsoft.Extensions.Logging` (`LogLevel`: `Trace`, `
 * **Precedence Order:** `--log-level` → `--verbose`/`-V` (`Debug`) or `--quiet`/`-q` (`None`) → `SBA_LOG_LEVEL` → `settings.json` (`logLevel`) → `Warning` (default).
 * **Output Formats:** Timestamped `text` (default) or structured NDJSON (`--log-format json` / `SBA_LOG_FORMAT=json` / `settings.json`).
 * **Automatic Secret Redaction ([`SecretRedactor`](../../src/SmartBacklogAssistant/Services/SecretRedactor.cs)):**
-  * Masks Gemini keys (`AIza...`), OpenAI Gateway keys (`OPENAI_API_KEY` / `sk-...`), and Anthropic keys (`sk-ant-...`).
+  * Masks Gemini keys (`AIza...`), OpenAI Gateway keys (`OPENAI_API_KEY` / `sk-...`), xAI Grok keys (`XAI_API_KEY` / `GROK_API_KEY` / `xai-...`), and Anthropic keys (`sk-ant-...`).
   * Masks GitHub/Copilot tokens (`ghp_`, `gho_`, `github_pat_`) and GitHub Project tokens (`PROJECT_TOKEN`, `GH_PROJECT_TOKEN`).
   * Masks NuGet feed tokens (`NUGET_AUTH_TOKEN`, `VSS_NUGET_ACCESSTOKEN`), Azure keys, and `Authorization: Bearer` / `api-key` headers via `GeminiSecretProvider.MaskKey` (`****<last4>`) before writing to `stderr`.
 
@@ -27,27 +27,29 @@ cat sba-debug.jsonl
 
 ## Interactive Secret Entry, Validation & Keystroke Masking ([Issue #64](https://github.com/aleon1220/fde-sharp-backlog/issues/64))
 
-When API credentials (`gemini`, `openai`, `azure`, `claude`, `copilot-sdk`) are entered via `[K] Manage AI Provider API Keys`, `/keys`, or `backlog keys`:
+When API credentials (`gemini`, `openai`, `grok`, `azure`, `claude`, `copilot-sdk`) are entered via **Workspace & Settings -> `[1]` AI Providers Management -> `[2]` Manage AI Provider API Keys** (covering the legacy Settings `[K]` shortcut archived in [archive.md](../archive.md)), `/keys`, or `backlog keys`:
 
 * **TTY Keystroke Masking:**
   * Intercepts characters via `Console.ReadKey(intercept: true)` on interactive TTY sessions and echoes `*` to prevent shoulder-surfing or screen-recording leaks.
   * Supports `Backspace` (`\b \b`) and `Escape` (clears buffer) during entry, and falls back to `TextReader.ReadLine()` when `stdin` is redirected in pipes or tests.
-* **Offline Syntax & Cross-Provider Validation:**
+* **Offline Syntax, Custom Gateway Recovery & Cross-Provider Validation:**
   * Rejects empty values, placeholders (`YOUR_API_KEY`, `****...`), `Bearer ` or `ENV_VAR=` prefixes, URLs, and surrounding quotes before saving.
-  * Detects cross-provider key mismatches (e.g., `AIza...` entered for `openai` or `sk-ant-...` entered for `gemini`) with actionable portal and prefix hints.
+  * Detects cross-provider key mismatches (e.g., `AIza...` entered for `openai`, `xai-...` entered for `gemini`, or `sk-ant-...` entered for `grok`) with actionable portal and prefix hints, and offers an inline custom-gateway URL prompt when pasting non-`sk-` proxy keys (e.g. `https://openai.vocareum.com/v1`).
 * **Optional Live Endpoint Verification (`--verify`):**
-  * Tests connectivity against Google Gemini, OpenAI Gateway (`/models`), Azure OpenAI / Foundry (`/models`), Anthropic Claude (`/v1/models`), or GitHub Copilot SDK / `api.github.com/user` with `SecretRedactor`-scrubbed error messages.
-* **Session-First Storage & POSIX Persistence Guidance:**
-  * Stores keys in [`SessionEnvironmentStore`](../../src/SmartBacklogAssistant/Services/SessionEnvironmentStore.cs) (`session` runtime overlay by default) and NEVER writes plaintext secrets to `settings.json`.
-  * On Windows, `--scope user` persists to `EnvironmentVariableTarget.User`; on Linux/macOS, the CLI keeps the key in active session memory and prints the exact POSIX `export` hint for `~/.bashrc` or `~/.zshrc` if persistent shell configuration is desired.
+  * Tests connectivity against Google Gemini, OpenAI Direct / custom gateway (`/models`, surfacing a `/chat/completions` fallback hint on custom gateways that return HTTP `404`/`405`), xAI Grok (`https://api.x.ai/v1/models`), Azure OpenAI / Foundry (`/models`), Anthropic Claude (`/v1/models`), or GitHub Copilot SDK / `api.github.com/user` with `SecretRedactor`-scrubbed error messages.
+* **Session-First Storage, Linux User Memory (`tmpfs`) & Windows Parity:**
+  * Stores keys in [`SessionEnvironmentStore`](../../src/SmartBacklogAssistant/Services/SessionEnvironmentStore.cs) (`session` runtime overlay by default) and NEVER writes plaintext secrets to `settings.json` (additionally excluded from git via `.gitignore`, with schema validation in [`schemas/settings.schema.json`](../../schemas/settings.schema.json) per [workspace.md](workspace.md)).
+  * With `--scope user`, Windows persists to `EnvironmentVariableTarget.User` and Linux persists in **Linux User Memory** ([`LinuxUserMemoryKeyStore`](../../src/SmartBacklogAssistant/Services/LinuxUserMemoryKeyStore.cs)) — AES-256-GCM encrypted RAM (`$XDG_RUNTIME_DIR/smart-backlog-assistant/keys.v1.enc` when `0700` owner-only, else `/dev/shm/sba-user-keyring-<uid>/keys.v1.enc`) bound to real UID (`/proc/self/status`) and kernel boot ID (`/proc/sys/kernel/random/boot_id`) with `0700`/`0600` permissions, symlink rejection, and zero persistent disk fallback.
+  * Set `SBA_LINUX_KEY_STORE=off` on Linux (or run on other POSIX hosts such as macOS) to keep `--scope user` session-only with POSIX `export` hints (legacy export-only Linux behavior archived in [archive.md](../archive.md)).
 
 ```bash
-# 1. View masked key status across all providers (table or JSON)
+# 1. View masked key status across all 6 API-key providers (table or JSON)
 backlog keys status
 backlog keys status --json
 
 # 2. Prompt for a masked key in the terminal, validate format, and optionally verify live
 backlog keys set gemini
+backlog keys set grok --verify
 backlog keys set openai --verify
 
 # 3. Validate currently configured keys offline or verify live connectivity across all providers
@@ -56,6 +58,10 @@ backlog keys verify all
 
 # 4. Clear a provider key from active session / environment scopes
 backlog keys clear gemini --scope all
+
+# 5. Operational Secret Injection via Google Cloud Secret Manager (Linux/WSL2 & PowerShell)
+export XAI_API_KEY="$(gcloud secrets versions access latest --secret=xai-api-key)"
+# Windows PowerShell: $env:XAI_API_KEY = gcloud secrets versions access latest --secret=xai-api-key
 ```
 
-See also: [providers.md](providers.md) · [environment-variables.md](environment-variables.md) · [workspace.md](workspace.md) · [engineering-principles.md](../project/engineering-principles.md)
+See also: [providers.md](providers.md) · [environment-variables.md](environment-variables.md) · [workspace.md](workspace.md) · [engineering-principles.md](../project/engineering-principles.md) · [archive.md](../archive.md)

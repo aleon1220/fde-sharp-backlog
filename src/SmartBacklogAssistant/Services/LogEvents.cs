@@ -396,6 +396,41 @@ internal static partial class LogEvents
         string reason);
 
     [LoggerMessage(
+        EventId = 4020,
+        Level = LogLevel.Debug,
+        Message = "xAI Grok API HTTP {Method} {EndpointUri} (wireApi={WireApi}, model={ModelId})")]
+    public static partial void XaiHttpRequest(
+        ILogger logger,
+        string method,
+        string endpointUri,
+        string wireApi,
+        string modelId);
+
+    [LoggerMessage(
+        EventId = 4021,
+        Level = LogLevel.Trace,
+        Message = "xAI Grok API HTTP {Method} {EndpointUri} responded HTTP {StatusCode} ({ResponseLength} chars) in {ElapsedMs}ms")]
+    public static partial void XaiHttpResponse(
+        ILogger logger,
+        string method,
+        string endpointUri,
+        int statusCode,
+        int responseLength,
+        long elapsedMs);
+
+    [LoggerMessage(
+        EventId = 4022,
+        Level = LogLevel.Error,
+        Message = "xAI Grok API HTTP {Method} {EndpointUri} failed with HTTP {StatusCode} ({ReasonPhrase}): {ResponsePreview}")]
+    public static partial void XaiHttpError(
+        ILogger logger,
+        string method,
+        string endpointUri,
+        int statusCode,
+        string reasonPhrase,
+        string responsePreview);
+
+    [LoggerMessage(
         EventId = 4014,
         Level = LogLevel.Debug,
         Message = "API key format check: provider={Provider}, maskedKey={MaskedKey}, valid={IsValid}")]

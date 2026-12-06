@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/aleon1220/fde-sharp-backlog/blob/main/schemas/settings.schema.json",
+  "title": "SmartBacklogAssistant Workspace Settings",
+  "description": "Configuration schema for untracked workspace settings.json generated in <workspace>/smart-backlog-assistant/settings.json (Issue #78). Security note: NEVER store API keys or tokens in settings.json; inject secrets via OS environment variables, a secret manager (e.g. GCP Secret Manager), or 'backlog keys set'.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema reference for editor validation and autocomplete (ignored by SmartBacklogAssistant at runtime)."
+    },
+    "jsonFileOut": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, writes matching .json structured artifacts alongside generated .md files in ./out."
+    },
+    "theme": {
+      "type": "string",
+      "enum": ["agy", "uv", "kubectl"],
+      "default": "agy",
+      "description": "Interactive CLI & REPL color theme palette: 'agy' (Gemini CLI default), 'uv' (Astral uv), or 'kubectl' (Kubernetes accent)."
+    },
+    "modelName": {
+      "type": ["string", "null"],
+      "default": null,
+      "description": "Optional explicit AI model override (for example 'gemini-3.8-flash', 'grok-4.7', or 'gpt-4o'). Null uses the active provider default."
+    },
+    "geminiLive": {
+      "type": ["boolean", "null"],
+      "default": null,
+      "description": "Controls live AI provider API calls when not overridden by CLI flags (--live/--offline). Null defaults to enabled when a key/runtime is present."
+    },
+    "customInputDirectory": {
+      "type": ["string", "null"],
+      "default": null,
+      "description": "Optional custom input directory path overriding <workspace>/smart-backlog-assistant/in."
+    },
+    "customOutputDirectory": {
+      "type": ["string", "null"],
+      "default": null,
+      "description": "Optional custom output directory path overriding <workspace>/smart-backlog-assistant/out."
+    },
+    "preferredProvider": {
+      "type": ["string", "null"],
+      "enum": [
+        "manualPrompt",
+        "azureOpenAi",
+        "googleGemini",
+        "anthropicClaude",
+        "gitHubCopilot",
+        "openAiGateway",
+        "xaiGrok",
+        null
+      ],
+      "default": null,
+      "description": "Default AI provider orchestration backend persisted by 'backlog config --provider' or interactive Settings."
+    },
+    "defaultVerbosity": {
+      "type": ["string", "null"],
+      "enum": ["minimalistic", "balanced", "detailed", null],
+      "default": null,
+      "description": "Default Jira outcome description verbosity tier: 'minimalistic' (<=25w), 'balanced' (<=57w), or 'detailed' (<=95w)."
+    },
+    "logLevel": {
+      "type": ["string", "null"],
+      "enum": ["trace", "debug", "information", "warning", "error", "critical", "none", null],
+      "default": null,
+      "description": "Minimum diagnostic log severity written to stderr (overridden by CLI --log-level/--verbose/--quiet or SBA_LOG_LEVEL)."
+    },
+    "logFormat": {
+      "type": ["string", "null"],
+      "enum": ["text", "json", null],
+      "default": null,
+      "description": "Stderr diagnostic serialization format ('text' human-readable lines or 'json' structured NDJSON)."
+    },
+    "openAiBaseUrl": {
+      "type": ["string", "null"],
+      "format": "uri",
+      "default": null,
+      "description": "Custom OpenAI-compatible gateway base URL persisted for the 'openai' provider (for example https://openai.vocareum.com/v1; defaults to OpenAI Direct https://api.openai.com/v1 when null)."
+    },
+    "openAiWireApi": {
+      "type": ["string", "null"],
+      "enum": ["chat", "responses", null],
+      "default": null,
+      "description": "HTTP wire protocol persisted for gateway calls: 'chat' (/v1/chat/completions) or 'responses' (/v1/responses)."
+    },
+    "xaiBaseUrl": {
+      "type": ["string", "null"],
+      "format": "uri",
+      "default": null,
+      "description": "Custom xAI Grok API base URL override persisted for the 'grok' provider (defaults to https://api.x.ai/v1 when null)."
+    }
+  }
+}
