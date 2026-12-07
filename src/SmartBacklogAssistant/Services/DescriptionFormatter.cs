@@ -153,6 +153,11 @@ public static class DescriptionFormatter
                 continue;
             }
 
+            if (IsSuggestedActionsHeader(rawLine) && result.Count > 0 && !previousBlank)
+            {
+                result.Add(string.Empty);
+            }
+
             previousBlank = false;
             result.Add(NormalizeLineBullet(rawLine.TrimEnd()));
         }
@@ -164,6 +169,11 @@ public static class DescriptionFormatter
 
         return result;
     }
+
+    private static bool IsSuggestedActionsHeader(string rawLine) =>
+        rawLine.Replace("**", string.Empty, StringComparison.Ordinal)
+               .Trim()
+               .Equals("Suggested Actions:", StringComparison.OrdinalIgnoreCase);
 
     private static string NormalizeLineBullet(string line)
     {

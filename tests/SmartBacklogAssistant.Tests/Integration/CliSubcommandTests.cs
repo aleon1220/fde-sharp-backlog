@@ -420,7 +420,7 @@ public sealed class CliSubcommandTests : IDisposable
         Assert.Single(clipboard.CopiedTexts);
         Assert.Contains("┌", clipboard.CopiedTexts[0]);
         Assert.Contains("\n", clipboard.CopiedTexts[0]);
-        Assert.Contains("* Check announcement blog", clipboard.CopiedTexts[0]);
+        Assert.Contains("1. Check announcement blog", clipboard.CopiedTexts[0]);
 
         using var outMd = new StringWriter();
         using var errMd = new StringWriter();
