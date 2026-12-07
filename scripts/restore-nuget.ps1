@@ -20,6 +20,44 @@ $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = (Resolve-Path (Join-Path $ScriptDir "..")).Path
 
+$UseColor = [string]::IsNullOrEmpty($env:NO_COLOR) -and ($env:TERM -ne "dumb")
+$IconOk = [char]::ConvertFromUtf32(0x2705)
+$IconWarn = [char]::ConvertFromUtf32(0x26A0)
+$IconFail = [char]::ConvertFromUtf32(0x274C)
+
+function Write-ColorLine {
+    param(
+        [string]$Text = "",
+        [string]$Color = ""
+    )
+    if (-not $UseColor -or [string]::IsNullOrEmpty($Color)) {
+        Write-Host $Text
+    }
+    else {
+        Write-Host $Text -ForegroundColor $Color
+    }
+}
+
+function Write-StatusLine {
+    param(
+        [string]$Badge,
+        [string]$BadgeColor,
+        [string]$Message,
+        [string]$MessageColor = ""
+    )
+    if (-not $UseColor) {
+        Write-Host ("{0} {1}" -f $Badge, $Message)
+        return
+    }
+    Write-Host -NoNewline ("{0} " -f $Badge) -ForegroundColor $BadgeColor
+    if ([string]::IsNullOrEmpty($MessageColor)) {
+        Write-Host $Message
+    }
+    else {
+        Write-Host $Message -ForegroundColor $MessageColor
+    }
+}
+
 if ($Help) {
     @"
 Usage: .\scripts\restore-nuget.ps1 [OPTIONS]
@@ -77,7 +115,7 @@ function Resolve-DotNetExecutable {
         }
     }
 
-    throw ".NET SDK not found on PATH or in user-scoped .dotnet directory. Install .NET 10 SDK first."
+    throw "$IconFail .NET SDK not found on PATH or in user-scoped .dotnet directory. Install .NET 10 SDK first."
 }
 
 $dotnetBin = Resolve-DotNetExecutable
@@ -110,9 +148,9 @@ $explicitFallbackDir = -not [string]::IsNullOrWhiteSpace($FallbackDir)
 $effectiveFallbackDir = if ($explicitFallbackDir) { $FallbackDir.Trim() } elseif (-not [string]::IsNullOrWhiteSpace($env:NUGET_FALLBACK_FEED_DIR)) { $env:NUGET_FALLBACK_FEED_DIR.Trim() } else { "" }
 if (-not [string]::IsNullOrWhiteSpace($effectiveFallbackDir) -and -not (Test-Path $effectiveFallbackDir -PathType Container)) {
     if ($explicitFallbackDir) {
-        throw "Fallback feed directory '$effectiveFallbackDir' does not exist."
+        throw "$IconFail Fallback feed directory '$effectiveFallbackDir' does not exist."
     }
-    Write-Warning "Ignoring non-existent NUGET_FALLBACK_FEED_DIR '$effectiveFallbackDir'."
+    Write-StatusLine ("{0} [WARN]" -f $IconWarn) "Yellow" "Ignoring non-existent NUGET_FALLBACK_FEED_DIR '$effectiveFallbackDir'." "Yellow"
     $effectiveFallbackDir = ""
 }
 
@@ -129,9 +167,9 @@ $effectiveFallbackPackages = if ($explicitFallbackPackages) {
 
 if (-not [string]::IsNullOrWhiteSpace($effectiveFallbackPackages) -and -not (Test-Path $effectiveFallbackPackages -PathType Container)) {
     if ($explicitFallbackPackages) {
-        throw "Fallback packages directory '$effectiveFallbackPackages' does not exist."
+        throw "$IconFail Fallback packages directory '$effectiveFallbackPackages' does not exist."
     }
-    Write-Warning "Ignoring non-existent NUGET_FALLBACK_PACKAGES_DIR '$effectiveFallbackPackages'."
+    Write-StatusLine ("{0} [WARN]" -f $IconWarn) "Yellow" "Ignoring non-existent NUGET_FALLBACK_PACKAGES_DIR '$effectiveFallbackPackages'." "Yellow"
     $effectiveFallbackPackages = ""
 }
 
@@ -168,7 +206,7 @@ if ([string]::IsNullOrWhiteSpace($env:NUGET_OBSERVE_RETRY_AFTER)) { $env:NUGET_O
 if ([string]::IsNullOrWhiteSpace($env:DOTNET_CLI_TELEMETRY_OPTOUT)) { $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1" }
 
 if ($FixUserConfig) {
-    Write-Host "Checking global user NuGet.Config for nuget.org registration..."
+    Write-ColorLine "Checking global user NuGet.Config for nuget.org registration..." "Cyan"
     $tempInspectDir = [System.IO.Path]::GetTempPath()
     Push-Location $tempInspectDir
     $prevEap = $ErrorActionPreference
@@ -178,7 +216,7 @@ if ($FixUserConfig) {
         $ErrorActionPreference = $prevEap
         if ($userSources -notmatch [regex]::Escape("https://api.nuget.org/v3/index.json")) {
             if ($DryRun) {
-                Write-Host "[dry-run] Would run: dotnet nuget add source https://api.nuget.org/v3/index.json --name nuget.org"
+                Write-StatusLine ("{0} [dry-run]" -f $IconWarn) "Yellow" "Would run: dotnet nuget add source https://api.nuget.org/v3/index.json --name nuget.org"
             } else {
                 & $dotnetBin nuget add source https://api.nuget.org/v3/index.json --name nuget.org
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -190,13 +228,13 @@ if ($FixUserConfig) {
 
         if ($userSources -match "nuget\.org \[Disabled\]") {
             if ($DryRun) {
-                Write-Host "[dry-run] Would run: dotnet nuget enable source nuget.org"
+                Write-StatusLine ("{0} [dry-run]" -f $IconWarn) "Yellow" "Would run: dotnet nuget enable source nuget.org"
             } else {
                 & $dotnetBin nuget enable source nuget.org
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
         } elseif ($userSources -match [regex]::Escape("https://api.nuget.org/v3/index.json")) {
-            Write-Host "Global user NuGet.Config already has nuget.org enabled."
+            Write-StatusLine ("{0} [OK]" -f $IconOk) "Green" "Global user NuGet.Config already has nuget.org enabled."
         }
     } finally {
         $ErrorActionPreference = $prevEap
@@ -274,19 +312,19 @@ try {
     }
 
     $dotnetVersion = (& $dotnetBin --version)
-    Write-Host "NuGet Hardened Restore Summary:"
-    Write-Host "  dotnet          : $dotnetBin ($dotnetVersion)"
+    Write-ColorLine "NuGet Hardened Restore Summary:" "Cyan"
+    Write-ColorLine "  dotnet          : $dotnetBin ($dotnetVersion)" "Green"
     Write-Host "  solution        : $solutionPath"
     Write-Host "  configfile      : $configFile"
-    Write-Host "  locked-mode     : $effectiveLockedMode"
+    Write-ColorLine ("  locked-mode     : {0}" -f $(if ($effectiveLockedMode) { $effectiveLockedMode } else { "$IconWarn $effectiveLockedMode" })) $(if ($effectiveLockedMode) { "Green" } else { "Yellow" })
     Write-Host "  http-retry      : $($env:NUGET_ENABLE_ENHANCED_HTTP_RETRY) (maxTries=$($env:NUGET_ENHANCED_MAX_NETWORK_TRY_COUNT), delayMs=$($env:NUGET_ENHANCED_NETWORK_RETRY_DELAY_MILLISECONDS), retry429=$($env:NUGET_RETRY_HTTP_429))"
-    Write-Host "  proxy-feed      : $(if ($effectiveProxyUrl) { $effectiveProxyUrl } else { '(none)' })$(if ($effectiveProxyOnly) { ' (proxy-only=true)' } else { '' })"
-    Write-Host "  auth-token      : $(Mask-Secret $authToken) (source=$authSource, user=$authUser)"
-    Write-Host "  fallback-feed   : $(if ($effectiveFallbackDir) { $effectiveFallbackDir } else { '(none)' })"
-    Write-Host "  fallback-cache  : $(if ($effectiveFallbackPackages) { $effectiveFallbackPackages } else { '(none)' })"
+    Write-ColorLine ("  proxy-feed      : $(if ($effectiveProxyUrl) { $effectiveProxyUrl } else { '(none)' })$(if ($effectiveProxyOnly) { ' (proxy-only=true)' } else { '' })") $(if ($effectiveProxyUrl) { "Cyan" } else { "DarkGray" })
+    Write-ColorLine ("  auth-token      : $(if ([string]::IsNullOrWhiteSpace($authToken)) { "$IconWarn " } else { "" })$(Mask-Secret $authToken) (source=$authSource, user=$authUser)") $(if ([string]::IsNullOrWhiteSpace($authToken)) { "Yellow" } else { "Green" })
+    Write-ColorLine ("  fallback-feed   : $(if ($effectiveFallbackDir) { $effectiveFallbackDir } else { '(none)' })") $(if ($effectiveFallbackDir) { "Cyan" } else { "DarkGray" })
+    Write-ColorLine ("  fallback-cache  : $(if ($effectiveFallbackPackages) { $effectiveFallbackPackages } else { '(none)' })") $(if ($effectiveFallbackPackages) { "Cyan" } else { "DarkGray" })
 
     if ($DryRun) {
-        Write-Host "[dry-run] Restore command: $dotnetBin $($restoreArgs -join ' ')"
+        Write-StatusLine ("{0} [dry-run]" -f $IconWarn) "Yellow" "Restore command: $dotnetBin $($restoreArgs -join ' ')"
         exit 0
     }
 
@@ -303,7 +341,11 @@ try {
         }
 
         & $dotnetBin @restoreArgs
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($LASTEXITCODE -ne 0) {
+            Write-StatusLine ("{0} [FAIL]" -f $IconFail) "Red" "NuGet restore failed with exit code $LASTEXITCODE." "Red"
+            exit $LASTEXITCODE
+        }
+        Write-StatusLine ("{0} [OK]" -f $IconOk) "Green" "NuGet restore succeeded."
     } finally {
         if ($hadCredVar) {
             $env:NuGetPackageSourceCredentials_upstream_proxy = $prevCredVar

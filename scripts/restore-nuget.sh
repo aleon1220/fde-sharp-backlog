@@ -18,6 +18,18 @@ FALLBACK_PACKAGES_DIR="${NUGET_FALLBACK_PACKAGES_DIR:-}"
 EXPLICIT_FALLBACK_DIR="false"
 EXPLICIT_FALLBACK_PACKAGES="false"
 
+if [[ -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
+  C_RED=$'\033[31m'
+  C_GREEN=$'\033[32m'
+  C_YELLOW=$'\033[33m'
+  C_CYAN=$'\033[36m'
+  C_BOLD=$'\033[1m'
+  C_DIM=$'\033[90m'
+  C_RESET=$'\033[0m'
+else
+  C_RED="" C_GREEN="" C_YELLOW="" C_CYAN="" C_BOLD="" C_DIM="" C_RESET=""
+fi
+
 usage() {
   cat <<'EOF'
 Usage: ./scripts/restore-nuget.sh [OPTIONS]
@@ -79,14 +91,14 @@ resolve_dotnet() {
     return 0
   fi
 
-  echo "error: .NET SDK not found on PATH or at \$HOME/.dotnet/dotnet. Install .NET 10 SDK first." >&2
+  echo "${C_BOLD}${C_RED}❌ error:${C_RESET} ${C_RED}.NET SDK not found on PATH or at \$HOME/.dotnet/dotnet. Install .NET 10 SDK first.${C_RESET}" >&2
   return 1
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --solution)
-      [[ $# -ge 2 ]] || { echo "error: --solution requires a path argument" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "${C_BOLD}${C_RED}❌ error:${C_RESET} --solution requires a path argument" >&2; exit 2; }
       SOLUTION_PATH="$2"
       shift 2
       ;;
@@ -111,7 +123,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --proxy-url)
-      [[ $# -ge 2 ]] || { echo "error: --proxy-url requires a URL argument" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "${C_BOLD}${C_RED}❌ error:${C_RESET} --proxy-url requires a URL argument" >&2; exit 2; }
       PROXY_URL="$2"
       shift 2
       ;;
@@ -120,13 +132,13 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --fallback-dir)
-      [[ $# -ge 2 ]] || { echo "error: --fallback-dir requires a directory path" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "${C_BOLD}${C_RED}❌ error:${C_RESET} --fallback-dir requires a directory path" >&2; exit 2; }
       FALLBACK_DIR="$2"
       EXPLICIT_FALLBACK_DIR="true"
       shift 2
       ;;
     --fallback-packages)
-      [[ $# -ge 2 ]] || { echo "error: --fallback-packages requires a directory path" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "${C_BOLD}${C_RED}❌ error:${C_RESET} --fallback-packages requires a directory path" >&2; exit 2; }
       FALLBACK_PACKAGES_DIR="$2"
       EXPLICIT_FALLBACK_PACKAGES="true"
       shift 2
@@ -140,7 +152,7 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     *)
-      echo "error: Unknown option '$1'" >&2
+      echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Unknown option '$1'" >&2
       usage >&2
       exit 2
       ;;
@@ -158,7 +170,7 @@ else
 fi
 
 if [[ "$PROXY_ONLY" == "true" && -z "$PROXY_URL" ]]; then
-  echo "error: --proxy-only / NUGET_PROXY_ONLY=true requires --proxy-url or NUGET_PROXY_FEED_URL." >&2
+  echo "${C_BOLD}${C_RED}❌ error:${C_RESET} --proxy-only / NUGET_PROXY_ONLY=true requires --proxy-url or NUGET_PROXY_FEED_URL." >&2
   exit 2
 fi
 
@@ -170,17 +182,17 @@ fi
 
 if [[ -n "$PROXY_URL" ]]; then
   if [[ "$PROXY_URL" =~ ^https?://[^/@]+@ ]]; then
-    echo "error: NUGET_PROXY_FEED_URL must not contain embedded credentials. Supply tokens via NUGET_AUTH_TOKEN or VSS_NUGET_ACCESSTOKEN." >&2
+    echo "${C_BOLD}${C_RED}❌ error:${C_RESET} NUGET_PROXY_FEED_URL must not contain embedded credentials. Supply tokens via NUGET_AUTH_TOKEN or VSS_NUGET_ACCESSTOKEN." >&2
     exit 2
   fi
 
   if [[ "$PROXY_URL" == http://* && "$ALLOW_INSECURE" != "true" ]]; then
-    echo "error: Proxy feed URL '$PROXY_URL' uses insecure HTTP. Use HTTPS or set NUGET_ALLOW_INSECURE_CONNECTIONS=true for trusted local proxies." >&2
+    echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Proxy feed URL '$PROXY_URL' uses insecure HTTP. Use HTTPS or set NUGET_ALLOW_INSECURE_CONNECTIONS=true for trusted local proxies." >&2
     exit 2
   fi
 
   if [[ "$PROXY_URL" != https://* && "$PROXY_URL" != http://* ]]; then
-    echo "error: Proxy feed URL '$PROXY_URL' must start with https:// (or http:// with NUGET_ALLOW_INSECURE_CONNECTIONS=true)." >&2
+    echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Proxy feed URL '$PROXY_URL' must start with https:// (or http:// with NUGET_ALLOW_INSECURE_CONNECTIONS=true)." >&2
     exit 2
   fi
 fi
@@ -188,10 +200,10 @@ fi
 # Validate fallback directories
 if [[ -n "$FALLBACK_DIR" && ! -d "$FALLBACK_DIR" ]]; then
   if [[ "$EXPLICIT_FALLBACK_DIR" == "true" ]]; then
-    echo "error: Fallback feed directory '$FALLBACK_DIR' does not exist." >&2
+    echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Fallback feed directory '$FALLBACK_DIR' does not exist." >&2
     exit 2
   fi
-  echo "warning: Ignoring non-existent NUGET_FALLBACK_FEED_DIR '$FALLBACK_DIR'." >&2
+  echo "${C_YELLOW}⚠️ warning:${C_RESET} Ignoring non-existent NUGET_FALLBACK_FEED_DIR '$FALLBACK_DIR'." >&2
   FALLBACK_DIR=""
 fi
 
@@ -201,10 +213,10 @@ fi
 
 if [[ -n "$FALLBACK_PACKAGES_DIR" && ! -d "$FALLBACK_PACKAGES_DIR" ]]; then
   if [[ "$EXPLICIT_FALLBACK_PACKAGES" == "true" ]]; then
-    echo "error: Fallback packages directory '$FALLBACK_PACKAGES_DIR' does not exist." >&2
+    echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Fallback packages directory '$FALLBACK_PACKAGES_DIR' does not exist." >&2
     exit 2
   fi
-  echo "warning: Ignoring non-existent NUGET_FALLBACK_PACKAGES_DIR '$FALLBACK_PACKAGES_DIR'." >&2
+  echo "${C_YELLOW}⚠️ warning:${C_RESET} Ignoring non-existent NUGET_FALLBACK_PACKAGES_DIR '$FALLBACK_PACKAGES_DIR'." >&2
   FALLBACK_PACKAGES_DIR=""
 fi
 
@@ -238,11 +250,11 @@ export NUGET_OBSERVE_RETRY_AFTER="${NUGET_OBSERVE_RETRY_AFTER:-true}"
 export DOTNET_CLI_TELEMETRY_OPTOUT="${DOTNET_CLI_TELEMETRY_OPTOUT:-1}"
 
 if [[ "$FIX_USER_CONFIG" == "true" ]]; then
-  echo "Checking global user NuGet.Config for nuget.org registration..."
+  echo "${C_CYAN}Checking global user NuGet.Config for nuget.org registration...${C_RESET}"
   USER_SOURCES_OUTPUT="$(cd /tmp && "$DOTNET_BIN" nuget list source 2>&1 || true)"
   if ! printf '%s\n' "$USER_SOURCES_OUTPUT" | grep -Fq "https://api.nuget.org/v3/index.json"; then
     if [[ "$DRY_RUN" == "true" ]]; then
-      echo "[dry-run] Would run: dotnet nuget add source https://api.nuget.org/v3/index.json --name nuget.org"
+      echo "${C_YELLOW}[dry-run]${C_RESET} Would run: dotnet nuget add source https://api.nuget.org/v3/index.json --name nuget.org"
     else
       (cd /tmp && "$DOTNET_BIN" nuget add source https://api.nuget.org/v3/index.json --name nuget.org)
       USER_SOURCES_OUTPUT="$(cd /tmp && "$DOTNET_BIN" nuget list source 2>&1 || true)"
@@ -251,12 +263,12 @@ if [[ "$FIX_USER_CONFIG" == "true" ]]; then
 
   if printf '%s\n' "$USER_SOURCES_OUTPUT" | grep -Eq "nuget\.org \[Disabled\]"; then
     if [[ "$DRY_RUN" == "true" ]]; then
-      echo "[dry-run] Would run: dotnet nuget enable source nuget.org"
+      echo "${C_YELLOW}[dry-run]${C_RESET} Would run: dotnet nuget enable source nuget.org"
     else
       (cd /tmp && "$DOTNET_BIN" nuget enable source nuget.org)
     fi
   elif printf '%s\n' "$USER_SOURCES_OUTPUT" | grep -Fq "https://api.nuget.org/v3/index.json"; then
-    echo "Global user NuGet.Config already has nuget.org enabled."
+    echo "${C_GREEN}✅ [OK]${C_RESET} Global user NuGet.Config already has nuget.org enabled."
   fi
 fi
 
@@ -329,19 +341,19 @@ if [[ "$USING_MANAGED_CONFIG" == "true" ]]; then
   RESTORE_ARGS+=("-p:SBA_NUGET_CONFIG_MANAGED=true")
 fi
 
-echo "NuGet Hardened Restore Summary:"
-echo "  dotnet          : $DOTNET_BIN ($("$DOTNET_BIN" --version))"
+echo "${C_BOLD}${C_CYAN}NuGet Hardened Restore Summary:${C_RESET}"
+echo "  dotnet          : ${C_GREEN}$DOTNET_BIN${C_RESET} ($("$DOTNET_BIN" --version))"
 echo "  solution        : $SOLUTION_PATH"
 echo "  configfile      : $CONFIG_FILE"
-echo "  locked-mode     : $LOCKED_MODE"
+echo "  locked-mode     : $(if [[ "$LOCKED_MODE" == "true" ]]; then echo "${C_GREEN}true${C_RESET}"; else echo "${C_YELLOW}⚠️ false${C_RESET}"; fi)"
 echo "  http-retry      : $NUGET_ENABLE_ENHANCED_HTTP_RETRY (maxTries=$NUGET_ENHANCED_MAX_NETWORK_TRY_COUNT, delayMs=$NUGET_ENHANCED_NETWORK_RETRY_DELAY_MILLISECONDS, retry429=$NUGET_RETRY_HTTP_429)"
-echo "  proxy-feed      : ${PROXY_URL:-"(none)"}${PROXY_ONLY:+ (proxy-only=$PROXY_ONLY)}"
-echo "  auth-token      : $(mask_secret "$AUTH_TOKEN") (source=$AUTH_SOURCE, user=$AUTH_USER)"
-echo "  fallback-feed   : ${FALLBACK_DIR:-"(none)"}"
-echo "  fallback-cache  : ${FALLBACK_PACKAGES_DIR:-"(none)"}"
+echo "  proxy-feed      : $(if [[ -n "$PROXY_URL" ]]; then echo "${C_CYAN}${PROXY_URL}${C_RESET}${PROXY_ONLY:+ (proxy-only=$PROXY_ONLY)}"; else echo "${C_DIM}(none)${C_RESET}"; fi)"
+echo "  auth-token      : $(if [[ -n "$AUTH_TOKEN" ]]; then echo "${C_GREEN}$(mask_secret "$AUTH_TOKEN")${C_RESET} (source=$AUTH_SOURCE, user=$AUTH_USER)"; else echo "${C_YELLOW}⚠️ $(mask_secret "$AUTH_TOKEN")${C_RESET} ${C_DIM}(source=$AUTH_SOURCE, user=$AUTH_USER)${C_RESET}"; fi)"
+echo "  fallback-feed   : $(if [[ -n "$FALLBACK_DIR" ]]; then echo "${C_CYAN}$FALLBACK_DIR${C_RESET}"; else echo "${C_DIM}(none)${C_RESET}"; fi)"
+echo "  fallback-cache  : $(if [[ -n "$FALLBACK_PACKAGES_DIR" ]]; then echo "${C_CYAN}$FALLBACK_PACKAGES_DIR${C_RESET}"; else echo "${C_DIM}(none)${C_RESET}"; fi)"
 
 if [[ "$DRY_RUN" == "true" ]]; then
-  echo "[dry-run] Restore command: $DOTNET_BIN restore ${RESTORE_ARGS[*]}"
+  echo "${C_YELLOW}⚠️ [dry-run]${C_RESET} Restore command: $DOTNET_BIN restore ${RESTORE_ARGS[*]}"
   exit 0
 fi
 
@@ -353,4 +365,10 @@ if [[ -n "$PROXY_URL" && -n "$AUTH_TOKEN" ]]; then
   export NuGetPackageSourceCredentials_upstream_proxy="Username=${AUTH_USER};Password=${AUTH_TOKEN}"
 fi
 
-"$DOTNET_BIN" restore "${RESTORE_ARGS[@]}"
+if "$DOTNET_BIN" restore "${RESTORE_ARGS[@]}"; then
+  echo "${C_GREEN}✅ [OK]${C_RESET} NuGet restore succeeded."
+else
+  rc=$?
+  echo "${C_BOLD}${C_RED}❌ [FAIL]${C_RESET} ${C_RED}NuGet restore failed with exit code $rc.${C_RESET}" >&2
+  exit "$rc"
+fi

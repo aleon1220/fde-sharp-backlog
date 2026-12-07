@@ -1,5 +1,7 @@
 # fde-sharp-backlog (`SmartBacklogAssistant`)
 
+[![CI Build, Test & Smoke Verification](https://github.com/aleon1220/fde-sharp-backlog/actions/workflows/ci.yml/badge.svg)](https://github.com/aleon1220/fde-sharp-backlog/actions/workflows/ci.yml)
+
 .NET 10 CLI & interactive REPL/TUI assistant for turning unstructured engineering notes into standardized Jira backlog items (`Type01` / `Type02`) using an AI-First SDLC workflow.
 
 ## Quick start
@@ -7,6 +9,7 @@
 Run from source (.NET 10 SDK):
 
 ```bash
+./scripts/setup-dev-env.sh   # or .\scripts\setup-dev-env.ps1 on Windows
 dotnet run --project src/SmartBacklogAssistant
 ```
 

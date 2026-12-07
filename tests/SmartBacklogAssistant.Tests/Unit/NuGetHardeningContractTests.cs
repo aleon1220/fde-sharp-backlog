@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Xml.Linq;
 
@@ -118,5 +119,75 @@ public sealed class NuGetHardeningContractTests
         Assert.Contains("SBA-109", backlog);
         Assert.Contains("packages.lock.json", backlog);
         Assert.Contains("Directory.Build.props", backlog);
+    }
+
+    [Fact]
+    public void CiWorkflow_AndDevBootstrapScripts_EnforceCrossPlatformVerificationAndMaskSecrets()
+    {
+        var ciWorkflowPath = Path.Combine(RepositoryRoot, ".github", "workflows", "ci.yml");
+        Assert.True(File.Exists(ciWorkflowPath), $"Expected CI workflow at '{ciWorkflowPath}'.");
+        var ciWorkflow = File.ReadAllText(ciWorkflowPath);
+
+        Assert.Contains("ubuntu-latest", ciWorkflow);
+        Assert.Contains("windows-latest", ciWorkflow);
+        Assert.Contains("dotnet-version: \"10.0.x\"", ciWorkflow);
+        Assert.Contains("./scripts/restore-nuget.sh --locked-mode", ciWorkflow);
+        Assert.Contains("./scripts/restore-nuget.ps1 -LockedMode:$true", ciWorkflow);
+        Assert.Contains("-p:TreatWarningsAsErrors=true", ciWorkflow);
+        Assert.Contains("./scripts/test.sh -c Release --no-build", ciWorkflow);
+        Assert.Contains("./scripts/test.ps1 -Configuration Release -NoBuild", ciWorkflow);
+        Assert.Contains("./scripts/setup-dev-env.sh", ciWorkflow);
+        Assert.Contains("./scripts/setup-dev-env.ps1", ciWorkflow);
+
+        var bashBootstrapPath = Path.Combine(RepositoryRoot, "scripts", "setup-dev-env.sh");
+        var psBootstrapPath = Path.Combine(RepositoryRoot, "scripts", "setup-dev-env.ps1");
+        Assert.True(File.Exists(bashBootstrapPath), $"Expected bash bootstrap script at '{bashBootstrapPath}'.");
+        Assert.True(File.Exists(psBootstrapPath), $"Expected PowerShell bootstrap script at '{psBootstrapPath}'.");
+
+        var psBytes = File.ReadAllBytes(psBootstrapPath);
+        Assert.False(psBytes.Length >= 3 && psBytes[0] == 0xEF && psBytes[1] == 0xBB && psBytes[2] == 0xBF,
+            $"Unexpected UTF-8 BOM in '{psBootstrapPath}'.");
+        Assert.All(psBytes, b => Assert.True(b <= 0x7F, $"Non-ASCII byte 0x{b:X2} in '{psBootstrapPath}' breaks Windows PowerShell 5.1."));
+
+        var readme = File.ReadAllText(Path.Combine(RepositoryRoot, "README.md"));
+        Assert.Contains("actions/workflows/ci.yml/badge.svg", readme);
+        var buildDoc = File.ReadAllText(Path.Combine(RepositoryRoot, "docs", "getting-started", "build-from-source.md"));
+        Assert.Contains("scripts/setup-dev-env.sh", buildDoc);
+        Assert.Contains("scripts/setup-dev-env.ps1", buildDoc);
+        Assert.Contains(".github/workflows/ci.yml", buildDoc);
+
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        const string fakeSecret = "AIzaSyContractTestBootstrapSecret9876";
+        var psi = new ProcessStartInfo("bash", $"\"{bashBootstrapPath}\"")
+        {
+            WorkingDirectory = RepositoryRoot,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        psi.Environment.Remove("NO_COLOR");
+        psi.Environment["TERM"] = "xterm-256color";
+        psi.Environment["GEMINI_API_KEY"] = fakeSecret;
+        psi.Environment.Remove("ANTHROPIC_API_KEY");
+
+        using var proc = Process.Start(psi)!;
+        var stdout = proc.StandardOutput.ReadToEnd();
+        var stderr = proc.StandardError.ReadToEnd();
+        proc.WaitForExit();
+
+        Assert.Equal(0, proc.ExitCode);
+        Assert.Contains(".NET SDK", stdout);
+        Assert.Contains("10.", stdout);
+        Assert.Contains("****9876", stdout);
+        Assert.Contains("\x1b[", stdout);
+        Assert.Contains("✅", stdout);
+        Assert.Contains("⚠️", stdout);
+        Assert.Contains("❌", stdout);
+        Assert.DoesNotContain(fakeSecret, stdout);
+        Assert.DoesNotContain(fakeSecret, stderr);
     }
 }

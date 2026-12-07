@@ -38,9 +38,12 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $SchemaPath = Join-Path $RepoRoot ".github\project-v2-schema.json"
+$UseColor = [string]::IsNullOrEmpty($env:NO_COLOR) -and ($env:TERM -ne "dumb")
+$IconOk = [char]::ConvertFromUtf32(0x2705)
+$IconFail = [char]::ConvertFromUtf32(0x274C)
 
 if (-not (Test-Path -LiteralPath $SchemaPath)) {
-    throw "Project V2 schema manifest not found at '$SchemaPath'."
+    throw "$IconFail Project V2 schema manifest not found at '$SchemaPath'."
 }
 
 $Schema = Get-Content -LiteralPath $SchemaPath -Raw | ConvertFrom-Json
@@ -162,7 +165,11 @@ function Get-ItemClassification {
 }
 
 if ($DryRun -or (-not $Bootstrap -and -not $Backfill)) {
-    Write-Host "=== GitHub Project V2 Schema & Classification Dry-Run ($Repo) ===" -ForegroundColor Cyan
+    if ($UseColor) {
+        Write-Host "=== GitHub Project V2 Schema & Classification Dry-Run ($Repo) ===" -ForegroundColor Cyan
+    } else {
+        Write-Host "=== GitHub Project V2 Schema & Classification Dry-Run ($Repo) ==="
+    }
     Write-Host ("Schema Version : {0}" -f $Schema.schemaVersion)
     Write-Host ("Default Title  : {0}" -f $Schema.project.defaultTitle)
     Write-Host ("Status Options : {0}" -f (($Schema.statusField.options | ForEach-Object { $_.name }) -join ", "))
@@ -182,13 +189,17 @@ if ($DryRun -or (-not $Bootstrap -and -not $Backfill)) {
         -MilestoneNumber 1 `
         -MilestoneTitle "release-fde-version"
     Write-Host ("Sample Issue #50 Classification: {0}" -f ($sample | ConvertTo-Json -Compress))
-    Write-Host "[OK] Dry-run validation succeeded." -ForegroundColor Green
+    if ($UseColor) {
+        Write-Host ("{0} [OK] Dry-run validation succeeded." -f $IconOk) -ForegroundColor Green
+    } else {
+        Write-Host ("{0} [OK] Dry-run validation succeeded." -f $IconOk)
+    }
     exit 0
 }
 
 $bashCmd = Get-Command bash -ErrorAction SilentlyContinue
 if (-not $bashCmd) {
-    throw "bash is required to execute live GraphQL mutations via scripts/setup-github-project.sh."
+    throw "$IconFail bash is required to execute live GraphQL mutations via scripts/setup-github-project.sh."
 }
 
 $forwardArgs = @("--repo", $Repo)

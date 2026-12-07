@@ -1,0 +1,124 @@
+name: CI Build, Test & Smoke Verification
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "fix/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  NUGET_ENABLE_ENHANCED_HTTP_RETRY: "true"
+  NUGET_ENHANCED_MAX_NETWORK_TRY_COUNT: "6"
+  NUGET_ENHANCED_NETWORK_RETRY_DELAY_MILLISECONDS: "1000"
+  NUGET_RETRY_HTTP_429: "true"
+  NUGET_OBSERVE_RETRY_AFTER: "true"
+  ContinuousIntegrationBuild: "true"
+
+jobs:
+  build-and-test:
+    name: Build, Test & Smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Cache NuGet global packages by lockfile
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/packages.lock.json', 'nuget.config', 'Directory.Build.props') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Hardened NuGet restore (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          chmod +x ./scripts/restore-nuget.sh
+          ./scripts/restore-nuget.sh --locked-mode
+
+      - name: Hardened NuGet restore (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/restore-nuget.ps1 -LockedMode:$true
+
+      - name: Build solution (Release, warnings as errors)
+        run: dotnet build SmartBacklogAssistant.slnx -c Release --no-restore -p:TreatWarningsAsErrors=true
+
+      - name: Run grouped test suite (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          chmod +x ./scripts/test.sh
+          ./scripts/test.sh -c Release --no-build
+
+      - name: Run grouped test suite (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/test.ps1 -Configuration Release -NoBuild
+
+      - name: Verify developer bootstrap script (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          chmod +x ./scripts/setup-dev-env.sh
+          ./scripts/setup-dev-env.sh
+
+      - name: Verify developer bootstrap script (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/setup-dev-env.ps1
+
+      - name: Headless CLI smoke verification (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CI_WORKSPACE="${{ runner.temp }}/sba-ci-smoke"
+          mkdir -p "$CI_WORKSPACE"
+          trap 'rm -rf "$CI_WORKSPACE"' EXIT
+          dotnet run --project src/SmartBacklogAssistant -c Release --no-build -- -w "$CI_WORKSPACE" status
+          dotnet run --project src/SmartBacklogAssistant -c Release --no-build -- -w "$CI_WORKSPACE" draft "Verify CI Pipeline Smoke" --type 01 --preview --offline --non-interactive
+          dotnet run --project src/SmartBacklogAssistant -c Release --no-build -- -w "$CI_WORKSPACE" process all --dry-run --offline --non-interactive
+
+      - name: Headless CLI smoke verification (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ciWorkspace = Join-Path $env:RUNNER_TEMP "sba-ci-smoke"
+          New-Item -ItemType Directory -Force -Path $ciWorkspace | Out-Null
+          try {
+            dotnet run --project src/SmartBacklogAssistant -c Release --no-build -- -w $ciWorkspace status
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            dotnet run --project src/SmartBacklogAssistant -c Release --no-build -- -w $ciWorkspace draft "Verify CI Pipeline Smoke" --type 01 --preview --offline --non-interactive
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            dotnet run --project src/SmartBacklogAssistant -c Release --no-build -- -w $ciWorkspace process all --dry-run --offline --non-interactive
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $ciWorkspace
+          }

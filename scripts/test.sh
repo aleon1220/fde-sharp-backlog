@@ -15,6 +15,17 @@ WRITE_STEP_SUMMARY="true"
 TRX_OVERRIDE=""
 EXTRA_ARGS=()
 
+if [[ -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
+  C_RED=$'\033[31m'
+  C_GREEN=$'\033[32m'
+  C_YELLOW=$'\033[33m'
+  C_CYAN=$'\033[36m'
+  C_BOLD=$'\033[1m'
+  C_RESET=$'\033[0m'
+else
+  C_RED="" C_GREEN="" C_YELLOW="" C_CYAN="" C_BOLD="" C_RESET=""
+fi
+
 usage() {
   cat <<'EOF'
 Usage: ./scripts/test.sh [OPTIONS] [-- <dotnet test args>]
@@ -39,12 +50,12 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -c|--configuration)
-      [[ $# -ge 2 ]] || { echo "error: $1 requires a value" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "${C_BOLD}${C_RED}❌ error:${C_RESET} $1 requires a value" >&2; exit 2; }
       CONFIGURATION="$2"
       shift 2
       ;;
     -g|--group-by)
-      [[ $# -ge 2 ]] || { echo "error: $1 requires a value" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "${C_BOLD}${C_RED}❌ error:${C_RESET} $1 requires a value" >&2; exit 2; }
       GROUP_BY="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
       shift 2
       ;;
@@ -53,12 +64,12 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --top-slowest)
-      [[ $# -ge 2 ]] || { echo "error: $1 requires a value" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "${C_BOLD}${C_RED}❌ error:${C_RESET} $1 requires a value" >&2; exit 2; }
       TOP_SLOWEST="$2"
       shift 2
       ;;
     --markdown)
-      [[ $# -ge 2 ]] || { echo "error: $1 requires a value" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "${C_BOLD}${C_RED}❌ error:${C_RESET} $1 requires a value" >&2; exit 2; }
       MARKDOWN_PATH="$2"
       shift 2
       ;;
@@ -67,7 +78,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --trx-file)
-      [[ $# -ge 2 ]] || { echo "error: $1 requires a value" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "${C_BOLD}${C_RED}❌ error:${C_RESET} $1 requires a value" >&2; exit 2; }
       TRX_OVERRIDE="$2"
       shift 2
       ;;
@@ -94,13 +105,13 @@ done
 case "$GROUP_BY" in
   hybrid|layer|class|domain) ;;
   *)
-    echo "error: Invalid --group-by '$GROUP_BY'. Expected one of: hybrid, layer, class, domain." >&2
+    echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Invalid --group-by '$GROUP_BY'. Expected one of: hybrid, layer, class, domain." >&2
     exit 2
     ;;
 esac
 
 if ! [[ "$TOP_SLOWEST" =~ ^[0-9]+$ ]]; then
-  echo "error: --top-slowest must be a non-negative integer (got '$TOP_SLOWEST')." >&2
+  echo "${C_BOLD}${C_RED}❌ error:${C_RESET} --top-slowest must be a non-negative integer (got '$TOP_SLOWEST')." >&2
   exit 2
 fi
 
@@ -113,7 +124,7 @@ resolve_dotnet() {
     printf '%s\n' "${HOME}/.dotnet/dotnet"
     return 0
   fi
-  echo "error: .NET 10 SDK not found on PATH or at \$HOME/.dotnet/dotnet." >&2
+  echo "${C_BOLD}${C_RED}❌ error:${C_RESET} .NET 10 SDK not found on PATH or at \$HOME/.dotnet/dotnet." >&2
   return 1
 }
 
@@ -128,7 +139,7 @@ trap cleanup EXIT
 
 if [[ -n "$TRX_OVERRIDE" ]]; then
   if [[ ! -f "$TRX_OVERRIDE" ]]; then
-    echo "error: Specified --trx-file '$TRX_OVERRIDE' was not found." >&2
+    echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Specified --trx-file '$TRX_OVERRIDE' was not found." >&2
     exit 2
   fi
   TRX_FILE="$TRX_OVERRIDE"
@@ -142,7 +153,7 @@ else
 
   RESULTS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sba-test-results-XXXXXX")"
   TRX_FILE="$RESULTS_DIR/results.trx"
-  echo "Running SmartBacklogAssistant test suite ($CONFIGURATION)..."
+  echo "${C_BOLD}${C_CYAN}Running SmartBacklogAssistant test suite ($CONFIGURATION)...${C_RESET}"
 
   "$DOTNET_BIN" test "$SOLUTION_PATH" \
     -c "$CONFIGURATION" \
@@ -154,7 +165,7 @@ else
 fi
 
 if [[ ! -f "$TRX_FILE" ]]; then
-  echo "error: Expected TRX test report at '$TRX_FILE' was not generated." >&2
+  echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Expected TRX test report at '$TRX_FILE' was not generated." >&2
   exit "${TEST_EXIT:-1}"
 fi
 
@@ -183,7 +194,7 @@ from collections import defaultdict
 
 verbose = verbose_flag.lower() == "true"
 top_slowest = int(top_slowest_raw)
-use_color = sys.stdout.isatty() and not bool(os.environ.get("NO_COLOR"))
+use_color = not bool(os.environ.get("NO_COLOR")) and os.environ.get("TERM", "").lower() != "dumb"
 
 GREEN = "\033[32m" if use_color else ""
 RED = "\033[31m" if use_color else ""
@@ -192,6 +203,10 @@ CYAN = "\033[36m" if use_color else ""
 BOLD = "\033[1m" if use_color else ""
 DIM = "\033[90m" if use_color else ""
 RESET = "\033[0m" if use_color else ""
+
+ICON_OK = "✅"
+ICON_WARN = "⚠️"
+ICON_FAIL = "❌"
 
 DOMAIN_MAP = {
     "AiModelOrchestratorTests": "AI Providers & Models",
@@ -560,11 +575,11 @@ if verbose:
 failed_records = [r for r in records if r["status"] == "failed"]
 if failed_records:
     print()
-    print(f"  {BOLD}{RED}Failed Tests ({len(failed_records)}):{RESET}")
+    print(f"  {BOLD}{RED}{ICON_FAIL} Failed Tests ({len(failed_records)}):{RESET}")
     md_lines.extend(["", f"### Failed Tests ({len(failed_records)})", ""])
     for item in failed_records:
         dur = format_duration(item["duration_ms"])
-        print(f"    {RED}[FAIL]{RESET} {item['display_name']} {DIM}({dur}){RESET}")
+        print(f"    {RED}[FAIL] {ICON_FAIL}{RESET} {item['display_name']} {DIM}({dur}){RESET}")
         if item["error_msg"]:
             print(f"           {DIM}Reason: {item['error_msg']}{RESET}")
             md_lines.append(f"- `{item['display_name']}` ({dur}) — `{item['error_msg']}`")
@@ -584,8 +599,9 @@ if top_slowest > 0 and records:
 print()
 print("====================================================================================")
 summary_color = GREEN if total_failed == 0 else RED
+summary_icon = ICON_FAIL if total_failed > 0 else (ICON_WARN if total_skipped > 0 else ICON_OK)
 print(
-    f"  Summary: {summary_color}Passed: {total_passed}{RESET}, "
+    f"  {summary_icon} Summary: {summary_color}Passed: {total_passed}{RESET}, "
     f"{RED if total_failed else DIM}Failed: {total_failed}{RESET}, "
     f"{YELLOW if total_skipped else DIM}Skipped: {total_skipped}{RESET}, "
     f"{CYAN}Total: {total_tests}{RESET} "
@@ -617,14 +633,14 @@ PY
   fi
 else
   echo ""
-  echo "==================== Test Results (POSIX Fallback Summary) ===================="
+  echo "${C_BOLD}${C_CYAN}==================== Test Results (POSIX Fallback Summary) ====================${C_RESET}"
   grep -o '<UnitTestResult [^>]*>' "$TRX_FILE" | while IFS= read -r tag; do
     name="$(printf '%s' "$tag" | sed -n 's/.*testName="\([^"]*\)".*/\1/p')"
     outcome="$(printf '%s' "$tag" | sed -n 's/.*outcome="\([^"]*\)".*/\1/p')"
     case "$outcome" in
-      Passed) label="[PASS]" ;;
-      Failed) label="[FAIL]" ;;
-      *) label="[$outcome]" ;;
+      Passed) label="${C_GREEN}[PASS] ✅${C_RESET}" ;;
+      Failed) label="${C_RED}[FAIL] ❌${C_RESET}" ;;
+      *) label="${C_YELLOW}[$outcome] ⚠️${C_RESET}" ;;
     esac
     if [[ "$VERBOSE_TESTS" == "true" || "$outcome" == "Failed" ]]; then
       printf '  %s %s\n' "$label" "$name"
@@ -634,7 +650,11 @@ else
   fail_count="$(grep -c 'outcome="Failed"' "$TRX_FILE" || true)"
   pass_count="$(grep -c 'outcome="Passed"' "$TRX_FILE" || true)"
   echo "===================================================================================="
-  echo "  Summary: Passed: $pass_count, Failed: $fail_count, Total: $total_count"
+  if [[ "${fail_count:-0}" -gt 0 ]]; then
+    echo "  ${C_RED}❌ Summary: Passed: $pass_count, Failed: $fail_count, Total: $total_count${C_RESET}"
+  else
+    echo "  ${C_GREEN}✅ Summary: Passed: $pass_count, Failed: $fail_count, Total: $total_count${C_RESET}"
+  fi
   echo "===================================================================================="
 fi
 

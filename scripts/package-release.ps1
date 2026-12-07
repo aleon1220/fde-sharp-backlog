@@ -14,6 +14,44 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = (Resolve-Path (Join-Path $ScriptDir "..")).Path
 $ProjectPath = Join-Path $RepoRoot "src\SmartBacklogAssistant\SmartBacklogAssistant.csproj"
 
+$UseColor = [string]::IsNullOrEmpty($env:NO_COLOR) -and ($env:TERM -ne "dumb")
+$IconOk = [char]::ConvertFromUtf32(0x2705)
+$IconWarn = [char]::ConvertFromUtf32(0x26A0)
+$IconFail = [char]::ConvertFromUtf32(0x274C)
+
+function Write-ColorLine {
+    param(
+        [string]$Text = "",
+        [string]$Color = ""
+    )
+    if (-not $UseColor -or [string]::IsNullOrEmpty($Color)) {
+        Write-Host $Text
+    }
+    else {
+        Write-Host $Text -ForegroundColor $Color
+    }
+}
+
+function Write-StatusLine {
+    param(
+        [string]$Badge,
+        [string]$BadgeColor,
+        [string]$Message,
+        [string]$MessageColor = ""
+    )
+    if (-not $UseColor) {
+        Write-Host ("{0} {1}" -f $Badge, $Message)
+        return
+    }
+    Write-Host -NoNewline ("{0} " -f $Badge) -ForegroundColor $BadgeColor
+    if ([string]::IsNullOrEmpty($MessageColor)) {
+        Write-Host $Message
+    }
+    else {
+        Write-Host $Message -ForegroundColor $MessageColor
+    }
+}
+
 if ($Help) {
     @"
 Usage: .\scripts\package-release.ps1 [OPTIONS]
@@ -45,7 +83,7 @@ function Resolve-DotNetExecutable {
     foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate) { return $candidate }
     }
-    throw ".NET 10 SDK not found on PATH or in user-scoped .dotnet directory."
+    throw "$IconFail .NET 10 SDK not found on PATH or in user-scoped .dotnet directory."
 }
 
 $dotnetBin = Resolve-DotNetExecutable
@@ -54,14 +92,14 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     [xml]$csproj = Get-Content -Path $ProjectPath -Raw
     $versionNode = $csproj.SelectSingleNode("//Version")
     if (-not $versionNode -or [string]::IsNullOrWhiteSpace($versionNode.InnerText)) {
-        throw "Unable to resolve <Version> from '$ProjectPath'."
+        throw "$IconFail Unable to resolve <Version> from '$ProjectPath'."
     }
     $Version = $versionNode.InnerText.Trim()
 }
 
 $cleanVersion = $Version.TrimStart('v')
 if ($cleanVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
-    throw "Invalid semantic version '$Version'. Expected formats like 1.1.0, v1.1.0, or v1.2.0-rc.1."
+    throw "$IconFail Invalid semantic version '$Version'. Expected formats like 1.1.0, v1.1.0, or v1.2.0-rc.1."
 }
 
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
@@ -89,10 +127,10 @@ New-Item -ItemType Directory -Force -Path $publishDir, $stageDir | Out-Null
 
 try {
     $dotnetVersion = (& $dotnetBin --version)
-    Write-Host "Packaging SmartBacklogAssistant release artifact:"
-    Write-Host "  dotnet     : $dotnetBin ($dotnetVersion)"
-    Write-Host "  version    : v$cleanVersion"
-    Write-Host "  rid        : $Rid"
+    Write-ColorLine "Packaging SmartBacklogAssistant release artifact:" "Cyan"
+    Write-ColorLine "  dotnet     : $dotnetBin ($dotnetVersion)" "Green"
+    Write-ColorLine "  version    : v$cleanVersion" "Cyan"
+    Write-ColorLine "  rid        : $Rid" "Cyan"
     Write-Host "  output-dir : $resolvedOutputDir"
 
     $ridLockFile = Join-Path $workDir "packages.$Rid.lock.json"
@@ -120,7 +158,7 @@ try {
     $exeName = if ($Rid -like "win-*") { "SmartBacklogAssistant.exe" } else { "SmartBacklogAssistant" }
     $publishedExe = Join-Path $publishDir $exeName
     if (-not (Test-Path $publishedExe)) {
-        throw "Expected published binary '$publishedExe' was not produced."
+        throw "$IconFail Expected published binary '$publishedExe' was not produced."
     }
 
     Copy-Item -Path $publishedExe -Destination (Join-Path $stageDir $exeName)
@@ -138,15 +176,15 @@ try {
     $hashHex = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
     [System.IO.File]::WriteAllText("$archivePath.sha256", "$hashHex  $archiveName`n", [System.Text.UTF8Encoding]::new($false))
 
-    Write-Host "Created archive : $archivePath"
-    Write-Host "SHA-256         : $hashHex"
+    Write-StatusLine ("{0} [OK]" -f $IconOk) "Green" "Created archive : $archivePath"
+    Write-StatusLine ("{0} [OK]" -f $IconOk) "Green" "SHA-256         : $hashHex"
 
     if ($SkipSmoke) {
-        Write-Host "Skipping smoke verification (-SkipSmoke)."
+        Write-StatusLine ("{0} [WARN]" -f $IconWarn) "Yellow" "Skipping smoke verification (-SkipSmoke)." "Yellow"
         exit 0
     }
 
-    Write-Host "Running out-of-repo packaged & standalone binary smoke verification..."
+    Write-ColorLine "Running out-of-repo packaged & standalone binary smoke verification..." "Cyan"
 
     $smokeArchiveDir = Join-Path $workDir "smoke-archive"
     $smokeArchiveWs = Join-Path $workDir "smoke-archive-ws"
@@ -154,7 +192,7 @@ try {
 
     $actualHash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actualHash -ne $hashHex) {
-        throw "Archive checksum mismatch ($actualHash != $hashHex)."
+        throw "$IconFail Archive checksum mismatch ($actualHash != $hashHex)."
     }
 
     Expand-Archive -Path $archivePath -DestinationPath $smokeArchiveDir -Force
@@ -165,17 +203,17 @@ try {
     try {
         $verOut = (& $extractedExe --version | Out-String)
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        Write-Host "  archive --version : $($verOut.Trim())"
-        if ($verOut -notlike "*v$cleanVersion*") { throw "Expected v$cleanVersion in --version output: $verOut" }
+        Write-ColorLine "  archive --version : $($verOut.Trim())" "Cyan"
+        if ($verOut -notlike "*v$cleanVersion*") { throw "$IconFail Expected v$cleanVersion in --version output: $verOut" }
 
         $helpOut = (& $extractedExe --help | Out-String)
-        if ($LASTEXITCODE -ne 0 -or $helpOut -notlike "*SUBCOMMANDS*") { throw "--help smoke check failed." }
+        if ($LASTEXITCODE -ne 0 -or $helpOut -notlike "*SUBCOMMANDS*") { throw "$IconFail --help smoke check failed." }
 
         $statusOut = (& $extractedExe -w $smokeArchiveWs status | Out-String)
-        if ($LASTEXITCODE -ne 0 -or $statusOut -notlike "*Workspace & AI Status*") { throw "status smoke check failed." }
+        if ($LASTEXITCODE -ne 0 -or $statusOut -notlike "*Workspace & AI Status*") { throw "$IconFail status smoke check failed." }
 
         $draftOut = (& $extractedExe -w $smokeArchiveWs draft "Verify Extracted Release Binary" --type 01 --preview --offline --non-interactive | Out-String)
-        if ($LASTEXITCODE -ne 0 -or $draftOut -notlike "*complete (Type01)*") { throw "draft smoke check failed." }
+        if ($LASTEXITCODE -ne 0 -or $draftOut -notlike "*complete (Type01)*") { throw "$IconFail draft smoke check failed." }
     } finally {
         Pop-Location
     }
@@ -202,22 +240,22 @@ try {
     try {
         $bareStatus = (& $bareBin -w $smokeBareWs status | Out-String)
         if ($LASTEXITCODE -ne 0 -or $bareStatus -notlike "*(bundled in binary)*") {
-            throw "Expected '(bundled in binary)' in standalone status output. Output:`n$bareStatus"
+            throw "$IconFail Expected '(bundled in binary)' in standalone status output. Output:`n$bareStatus"
         }
 
         $bareDraft1 = (& $bareBin -w $smokeBareWs draft "Verify Standalone Bundled Prompts" --type 01 --preview --offline --non-interactive | Out-String)
-        if ($LASTEXITCODE -ne 0 -or $bareDraft1 -notlike "*complete (Type01)*") { throw "Standalone Type01 draft failed." }
+        if ($LASTEXITCODE -ne 0 -or $bareDraft1 -notlike "*complete (Type01)*") { throw "$IconFail Standalone Type01 draft failed." }
 
         $bareDraft2 = (& $bareBin -w $smokeBareWs draft "Verify Standalone Type02 Schedule" --type 02 --preview --offline --non-interactive | Out-String)
-        if ($LASTEXITCODE -ne 0 -or $bareDraft2 -notlike "*schedule (Type02)*") { throw "Standalone Type02 draft failed." }
+        if ($LASTEXITCODE -ne 0 -or $bareDraft2 -notlike "*schedule (Type02)*") { throw "$IconFail Standalone Type02 draft failed." }
 
         $bareProcess = (& $bareBin -w $smokeBareWs process -i $notePath --dry-run --offline --non-interactive | Out-String)
-        if ($LASTEXITCODE -ne 0 -or $bareProcess -notlike "*Standalone Smoke*") { throw "Standalone process dry-run failed." }
+        if ($LASTEXITCODE -ne 0 -or $bareProcess -notlike "*Standalone Smoke*") { throw "$IconFail Standalone process dry-run failed." }
     } finally {
         Pop-Location
     }
 
-    Write-Host "Smoke verification passed for extracted archive and standalone single-file binary!"
+    Write-StatusLine ("{0} [OK]" -f $IconOk) "Green" "Smoke verification passed for extracted archive and standalone single-file binary!"
 } finally {
     Remove-Item -Path $workDir -Recurse -Force -ErrorAction SilentlyContinue
 }

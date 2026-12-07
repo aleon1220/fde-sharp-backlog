@@ -36,6 +36,18 @@ EVENT_PATH=""
 RUN_BOOTSTRAP=false
 RUN_BACKFILL=false
 
+if [[ -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
+  C_RED=$'\033[31m'
+  C_GREEN=$'\033[32m'
+  C_YELLOW=$'\033[33m'
+  C_CYAN=$'\033[36m'
+  C_BOLD=$'\033[1m'
+  C_DIM=$'\033[90m'
+  C_RESET=$'\033[0m'
+else
+  C_RED="" C_GREEN="" C_YELLOW="" C_CYAN="" C_BOLD="" C_DIM="" C_RESET=""
+fi
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run)
@@ -70,14 +82,14 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     *)
-      echo "error: unknown option '$1'" >&2
+      echo "${C_BOLD}${C_RED}❌ error:${C_RESET} unknown option '$1'" >&2
       exit 1
       ;;
   esac
 done
 
 if [[ ! -f "$SCHEMA_PATH" ]]; then
-  echo "error: Project V2 schema manifest not found at '$SCHEMA_PATH'" >&2
+  echo "${C_BOLD}${C_RED}❌ error:${C_RESET} Project V2 schema manifest not found at '$SCHEMA_PATH'" >&2
   exit 1
 fi
 
@@ -222,7 +234,7 @@ extract_linked_issues() {
 }
 
 if [[ "$MODE" == "dry-run" ]]; then
-  echo "=== GitHub Project V2 Schema & Classification Dry-Run ($REPO_FULL_NAME) ==="
+  echo "${C_BOLD}${C_CYAN}=== GitHub Project V2 Schema & Classification Dry-Run ($REPO_FULL_NAME) ===${C_RESET}"
   jq -r '
     "Schema Version : " + .schemaVersion,
     "Default Title  : " + .project.defaultTitle,
@@ -236,10 +248,10 @@ if [[ "$MODE" == "dry-run" ]]; then
     "[Jira - complete (Type01)] [GitHub Project 1/3] Configure GitHub Project V2 Custom Fields, Views, and Automated Workflow Sync" \
     "**Priority:** P1 | **Persona:** Senior PM / DevOps\n## Acceptance Criteria" \
     "OPEN" "1" "release-fde-version" "enhancement" "false" "false" "false")"
-  echo "Sample Issue #50 Classification: $sample_meta"
+  echo "${C_CYAN}Sample Issue #50 Classification:${C_RESET} $sample_meta"
   linked_sample="$(extract_linked_issues "feat(project): configure Project V2 custom fields and project-sync.yml (#50)" "Closes #50" | tr '\n' ' ')"
-  echo "Sample PR Linked Issues        : ${linked_sample}"
-  echo "✓ Dry-run validation succeeded."
+  echo "${C_CYAN}Sample PR Linked Issues        :${C_RESET} ${linked_sample}"
+  echo "${C_GREEN}✅ [OK]${C_RESET} Dry-run validation succeeded."
   exit 0
 fi
 
@@ -554,7 +566,7 @@ ensure_project_views() {
                 }
               }'
               fallback_vvars="$(jq -nc --arg viewId "$new_vid" --arg filter "$vfilter" '{viewId: $viewId, filter: $filter}')"
-              graphql_exec "$fallback_vq" "$fallback_vvars" >/dev/null 2>&1 || echo "warning: could not apply filter '$vfilter' to view '$vname'" >&2
+              graphql_exec "$fallback_vq" "$fallback_vvars" >/dev/null 2>&1 || echo "${C_YELLOW}⚠️ warning:${C_RESET} could not apply filter '$vfilter' to view '$vname'" >&2
             fi
           fi
         elif [[ -n "$vfilter" ]]; then
@@ -565,7 +577,7 @@ ensure_project_views() {
             }
           }'
           fallback_vvars="$(jq -nc --arg viewId "$new_vid" --arg filter "$vfilter" '{viewId: $viewId, filter: $filter}')"
-          graphql_exec "$fallback_vq" "$fallback_vvars" >/dev/null 2>&1 || echo "warning: could not apply filter '$vfilter' to view '$vname'" >&2
+          graphql_exec "$fallback_vq" "$fallback_vvars" >/dev/null 2>&1 || echo "${C_YELLOW}⚠️ warning:${C_RESET} could not apply filter '$vfilter' to view '$vname'" >&2
         fi
       fi
     fi
@@ -635,7 +647,7 @@ if [[ "$RUN_BOOTSTRAP" == "true" ]]; then
 fi
 
 if [[ "$RUN_BACKFILL" == "true" ]]; then
-  echo "Backfilling repository issues into GitHub Project V2 ($PROJECT_ID)..."
+  echo "${C_CYAN}Backfilling repository issues into GitHub Project V2 ($PROJECT_ID)...${C_RESET}"
   issues_json="$(gh issue list --repo "$REPO_FULL_NAME" --state all --limit 100 --json id,number,title,body,state,milestone,labels)"
   issue_count="$(printf '%s' "$issues_json" | jq 'length')"
   for ((idx = 0; idx < issue_count; idx++)); do
@@ -649,14 +661,14 @@ if [[ "$RUN_BACKFILL" == "true" ]]; then
     mtitle="$(printf '%s' "$row" | jq -r '.milestone.title // ""')"
     lcsv="$(printf '%s' "$row" | jq -r '[.labels[]?.name] | join(",")')"
     meta="$(classify_item_metadata "$ititle" "$ibody" "$istate" "$mnum" "$mtitle" "$lcsv" "false" "false" "false")"
-    echo "  -> Syncing Issue #$inum ($ititle): $meta"
+    echo "  ${C_GREEN}->${C_RESET} Syncing Issue #$inum ($ititle): $meta"
     sync_content_item_to_project "$PROJECT_ID" "$cid" "$meta"
   done
 fi
 
 if [[ "$MODE" == "sync-event" ]]; then
   if [[ -z "$EVENT_PATH" || ! -f "$EVENT_PATH" ]]; then
-    echo "error: --sync-event requires a valid GITHUB_EVENT_PATH JSON file" >&2
+    echo "${C_BOLD}${C_RED}❌ error:${C_RESET} --sync-event requires a valid GITHUB_EVENT_PATH JSON file" >&2
     exit 1
   fi
 
@@ -673,7 +685,7 @@ if [[ "$MODE" == "sync-event" ]]; then
     mtitle="$(jq -r '.issue.milestone.title // ""' "$EVENT_PATH")"
     lcsv="$(jq -r '[.issue.labels[]?.name] | join(",")' "$EVENT_PATH")"
     meta="$(classify_item_metadata "$ititle" "$ibody" "$istate" "$mnum" "$mtitle" "$lcsv" "false" "false" "false")"
-    echo "Syncing Issue #$inum to Project V2: $meta"
+    echo "${C_GREEN}✅ [OK]${C_RESET} Syncing Issue #$inum to Project V2: $meta"
     sync_content_item_to_project "$PROJECT_ID" "$cid" "$meta"
   elif [[ "$has_pr" == "true" ]]; then
     cid="$(jq -r '.pull_request.node_id' "$EVENT_PATH")"
@@ -687,7 +699,7 @@ if [[ "$MODE" == "sync-event" ]]; then
     mtitle="$(jq -r '.pull_request.milestone.title // ""' "$EVENT_PATH")"
     lcsv="$(jq -r '[.pull_request.labels[]?.name] | join(",")' "$EVENT_PATH")"
     meta="$(classify_item_metadata "$prtitle" "$prbody" "$prstate" "$mnum" "$mtitle" "$lcsv" "true" "$prdraft" "$prmerged")"
-    echo "Syncing PR #$prnum to Project V2: $meta"
+    echo "${C_GREEN}✅ [OK]${C_RESET} Syncing PR #$prnum to Project V2: $meta"
     sync_content_item_to_project "$PROJECT_ID" "$cid" "$meta"
 
     linked_status="In Review"
@@ -712,7 +724,7 @@ if [[ "$MODE" == "sync-event" ]]; then
         imtitle="$(printf '%s' "$issue_node" | jq -r '.milestone.title // ""')"
         ilcsv="$(printf '%s' "$issue_node" | jq -r '[.labels[]?.name] | join(",")')"
         imeta="$(classify_item_metadata "$ititle" "$ibody" "$istate" "$imnum" "$imtitle" "$ilcsv" "false" "false" "false")"
-        echo "Transitioning linked Issue #$linked_num -> Status='$linked_status'"
+        echo "${C_CYAN}Transitioning linked Issue #$linked_num -> Status='$linked_status'${C_RESET}"
         sync_content_item_to_project "$PROJECT_ID" "$icid" "$imeta" "$linked_status"
       fi
     done
