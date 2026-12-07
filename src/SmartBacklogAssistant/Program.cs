@@ -713,6 +713,7 @@ public static class Program
             theme: ConsoleColorWriter.ResolveTheme(options.CliTheme, currentSettings.Theme));
 
         var hasResetFlag = HasFlag(args, "--reset");
+        var showPrettyJson = HasAnyFlag(args, "--show", "--show-json", "--print");
         var updated = currentSettings;
         var changed = false;
 
@@ -872,6 +873,11 @@ public static class Program
         {
             var currentActiveWorkspace = workspaceService.ApplySettings(baseWorkspace, currentSettings);
             diagnosticService.RenderConfigSummary(baseWorkspace, currentActiveWorkspace, currentSettings, color);
+            if (showPrettyJson)
+            {
+                settingsService.WritePrettySettingsJson(baseWorkspace, currentSettings, color);
+            }
+
             return 0;
         }
 
@@ -916,6 +922,11 @@ public static class Program
 
         TerminalUx.WriteStepDone(color, "Saved", $"workspace settings to '{savedPath}'", sw.Elapsed);
         diagnosticService.RenderConfigSummary(baseWorkspace, activeWorkspace, updated, color);
+        if (showPrettyJson)
+        {
+            settingsService.WritePrettySettingsJson(baseWorkspace, updated, color);
+        }
+
         return 0;
     }
 
@@ -1797,7 +1808,7 @@ public static class Program
                 output.WriteLine("  --verbosity <min|bal|det> Set default outcome verbosity (Minimalistic, Balanced, Detailed)");
                 output.WriteLine("  --log-level <level|default> Set stderr log severity (trace, debug, information, warning, error, critical, none)");
                 output.WriteLine("  --log-format <text|json|default> Set stderr log serialization format (default: text)");
-                output.WriteLine("  --show                  Display current settings summary");
+                output.WriteLine("  --show                  Display current settings summary and pretty-printed settings.json");
                 output.WriteLine("  --reset                 Reset settings.json back to defaults");
                 output.WriteLine();
                 output.WriteLine("EXAMPLES:");

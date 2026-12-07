@@ -1226,6 +1226,11 @@ public sealed class CliMenuRunner
         if (args.Length == 0 || args.Contains("--show", StringComparer.OrdinalIgnoreCase))
         {
             _diagnosticService.RenderConfigSummary(baseWorkspace, workspace, currentSettings, color);
+            if (args.Contains("--show", StringComparer.OrdinalIgnoreCase))
+            {
+                _settingsService.WritePrettySettingsJson(baseWorkspace, currentSettings, color);
+            }
+
             return;
         }
 
@@ -2705,7 +2710,7 @@ public sealed class CliMenuRunner
                 WriteRuntimeDiagnostics(workspace, sessionOptions, currentSettings, color);
                 return MenuState.Settings;
             case "7":
-                DisplayPersistedSettingsJson(baseWorkspace, color);
+                DisplayPersistedSettingsJson(baseWorkspace, currentSettings, color);
                 return MenuState.Settings;
             case "8":
                 return MenuState.LogLevelSelector;
@@ -5522,18 +5527,12 @@ public sealed class CliMenuRunner
         _diagnosticService.RenderStatusTable(sessionOptions, color.InnerWriter, currentSettings);
     }
 
-    private void DisplayPersistedSettingsJson(WorkspaceDirectories baseWorkspace, ConsoleColorWriter color)
+    private void DisplayPersistedSettingsJson(
+        WorkspaceDirectories baseWorkspace,
+        CliSettings currentSettings,
+        ConsoleColorWriter color)
     {
-        var path = _settingsService.GetSettingsFilePath(baseWorkspace);
-        color.WriteLine();
-        color.WriteSubHeader($"Settings JSON ({path}):");
-        if (!File.Exists(path))
-        {
-            color.WriteMuted("  settings.json has not been written yet (using defaults).");
-            return;
-        }
-
-        color.WriteLine(File.ReadAllText(path));
+        _settingsService.WritePrettySettingsJson(baseWorkspace, currentSettings, color);
     }
 
     private void ListActiveProviderModels(

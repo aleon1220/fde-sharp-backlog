@@ -185,6 +185,43 @@ public sealed class CliSettingsServiceTests : IDisposable
         Assert.Equal(LogOutputFormat.Text, loadedExample.LogFormat);
     }
 
+    [Fact]
+    public void WritePrettySettingsJson_FormatsDefaultsAndIndentsCompactFileOnDisk()
+    {
+        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var workspace = workspaceService.Resolve(_tempRoot);
+        var sut = new CliSettingsService();
+
+        var defaultsJson = sut.FormatPrettyJson(new CliSettings(JsonFileOut: true, Theme: CliThemeStyle.Uv));
+        Assert.Contains("\n", defaultsJson);
+        Assert.Contains("\"jsonFileOut\": true", defaultsJson);
+        Assert.Contains("\"theme\": \"uv\"", defaultsJson);
+
+        using var unsavedOut = new StringWriter();
+        sut.WritePrettySettingsJson(
+            workspace,
+            new CliSettings(),
+            new ConsoleColorWriter(unsavedOut, enableColor: false));
+        var unsavedText = unsavedOut.ToString();
+        Assert.Contains("Settings JSON (", unsavedText);
+        Assert.Contains("not written to disk yet", unsavedText);
+        Assert.Contains("\"jsonFileOut\": false", unsavedText);
+
+        var settingsPath = sut.GetSettingsFilePath(workspace);
+        Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
+        File.WriteAllText(settingsPath, """{"jsonFileOut":true,"theme":"kubectl"}""");
+
+        using var savedOut = new StringWriter();
+        sut.WritePrettySettingsJson(
+            workspace,
+            sut.Load(workspace),
+            new ConsoleColorWriter(savedOut, enableColor: false));
+        var savedText = savedOut.ToString();
+        Assert.Contains("\"jsonFileOut\": true", savedText);
+        Assert.Contains("\"theme\": \"kubectl\"", savedText);
+        Assert.DoesNotContain("not written to disk yet", savedText);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempRoot))

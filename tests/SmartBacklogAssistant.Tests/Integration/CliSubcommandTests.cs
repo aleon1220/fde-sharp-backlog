@@ -92,7 +92,11 @@ public sealed class CliSubcommandTests : IDisposable
 
         Assert.Equal(0, Program.Execute(["-w", _tempRoot, "config", "--json", "on", "--theme", "kubectl"], new StringReader(string.Empty), setOut, error));
         Assert.Equal(0, Program.Execute(["-w", _tempRoot, "config", "--show"], new StringReader(string.Empty), showOut, error));
-        Assert.Contains("ON (.md + .json)", showOut.ToString());
+        var showText = showOut.ToString();
+        Assert.Contains("ON (.md + .json)", showText);
+        Assert.Contains("Settings JSON (", showText);
+        Assert.Contains("\"jsonFileOut\": true", showText);
+        Assert.Contains("\"theme\": \"kubectl\"", showText);
 
         Assert.Equal(0, Program.Execute(["-w", _tempRoot, "config", "--reset"], new StringReader(string.Empty), resetOut, error));
 

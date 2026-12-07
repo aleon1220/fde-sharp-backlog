@@ -63,7 +63,7 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
 ## `/slash` Commands & `@filename` Context Mentions
 
 * **Core Workflow Commands:** `/wizard` (`/orchestrator`, `/bao`), `/generate`, `/process [all|<file>] [--dry-run]`, `/draft "<goal>" [-t 01|02|both] [--details "..."] [--search] [--preview]`, `/preview [file]`, `/copy [simple|clean|raw|md|title|story|desc|ac|alt1]`.
-* **Configuration & Key Commands:** `/settings`, `/providers` (opens **AI Providers Management**), `/keys [status|set|validate|verify|clear|endpoint]`, `/status`, `/config [--json on|off] [--in <dir>] [--out <dir>] [--gateway-url <url>] [--wire-api <chat|responses>]`, `/provider [<name>]`, `/models`, `/verbosity <min|bal|det>`, `/log-level <level>`, `/log-format <text|json>`, `/verbose`, `/theme <agy|uv|kubectl>`, `/json [on|off]`, `/live [on|off]`.
+* **Configuration & Key Commands:** `/settings`, `/providers` (opens **AI Providers Management**), `/keys [status|set|validate|verify|clear|endpoint]`, `/status`, `/config [--show] [--json on|off] [--in <dir>] [--out <dir>] [--gateway-url <url>] [--wire-api <chat|responses>]`, `/provider [<name>]`, `/models`, `/verbosity <min|bal|det>`, `/log-level <level>`, `/log-format <text|json>`, `/verbose`, `/theme <agy|uv|kubectl>`, `/json [on|off]`, `/live [on|off]`.
 * **Session & Context Mentions:** `/help`, `/clear`, `/exit`, plus `@` or `@?` to list context files and `@raw-notes.txt` to process or attach discovery notes directly.
 
 ```bash

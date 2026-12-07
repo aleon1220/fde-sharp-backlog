@@ -8,7 +8,7 @@ Default input/output directories, native Linux overrides, and persisted settings
 * **WSL2 Default Root:** `/mnt/c/workspace/smart-backlog-assistant/{in,out}` (automatic when running on WSL2 where `/mnt/c` mounts `C:\`)
 * **Native Linux / Container Root (`SBA_WORKSPACE_ROOT`):** Because non-Windows builds default to `/mnt/c/workspace` for WSL2 interoperability, native Linux hosts without `/mnt/c/workspace` should export `SBA_WORKSPACE_ROOT` or pass `-w, --workspace <path>`.
 * **Custom Input/Output Overrides (`backlog config`):** Use `backlog config --in <dir> --out <dir>` (or `/config` in the REPL) to point `./in` and `./out` to custom directories; pass `default` to reset.
-* **Secret-Free Settings Persistence:** Workspace preferences persist in `<workspace>/smart-backlog-assistant/settings.json`. Plaintext API keys and tokens are **never** written to `settings.json`.
+* **Secret-Free Settings Persistence:** Workspace preferences persist in `<workspace>/smart-backlog-assistant/settings.json` (inspect anytime with `backlog config --show` for pretty-printed JSON). Plaintext API keys and tokens are **never** written to `settings.json`.
 
 ```bash
 # 1. Recommended on native Linux: persist SBA_WORKSPACE_ROOT in ~/.bashrc or ~/.zshrc
