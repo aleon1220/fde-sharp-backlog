@@ -1,0 +1,101 @@
+name: "Bug Report"
+description: "Report a defect in the CLI, Interactive REPL, AI provider orchestration, packaging, or scripts."
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue. Please ensure any terminal transcripts or NDJSON logs (`2> sba-debug.jsonl`) are **completely free of plaintext API keys or tokens** before submitting.
+
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Severity / Priority
+      options:
+        - "P0 — Crash, data loss, or secret exposure"
+        - "P1 — Core command/provider blocked without simple workaround"
+        - "P2 — Non-blocking bug or UX/formatting glitch"
+        - "P3 — Minor edge case"
+      default: 1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - "CLI/TUI (area:cli)"
+        - "AI Providers (area:ai)"
+        - "SRE/DevOps (area:sre)"
+        - "Prompt Library (area:prompt)"
+        - "Docs/GitHub (area:docs)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: AI Provider
+      options:
+        - "manual / offline (--offline)"
+        - "gemini"
+        - "openai (Direct or custom gateway)"
+        - "grok (xAI)"
+        - "copilot-sdk"
+        - "azure"
+        - "claude"
+        - "N/A"
+      default: 0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating System / Runtime
+      options:
+        - "Linux (Native x64 / WSL2)"
+        - "Windows (PowerShell 5.1)"
+        - "Windows (PowerShell 7+)"
+        - "macOS (arm64)"
+        - "OCI Container (Podman / Docker)"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Binary / Commit Version
+      description: Output of `backlog version` or `git rev-parse --short HEAD`.
+      placeholder: "e.g., 1.1.3 or 0c060de"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps
+      description: Exact command flags or REPL keystrokes to reproduce the issue.
+      placeholder: |
+        1. Run `backlog ...`
+        2. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      validations:
+        required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted Output / Diagnostics (Never paste plaintext API keys)
+      description: Output from `backlog status` or stderr logs (`****<last4>` masked only).
+      render: text
+    validations:
+      required: false

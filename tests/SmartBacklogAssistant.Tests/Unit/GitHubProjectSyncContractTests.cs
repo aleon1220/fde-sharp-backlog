@@ -261,4 +261,58 @@ public sealed class GitHubProjectSyncContractTests
         Assert.Contains("$targetMilestone = \"M4\"", psScript);
         Assert.Contains("$targetMilestone = \"M5\"", psScript);
     }
+
+    [Fact]
+    public void Issue51TemplatesAndPullRequestChecklist_ExistWithExpectedFieldsAndGuards()
+    {
+        var templateDir = Path.Combine(RepositoryRoot, ".github", "ISSUE_TEMPLATE");
+        var expectedTemplates = new[]
+        {
+            "config.yml",
+            "type01-user-story.yml",
+            "type02-schedule-task.yml",
+            "bug-report.yml",
+            "uat-signoff.yml"
+        };
+
+        foreach (var fileName in expectedTemplates)
+        {
+            var path = Path.Combine(templateDir, fileName);
+            Assert.True(File.Exists(path), $"Expected issue template file at '{path}'.");
+        }
+
+        var configContent = File.ReadAllText(Path.Combine(templateDir, "config.yml"));
+        Assert.Contains("blank_issues_enabled:", configContent);
+        Assert.Contains("contact_links:", configContent);
+
+        var type01 = File.ReadAllText(Path.Combine(templateDir, "type01-user-story.yml"));
+        Assert.Contains("[Type01]", type01);
+        Assert.Contains("Given / When / Then", type01);
+        Assert.Contains("SecretRedactor", type01);
+
+        var type02 = File.ReadAllText(Path.Combine(templateDir, "type02-schedule-task.yml"));
+        Assert.Contains("[Type02]", type02);
+        Assert.Contains("Type02", type02);
+
+        var bug = File.ReadAllText(Path.Combine(templateDir, "bug-report.yml"));
+        Assert.Contains("[Bug]", bug);
+        Assert.Contains("labels: [\"bug\"]", bug);
+        Assert.Contains("Never paste plaintext API keys", bug);
+
+        var uat = File.ReadAllText(Path.Combine(templateDir, "uat-signoff.yml"));
+        Assert.Contains("[UAT]", uat);
+        Assert.Contains("--locked-mode", uat);
+        Assert.Contains("TreatWarningsAsErrors=true", uat);
+
+        var prTemplatePath = Path.Combine(RepositoryRoot, ".github", "PULL_REQUEST_TEMPLATE.md");
+        Assert.True(File.Exists(prTemplatePath), $"Expected PR template at '{prTemplatePath}'.");
+        var prTemplate = File.ReadAllText(prTemplatePath);
+        Assert.Contains("Closes #", prTemplate);
+        Assert.Contains("--locked-mode", prTemplate);
+        Assert.Contains("TreatWarningsAsErrors=true", prTemplate);
+        Assert.Contains("scripts/test.sh", prTemplate);
+        Assert.Contains("test.ps1", prTemplate);
+        Assert.Contains("TERM=dumb", prTemplate);
+        Assert.Contains("Secret Hygiene", prTemplate);
+    }
 }

@@ -1,0 +1,65 @@
+name: "UAT & Release Verification Sign-Off"
+description: "Record cross-platform UAT, binary smoke testing, and dogfooding verification for a milestone or release."
+title: "[UAT] "
+labels: ["documentation", "area:sre"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form to document milestone UAT sign-off, standalone binary verification (`SHA256SUMS.txt`), and green-gated CI results.
+
+  - type: dropdown
+    id: target_milestone
+    attributes:
+      label: Target Milestone
+      options:
+        - "M2 — Milestone #2: v1.1.0-core-capabilities-and-polish"
+        - "M4 — Milestone #4: v1.2.0-sre-hardening-and-batch-intelligence"
+        - "M3 — Milestone #3: v2.0.0-managed-fde-backlog"
+        - "M1 — Milestone #1: release-fde-version"
+        - "M5 — Milestone #5: Tweaks 1.5"
+      default: 0
+    validations:
+      required: true
+
+  - type: input
+    id: release_ref
+    attributes:
+      label: Release Tag / Commit SHA Tested
+      placeholder: "e.g., v1.1.3 or 0c060de"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: platforms_tested
+    attributes:
+      label: Platforms Verified
+      options:
+        - label: Linux (`linux-x64` binary / `./scripts/test.sh`)
+        - label: Windows (`win-x64` binary / `.\scripts\test.ps1` under PowerShell 5.1+)
+        - label: macOS (`osx-arm64`)
+        - label: Rootless Container (`Containerfile` / `podman kube play`)
+
+  - type: checkboxes
+    id: gates_passed
+    attributes:
+      label: Mandatory Quality Gates
+      options:
+        - label: "`dotnet restore SmartBacklogAssistant.slnx --locked-mode` succeeded."
+          required: true
+        - label: "`dotnet build SmartBacklogAssistant.slnx -c Release -p:TreatWarningsAsErrors=true --no-restore` passed with 0 warnings / 0 errors."
+          required: true
+        - label: "Full grouped test suite passed 100% under isolated env & `TERM=dumb`."
+          required: true
+        - label: "Headless smoke checks passed (`status`, `config --show`, `draft --preview --offline --non-interactive`, `process all --dry-run --offline --non-interactive`)."
+          required: true
+        - label: "Zero plaintext secrets leaked in terminal logs, `settings.json`, or generated artifacts."
+          required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Evidence, Checksums & Observed Deltas
+      description: Paste CI run URLs, SHA256 digest confirmations, or follow-up items discovered during dogfooding.
+    validations:
+      required: true

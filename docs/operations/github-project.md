@@ -21,6 +21,10 @@ The repository defines a declarative GitHub Project V2 schema ([`.github/project
 * **Automated Enrollment & PR Lifecycle Transitions ([`.github/workflows/project-sync.yml`](../../.github/workflows/project-sync.yml)):**
   * Enrolls newly opened/updated issues and PRs (`actions/add-to-project@v1.0.2` + GraphQL `addProjectV2ItemById`) and populates inferred `Priority`, `Backlog Type`, `Area`, `Target Milestone`, and `Effort`.
   * Parses linked issue references (`Closes #<n>`, `Fixes #<n>`, `Resolves #<n>`, `(#<n>)`) on PR events and transitions linked issues automatically to `In Progress` (draft PR), `In Review` (open PR), or `Done` (merged PR).
+* **Standardized Intake Forms, PR Checklist & Label Taxonomy ([Issue #51](https://github.com/aleon1220/fde-sharp-backlog/issues/51)):**
+  * Structured YAML forms live in [`.github/ISSUE_TEMPLATE/`](../../.github/ISSUE_TEMPLATE/config.yml): [`type01-user-story.yml`](../../.github/ISSUE_TEMPLATE/type01-user-story.yml), [`type02-schedule-task.yml`](../../.github/ISSUE_TEMPLATE/type02-schedule-task.yml), [`bug-report.yml`](../../.github/ISSUE_TEMPLATE/bug-report.yml), and [`uat-signoff.yml`](../../.github/ISSUE_TEMPLATE/uat-signoff.yml).
+  * [`.github/PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md) enforces `Closes #<n>` linkage, `--locked-mode` restore, zero-warning Release build, grouped tests, pure-ASCII `.ps1` checks, headless CLI smoke checks, docs parity, and secret hygiene.
+  * Standardized repository labels align with Project V2 fields: `priority:p0`–`priority:p3`, `area:cli` / `area:ai` / `area:sre` / `area:prompt` / `area:docs`, `effort:xs`–`effort:l`, plus `bug`, `enhancement`, and `documentation`.
 
 ```bash
 # Dry-run schema validation & classification preview (no token required)
