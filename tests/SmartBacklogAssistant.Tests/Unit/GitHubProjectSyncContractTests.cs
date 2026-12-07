@@ -315,4 +315,30 @@ public sealed class GitHubProjectSyncContractTests
         Assert.Contains("TERM=dumb", prTemplate);
         Assert.Contains("Secret Hygiene", prTemplate);
     }
+
+    [Fact]
+    public void BaselineCapabilityInventory_RecordsAllElevenBaselineAuditsAndDeltas()
+    {
+        var backlog = File.ReadAllText(Path.Combine(RepositoryRoot, "docs", "project", "BACKLOG.md"));
+        Assert.Contains("Baseline Capability Verification Inventory", backlog);
+
+        for (var i = 1; i <= 11; i++)
+        {
+            Assert.Contains($"[Baseline {i:00}/11]", backlog);
+        }
+
+        for (var issue = 14; issue <= 24; issue++)
+        {
+            Assert.Contains($"/issues/{issue})", backlog);
+        }
+
+        Assert.Contains("VERIFIED", backlog);
+        Assert.Contains("AiUserStoryWorkItemFlow", backlog);
+        Assert.Contains("gemini-3.8-flash", backlog);
+        Assert.Contains("backlog config --show", backlog);
+
+        var docsIndex = File.ReadAllText(Path.Combine(RepositoryRoot, "docs", "README.md"));
+        Assert.Contains("SBA-129", docsIndex);
+        Assert.Contains("#14–#24", docsIndex);
+    }
 }
