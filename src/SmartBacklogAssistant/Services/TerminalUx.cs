@@ -187,6 +187,11 @@ public static class TerminalUx
             return keyEx.ActionableHint;
         }
 
+        if (ex is EgressBlockedException egressEx)
+        {
+            return egressEx.ActionableHint;
+        }
+
         var msg = ex.Message;
 
         if (msg.Contains("log level", StringComparison.OrdinalIgnoreCase) ||

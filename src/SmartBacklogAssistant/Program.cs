@@ -247,7 +247,9 @@ public static class Program
                     output);
             }
 
-            var collector = new RawDataCollector(loggerFactory.CreateLogger<RawDataCollector>());
+            var collector = new RawDataCollector(
+                loggerFactory.CreateLogger<RawDataCollector>(),
+                environmentReader: effectiveEnvReader);
             var promptService = new PromptTemplateService();
             var formatter = new JiraBacklogFormatter();
 
@@ -402,6 +404,8 @@ public static class Program
                 ? OutcomeVerbosity.Detailed
                 : DescriptionFormatter.ResolveVerbosity(verbosityArg);
         var cliTheme = GetArgValue(args, "--theme");
+        var strictEgress = HasFlag(args, "--strict-egress");
+        var allowSensitive = HasFlag(args, "--allow-sensitive");
 
         return new WorkflowOptions(
             InputFilePath: inputPath,
@@ -433,7 +437,9 @@ public static class Program
             LogFormatInput: logFormatInput,
             Quiet: quiet,
             OpenAiBaseUrl: openAiBaseUrl,
-            OpenAiWireApi: openAiWireApi);
+            OpenAiWireApi: openAiWireApi,
+            StrictEgress: strictEgress,
+            AllowSensitive: allowSensitive);
     }
 
     public static bool ShouldLaunchMenu(string[] args, WorkflowOptions options)
@@ -1754,6 +1760,8 @@ public static class Program
                 output.WriteLine("  --gateway-url <url>     OpenAI/xAI-compatible gateway base URL override (env: OPENAI_BASE_URL / XAI_BASE_URL)");
                 output.WriteLine("  --wire-api <chat|responses> OpenAI/xAI wire API override (default: chat for openai, responses for grok)");
                 output.WriteLine("  --offline               Use local deterministic draft without live API calls");
+                output.WriteLine("  --strict-egress         Halt before live AI call if secrets or SBA_MAX_INPUT_BYTES truncation occur");
+                output.WriteLine("  --allow-sensitive       Acknowledge and allow live AI egress despite secret/size findings");
                 output.WriteLine("  -w, --workspace <path>  Workspace root override");
                 output.WriteLine();
                 output.WriteLine("EXAMPLES:");
@@ -1783,6 +1791,8 @@ public static class Program
                 output.WriteLine("  --gateway-url <url>        OpenAI/xAI-compatible gateway base URL override (env: OPENAI_BASE_URL / XAI_BASE_URL)");
                 output.WriteLine("  --wire-api <chat|responses> OpenAI/xAI wire API override (default: chat for openai, responses for grok)");
                 output.WriteLine("  --offline                  Draft deterministically without live API calls");
+                output.WriteLine("  --strict-egress            Halt before live AI call if secrets or SBA_MAX_INPUT_BYTES truncation occur");
+                output.WriteLine("  --allow-sensitive          Acknowledge and allow live AI egress despite secret/size findings");
                 output.WriteLine();
                 output.WriteLine("EXAMPLES:");
                 output.WriteLine("  backlog draft \"Implement OAuth2 PKCE Login\" --type 01 --preview");
@@ -1931,6 +1941,8 @@ public static class Program
         output.WriteLine("  -d, --details <text>         Additional context/requirements for goal drafts");
         output.WriteLine("  --search, --web              Run Google Search grounding on goal drafts (Gemini Live)");
         output.WriteLine("  --offline / --live           Toggle live AI generation vs local deterministic drafting");
+        output.WriteLine("  --strict-egress              Halt before live AI call if secrets or SBA_MAX_INPUT_BYTES truncation occur");
+        output.WriteLine("  --allow-sensitive            Acknowledge and allow live AI egress despite secret/size findings");
         output.WriteLine("  -s, --select                 Interactive fuzzy output picker (stderr prompts, clean stdout)");
         output.WriteLine("  --copy <target>              Copy outcome or field (simple, clean, raw, md, title, story, desc, ac, alt1..alt3)");
         output.WriteLine("  --log-level <level>          Stderr log level: trace, debug, information, warning (default), error, critical, none (env: SBA_LOG_LEVEL)");
@@ -2193,13 +2205,26 @@ public static class Program
 
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"Goal: {headline}");
+        var anyTruncated = false;
+        long extraOriginalBytes = 0;
+        var removedControlSequences = 0;
+
         foreach (var file in attached)
         {
+            var fileContent = collector.CollectFromFile(file);
+            if (collector.LastIngestionReport is { } report)
+            {
+                anyTruncated |= report.WasTruncated;
+                extraOriginalBytes += Math.Max(0, report.OriginalBytes - report.RetainedBytes);
+                removedControlSequences += report.RemovedControlSequences;
+            }
+
             sb.AppendLine();
             sb.AppendLine($"--- Context (@{Path.GetFileName(file)}) ---");
-            sb.AppendLine(collector.CollectFromFile(file));
+            sb.AppendLine(fileContent);
         }
 
+        collector.PreservePendingAttachmentMetrics(anyTruncated, extraOriginalBytes, removedControlSequences);
         return sb.ToString().TrimEnd();
     }
 

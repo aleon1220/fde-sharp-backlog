@@ -6655,14 +6655,26 @@ public sealed class CliMenuRunner
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Goal: {goalHeadline.Trim()}");
+        var anyTruncated = false;
+        long extraOriginalBytes = 0;
+        var removedControlSequences = 0;
+
         foreach (var file in files)
         {
             var content = _collector.CollectFromFile(file);
+            if (_collector.LastIngestionReport is { } report)
+            {
+                anyTruncated |= report.WasTruncated;
+                extraOriginalBytes += Math.Max(0, report.OriginalBytes - report.RetainedBytes);
+                removedControlSequences += report.RemovedControlSequences;
+            }
+
             sb.AppendLine();
             sb.AppendLine($"--- Context (@{Path.GetFileName(file)}) ---");
             sb.AppendLine(content);
         }
 
+        _collector.PreservePendingAttachmentMetrics(anyTruncated, extraOriginalBytes, removedControlSequences);
         return sb.ToString().TrimEnd();
     }
 
