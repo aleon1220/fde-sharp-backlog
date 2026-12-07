@@ -58,6 +58,12 @@ public static class MarkdownOutcomeRenderer
 
             if (line.StartsWith("## ", StringComparison.Ordinal))
             {
+                if (!string.IsNullOrEmpty(currentSection) && IsSuggestedActionsHeaderLine(line[3..].Trim()))
+                {
+                    currentLines.Add(line);
+                    continue;
+                }
+
                 FlushSection(sections, currentSection, currentLines);
                 currentSection = MapHeadingToSectionName(line[3..].Trim());
                 currentLines.Clear();
@@ -90,6 +96,13 @@ public static class MarkdownOutcomeRenderer
 
         return new ParsedMarkdownOutcome(stageLabel, titleLine, sections);
     }
+
+    private static bool IsSuggestedActionsHeaderLine(string text) =>
+        text.TrimStart('#', ' ')
+            .Replace("**", string.Empty, StringComparison.Ordinal)
+            .Trim()
+            .TrimEnd(':')
+            .Equals("Suggested Actions", StringComparison.OrdinalIgnoreCase);
 
     public static (BacklogType BacklogType, ProcessedOutcome Outcome) ReconstructOutcomeFromMarkdown(
         string markdown,
@@ -602,14 +615,16 @@ public static class MarkdownOutcomeRenderer
                        .Replace("`", string.Empty, StringComparison.Ordinal);
 
             var trimmed = line.Trim();
-            if (trimmed.Equals("Suggested Actions:", StringComparison.OrdinalIgnoreCase))
+            if (IsSuggestedActionsHeaderLine(trimmed))
             {
                 if (cleaned.Count > 0 && !string.IsNullOrWhiteSpace(cleaned[^1]))
                 {
                     cleaned.Add(string.Empty);
                 }
 
-                cleaned.Add(line);
+                var headerIndentLen = line.Length - line.TrimStart(' ').Length;
+                var headerIndent = headerIndentLen > 0 ? line[..headerIndentLen] : string.Empty;
+                cleaned.Add($"{headerIndent}Suggested Actions");
                 inSuggestedActions = true;
                 actionNumber = 0;
                 continue;
@@ -1109,6 +1124,7 @@ public static class MarkdownOutcomeRenderer
 
         if (line.StartsWith("### ", StringComparison.Ordinal) ||
             line.StartsWith("## ", StringComparison.Ordinal) ||
+            IsSuggestedActionsHeaderLine(line.Trim()) ||
             (line.StartsWith("Scenario ", StringComparison.OrdinalIgnoreCase) && line.EndsWith(':')))
         {
             color.WriteColored(line, color.GetOptionKeyColor());
@@ -1322,7 +1338,7 @@ public static class MarkdownOutcomeRenderer
                 continue;
             }
 
-            if (rawLine.Trim().Equals("Suggested Actions:", StringComparison.OrdinalIgnoreCase) && wrapped.Count > 0)
+            if (IsSuggestedActionsHeaderLine(rawLine.Trim()) && wrapped.Count > 0)
             {
                 if (!string.IsNullOrEmpty(wrapped[^1]))
                 {

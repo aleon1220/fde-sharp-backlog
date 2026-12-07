@@ -236,7 +236,7 @@ public sealed class AiModelOrchestratorTests
         Assert.Equal("Check Geocaching 2026 hiding movie theme", outcome.Title);
         Assert.Contains("**Objective:**", outcome.Description);
         Assert.Contains("**Web Research Insights:**", outcome.Description);
-        Assert.Contains("**Suggested Actions:**", outcome.Description);
+        Assert.Contains("## Suggested Actions", outcome.Description);
         Assert.Contains("* Gather official rules", outcome.Description);
         Assert.True(DescriptionFormatter.CountWords(outcome.Description) <= DescriptionFormatter.MaxDescriptionWords);
         Assert.DoesNotContain("Expanded Checklist:", outcome.Description);

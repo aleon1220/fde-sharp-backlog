@@ -56,8 +56,9 @@ public sealed class MarkdownOutcomeRendererTests
         Assert.Contains("Alternatives", rendered);
 
         var objIdx = Array.FindIndex(tableLines, l => l.Contains("Objective: Verify official rules and dates."));
-        var actionsHeaderIdx = Array.FindIndex(tableLines, l => l.Contains("Suggested Actions:"));
+        var actionsHeaderIdx = Array.FindIndex(tableLines, l => l.Contains("Suggested Actions"));
         Assert.True(actionsHeaderIdx >= objIdx + 3);
+        Assert.DoesNotContain("Suggested Actions:", rendered);
         Assert.True(string.IsNullOrWhiteSpace(tableLines[actionsHeaderIdx - 2].Split('│')[2]));
         Assert.Contains(new string('─', 20), tableLines[actionsHeaderIdx - 1]);
     }
@@ -338,7 +339,8 @@ public sealed class MarkdownOutcomeRendererTests
 
             ## Description
             **Objective:** Clarify Suggested Actions layout across terminal and clean text exports.
-            **Suggested Actions:**
+
+            ## Suggested Actions
             * Add a blank line above Suggested Actions
             - Render a horizontal separator inside the Description table cell
             • Convert bulleted actions into a numbered list
@@ -358,9 +360,15 @@ public sealed class MarkdownOutcomeRendererTests
         var lines = rendered.Split('\n');
         var tableWidth = lines.First(l => l.StartsWith('┌')).Length;
 
-        var headerIdx = Array.FindIndex(lines, l => l.Contains("Suggested Actions:", StringComparison.Ordinal));
+        var headerIdx = Array.FindIndex(lines, l => l.Contains("Suggested Actions", StringComparison.Ordinal) &&
+                                                  !l.Contains("Presentation", StringComparison.Ordinal) &&
+                                                  !l.Contains("clearly separated", StringComparison.Ordinal) &&
+                                                  !l.Contains("layout across", StringComparison.Ordinal) &&
+                                                  !l.Contains("Add a blank line", StringComparison.Ordinal) &&
+                                                  !l.Contains("list", StringComparison.Ordinal));
         var objIdx = Array.FindIndex(lines, l => l.Contains("Clarify Suggested Actions", StringComparison.Ordinal));
         Assert.True(headerIdx >= objIdx + 3);
+        Assert.DoesNotContain("Suggested Actions:", rendered);
 
         var blankRowIdx = headerIdx - 2;
         Assert.StartsWith("│", lines[blankRowIdx]);
@@ -376,9 +384,14 @@ public sealed class MarkdownOutcomeRendererTests
         Assert.Contains("3. Convert bulleted actions into a numbered list", rendered);
 
         var simpleText = MarkdownOutcomeRenderer.RenderSimpleUnformattedText([markdown]);
-        Assert.Contains("\n\nSuggested Actions:\n1. Add a blank line above Suggested Actions\n2. Render a horizontal separator inside the Description table cell\n3. Convert bulleted actions into a numbered list", simpleText);
+        Assert.Contains("\n\nSuggested Actions\n1. Add a blank line above Suggested Actions\n2. Render a horizontal separator inside the Description table cell\n3. Convert bulleted actions into a numbered list", simpleText);
 
         var cleanText = MarkdownOutcomeRenderer.RenderCleanPlainText([markdown]);
-        Assert.Contains("Objective: Clarify Suggested Actions layout across terminal and clean text exports.\n\nSuggested Actions:\n1. Add a blank line above Suggested Actions\n2. Render a horizontal separator inside the Description table cell\n3. Convert bulleted actions into a numbered list", cleanText);
+        Assert.Contains("Objective: Clarify Suggested Actions layout across terminal and clean text exports.\n\nSuggested Actions\n1. Add a blank line above Suggested Actions\n2. Render a horizontal separator inside the Description table cell\n3. Convert bulleted actions into a numbered list", cleanText);
+
+        var (reconstructedType, reconstructedOutcome) = MarkdownOutcomeRenderer.ReconstructOutcomeFromMarkdown(markdown);
+        Assert.Equal(SmartBacklogAssistant.Domain.BacklogType.Type01, reconstructedType);
+        Assert.Contains("## Suggested Actions", reconstructedOutcome.Description);
+        Assert.Contains("* Add a blank line above Suggested Actions", reconstructedOutcome.Description);
     }
 }

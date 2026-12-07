@@ -507,7 +507,7 @@ public sealed class AiUserStoryWorkItemFlowTests : IDisposable
         Assert.Equal("Check Geocaching 2026 hiding movie theme", ticket.Title);
         Assert.NotNull(ticket.Description);
         Assert.Contains("**Objective:**", ticket.Description);
-        Assert.Contains("**Suggested Actions:**", ticket.Description);
+        Assert.Contains("## Suggested Actions", ticket.Description);
         Assert.Contains("* Gather official rules", ticket.Description);
         Assert.True(DescriptionFormatter.CountWords(ticket.Description) <= DescriptionFormatter.MaxDescriptionWords);
         Assert.DoesNotContain("Not specified in discovery notes", ticket.Description);
