@@ -129,7 +129,7 @@ public sealed class AiModelOrchestrator
         if (string.IsNullOrWhiteSpace(discoverySummary))
         {
             discoverySummary = checklist.Count > 0
-                ? $"**Suggested Actions:**\n{string.Join('\n', checklist.Select(c => $"* {c}"))}"
+                ? $"## Suggested Actions\n{string.Join('\n', checklist.Select(c => $"* {c}"))}"
                 : fallback.DiscoverySummary;
         }
 

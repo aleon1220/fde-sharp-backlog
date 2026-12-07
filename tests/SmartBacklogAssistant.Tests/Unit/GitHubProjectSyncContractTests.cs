@@ -40,7 +40,7 @@ public sealed class GitHubProjectSyncContractTests
             areaField.Options.Select(static o => o.Name).ToArray());
 
         Assert.True(fieldsByName.TryGetValue("Target Milestone", out var milestoneField));
-        Assert.Equal(["M1", "M2", "M3"], milestoneField.Options.Select(static o => o.Name).ToArray());
+        Assert.Equal(["M1", "M2", "M3", "M4", "M5"], milestoneField.Options.Select(static o => o.Name).ToArray());
 
         Assert.True(fieldsByName.TryGetValue("Effort", out var effortField));
         Assert.Equal(["XS", "S", "M", "L"], effortField.Options.Select(static o => o.Name).ToArray());
@@ -215,5 +215,130 @@ public sealed class GitHubProjectSyncContractTests
         var redacted = redactor.Redact("Sync failed with token MyCustomProjectSecretToken9876");
         Assert.DoesNotContain("MyCustomProjectSecretToken9876", redacted);
         Assert.Contains("****9876", redacted);
+    }
+
+    [Fact]
+    public void ClassifyItem_MapsMilestone4V120AndMilestone5Tweaks15_WithAndWithoutExplicitMilestone()
+    {
+        var milestone4Explicit = GitHubProjectSyncService.ClassifyItem(
+            title: "Unified Multi-Provider Secret Hygiene & Kubernetes SecretKeyRef",
+            body: "**Priority:** P0",
+            state: "OPEN",
+            milestoneNumber: 4,
+            milestoneTitle: "v1.2.0-sre-hardening-and-batch-intelligence");
+        Assert.Equal("M4", milestone4Explicit.TargetMilestone);
+
+        var milestone4ByBody = GitHubProjectSyncService.ClassifyItem(
+            title: "SRE Hardening Task",
+            body: "Scheduled for Milestone #4 (v1.2.0).",
+            state: "OPEN",
+            milestoneNumber: null,
+            milestoneTitle: null);
+        Assert.Equal("M4", milestone4ByBody.TargetMilestone);
+
+        var milestone5Explicit = GitHubProjectSyncService.ClassifyItem(
+            title: "Group Test Report Summary",
+            body: "Completed in Tweaks 1.5.",
+            state: "CLOSED",
+            milestoneNumber: 5,
+            milestoneTitle: "Tweaks 1.5");
+        Assert.Equal("M5", milestone5Explicit.TargetMilestone);
+        Assert.Equal(GitHubProjectSyncService.StatusDone, milestone5Explicit.Status);
+
+        var milestone5ByBody = GitHubProjectSyncService.ClassifyItem(
+            title: "Tweaks 1.5 polish follow-up",
+            body: "Tracked under Milestone #5.",
+            state: "OPEN",
+            milestoneNumber: null,
+            milestoneTitle: null);
+        Assert.Equal("M5", milestone5ByBody.TargetMilestone);
+
+        var bashScript = File.ReadAllText(Path.Combine(RepositoryRoot, "scripts", "setup-github-project.sh"));
+        Assert.Contains("target_milestone=\"M4\"", bashScript);
+        Assert.Contains("target_milestone=\"M5\"", bashScript);
+
+        var psScript = File.ReadAllText(Path.Combine(RepositoryRoot, "scripts", "setup-github-project.ps1"));
+        Assert.Contains("$targetMilestone = \"M4\"", psScript);
+        Assert.Contains("$targetMilestone = \"M5\"", psScript);
+    }
+
+    [Fact]
+    public void Issue51TemplatesAndPullRequestChecklist_ExistWithExpectedFieldsAndGuards()
+    {
+        var templateDir = Path.Combine(RepositoryRoot, ".github", "ISSUE_TEMPLATE");
+        var expectedTemplates = new[]
+        {
+            "config.yml",
+            "type01-user-story.yml",
+            "type02-schedule-task.yml",
+            "bug-report.yml",
+            "uat-signoff.yml"
+        };
+
+        foreach (var fileName in expectedTemplates)
+        {
+            var path = Path.Combine(templateDir, fileName);
+            Assert.True(File.Exists(path), $"Expected issue template file at '{path}'.");
+        }
+
+        var configContent = File.ReadAllText(Path.Combine(templateDir, "config.yml"));
+        Assert.Contains("blank_issues_enabled:", configContent);
+        Assert.Contains("contact_links:", configContent);
+
+        var type01 = File.ReadAllText(Path.Combine(templateDir, "type01-user-story.yml"));
+        Assert.Contains("[Type01]", type01);
+        Assert.Contains("Given / When / Then", type01);
+        Assert.Contains("SecretRedactor", type01);
+
+        var type02 = File.ReadAllText(Path.Combine(templateDir, "type02-schedule-task.yml"));
+        Assert.Contains("[Type02]", type02);
+        Assert.Contains("Type02", type02);
+
+        var bug = File.ReadAllText(Path.Combine(templateDir, "bug-report.yml"));
+        Assert.Contains("[Bug]", bug);
+        Assert.Contains("labels: [\"bug\"]", bug);
+        Assert.Contains("Never paste plaintext API keys", bug);
+
+        var uat = File.ReadAllText(Path.Combine(templateDir, "uat-signoff.yml"));
+        Assert.Contains("[UAT]", uat);
+        Assert.Contains("--locked-mode", uat);
+        Assert.Contains("TreatWarningsAsErrors=true", uat);
+
+        var prTemplatePath = Path.Combine(RepositoryRoot, ".github", "PULL_REQUEST_TEMPLATE.md");
+        Assert.True(File.Exists(prTemplatePath), $"Expected PR template at '{prTemplatePath}'.");
+        var prTemplate = File.ReadAllText(prTemplatePath);
+        Assert.Contains("Closes #", prTemplate);
+        Assert.Contains("--locked-mode", prTemplate);
+        Assert.Contains("TreatWarningsAsErrors=true", prTemplate);
+        Assert.Contains("scripts/test.sh", prTemplate);
+        Assert.Contains("test.ps1", prTemplate);
+        Assert.Contains("TERM=dumb", prTemplate);
+        Assert.Contains("Secret Hygiene", prTemplate);
+    }
+
+    [Fact]
+    public void BaselineCapabilityInventory_RecordsAllElevenBaselineAuditsAndDeltas()
+    {
+        var backlog = File.ReadAllText(Path.Combine(RepositoryRoot, "docs", "project", "BACKLOG.md"));
+        Assert.Contains("Baseline Capability Verification Inventory", backlog);
+
+        for (var i = 1; i <= 11; i++)
+        {
+            Assert.Contains($"[Baseline {i:00}/11]", backlog);
+        }
+
+        for (var issue = 14; issue <= 24; issue++)
+        {
+            Assert.Contains($"/issues/{issue})", backlog);
+        }
+
+        Assert.Contains("VERIFIED", backlog);
+        Assert.Contains("AiUserStoryWorkItemFlow", backlog);
+        Assert.Contains("gemini-3.8-flash", backlog);
+        Assert.Contains("backlog config --show", backlog);
+
+        var docsIndex = File.ReadAllText(Path.Combine(RepositoryRoot, "docs", "README.md"));
+        Assert.Contains("SBA-129", docsIndex);
+        Assert.Contains("#14–#24", docsIndex);
     }
 }

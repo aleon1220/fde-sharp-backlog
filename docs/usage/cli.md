@@ -68,6 +68,7 @@ TITLE="$(backlog preview latest --copy title 2>/dev/null)"
 ## 4. Workspace Configuration (`config`)
 
 * **Persisted Settings (`settings.json`):** Configure default JSON export, custom `./in` and `./out` directories, CLI theme (`agy`, `uv`, `kubectl`), active provider, verbosity (`min`, `bal`, `det`), and log level.
+* **Pretty-Print Inspection (`--show`):** Run `backlog config --show` (or `/config --show` in the REPL) to print both the workspace configuration summary table and pretty-printed `settings.json` (showing effective defaults when the file has not yet been written).
 
 ```bash
 # Persist workspace settings in $SBA_WORKSPACE_ROOT/smart-backlog-assistant/settings.json

@@ -1226,6 +1226,11 @@ public sealed class CliMenuRunner
         if (args.Length == 0 || args.Contains("--show", StringComparer.OrdinalIgnoreCase))
         {
             _diagnosticService.RenderConfigSummary(baseWorkspace, workspace, currentSettings, color);
+            if (args.Contains("--show", StringComparer.OrdinalIgnoreCase))
+            {
+                _settingsService.WritePrettySettingsJson(baseWorkspace, currentSettings, color);
+            }
+
             return;
         }
 
@@ -2705,7 +2710,7 @@ public sealed class CliMenuRunner
                 WriteRuntimeDiagnostics(workspace, sessionOptions, currentSettings, color);
                 return MenuState.Settings;
             case "7":
-                DisplayPersistedSettingsJson(baseWorkspace, color);
+                DisplayPersistedSettingsJson(baseWorkspace, currentSettings, color);
                 return MenuState.Settings;
             case "8":
                 return MenuState.LogLevelSelector;
@@ -5522,18 +5527,12 @@ public sealed class CliMenuRunner
         _diagnosticService.RenderStatusTable(sessionOptions, color.InnerWriter, currentSettings);
     }
 
-    private void DisplayPersistedSettingsJson(WorkspaceDirectories baseWorkspace, ConsoleColorWriter color)
+    private void DisplayPersistedSettingsJson(
+        WorkspaceDirectories baseWorkspace,
+        CliSettings currentSettings,
+        ConsoleColorWriter color)
     {
-        var path = _settingsService.GetSettingsFilePath(baseWorkspace);
-        color.WriteLine();
-        color.WriteSubHeader($"Settings JSON ({path}):");
-        if (!File.Exists(path))
-        {
-            color.WriteMuted("  settings.json has not been written yet (using defaults).");
-            return;
-        }
-
-        color.WriteLine(File.ReadAllText(path));
+        _settingsService.WritePrettySettingsJson(baseWorkspace, currentSettings, color);
     }
 
     private void ListActiveProviderModels(
@@ -6690,7 +6689,7 @@ public sealed class CliMenuRunner
         ListAvailableContextFiles(workspace, color);
     }
 
-    private static void WriteReplHelp(ConsoleColorWriter color)
+    internal static void WriteReplHelp(ConsoleColorWriter color)
     {
         color.WriteLine();
         color.WriteEmphasizedSection(
@@ -6705,12 +6704,14 @@ public sealed class CliMenuRunner
                 color.WriteLine("  /process       Open Process menu, or run inline: /process [all|<file>] [--dry-run] [--json]");
                 color.WriteLine("  /draft         Open Guided Draft flow, or inline: /draft \"<goal>\" [-t 01|02|both] [--details \"...\"] [--search] [--preview]");
                 color.WriteLine("  /preview       Preview active session, './out/*.md', './out/*.json', or './in' notes: /preview [filename]");
-                color.WriteLine("  /copy          Copy outcome or field: /copy [simple|raw|md|clean|title|story|desc|ac|alt1..]");
+                color.WriteLine("  /copy          Copy outcome or field: /copy [simple|clean|raw|md|title|story|desc|ac|alt1..alt3]");
                 color.WriteLine("  /verbosity     Set persisted default verbosity: /verbosity [min|bal|det]");
                 color.WriteLine("  /log-level     Set stderr log severity: /log-level [trace|debug|info|warning|error|critical|none|default]");
                 color.WriteLine("  /log-format    Switch stderr log serialization: /log-format [text|json|default]");
+                color.WriteLine("  /verbose       Toggle debug pipeline diagnostics on stderr: /verbose [on|off]");
                 color.WriteLine("  /status        Show crisp WSL2/Windows paths, queued files, & AI provider readiness table");
-                color.WriteLine("  /config        Show or update settings: /config [--json on|off] [--in <dir>] [--out <dir>] [--verbosity min|bal|det] [--log-level <lvl>] [--log-format text|json] [--gateway-url <url>] [--wire-api chat|responses]");
+                color.WriteLine("  /settings      Open Workspace & Settings ([1..8]) to manage providers, verbosity, JSON, theme & logs");
+                color.WriteLine("  /config        Show or update settings: /config [--show] [--json on|off] [--in <dir>] [--out <dir>] [--verbosity min|bal|det] [--log-level <lvl>] [--log-format text|json] [--gateway-url <url>] [--wire-api chat|responses]");
                 color.WriteLine("  /providers     Open Workspace & Settings -> AI Providers Management hub");
                 color.WriteLine("  /provider      Switch AI provider (gemini, copilot-sdk, openai, grok, azure, claude, manual)");
                 color.WriteLine("  /keys          Manage AI provider API keys interactively or inline: /keys [status|set|validate|verify|clear|endpoint] <provider>");
@@ -6719,7 +6720,7 @@ public sealed class CliMenuRunner
                 color.WriteLine("  /json [on|off] Toggle dual .md + .json artifact export");
                 color.WriteLine("  /live [on|off] Toggle live AI calls vs offline deterministic fallback");
                 color.WriteLine("  @filename      Attach file context directly, e.g. '@raw-notes.txt' or '@raw-notes.txt Add auth story'");
-                color.WriteLine("  /clear, /exit  Clear screen or exit session");
+                color.WriteLine("  /clear, /exit  Clear screen or exit session (/help)");
             });
     }
 

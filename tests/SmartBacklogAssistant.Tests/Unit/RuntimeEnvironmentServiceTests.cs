@@ -1,5 +1,6 @@
 using SmartBacklogAssistant.Domain;
 using SmartBacklogAssistant.Services;
+using SmartBacklogAssistant.Workflow;
 
 namespace SmartBacklogAssistant.Tests.Unit;
 
@@ -60,5 +61,41 @@ public sealed class RuntimeEnvironmentServiceTests
         var customInfo = _sut.Inspect(AiProviderType.OpenAiGateway, "gpt-4.1-mini");
         Assert.Equal("OpenAI Gateway (gpt-4.1-mini)", customInfo.EnabledAiModel);
         Assert.Equal("openai", RuntimeEnvironmentService.FormatProviderCode(AiProviderType.OpenAiGateway));
+    }
+
+    [Fact]
+    public void DefaultGeminiModel_AndCliReplHelp_MaintainMetadataAndShortcutParity()
+    {
+        Assert.Equal("gemini-3.8-flash", RuntimeEnvironmentService.DefaultGeminiModel);
+
+        using var cliHelpOut = new StringWriter();
+        Program.PrintHelp(cliHelpOut);
+        var cliHelp = cliHelpOut.ToString();
+
+        using var replHelpOut = new StringWriter();
+        CliMenuRunner.WriteReplHelp(new ConsoleColorWriter(replHelpOut, enableColor: false));
+        var replHelp = replHelpOut.ToString();
+
+        string[] slashCommands =
+        [
+            "/wizard", "/generate", "/draft", "/process", "/preview", "/copy",
+            "/verbosity", "/log-level", "/log-format", "/verbose", "/settings",
+            "/providers", "/provider", "/keys", "/status", "/config", "/models",
+            "/theme", "/json", "/live", "/help", "/clear", "/exit"
+        ];
+
+        foreach (var cmd in slashCommands)
+        {
+            Assert.Contains(cmd, cliHelp);
+            Assert.Contains(cmd, replHelp);
+        }
+
+        Assert.Contains("[0-4]", cliHelp);
+        Assert.Contains("[w/g/d/p/v/s/c/?/q]", cliHelp);
+        Assert.Contains("[0] Exit", replHelp);
+        Assert.Contains("[w] Orchestrator", replHelp);
+        Assert.Contains("[q] Quit", replHelp);
+        Assert.Contains("simple, clean, raw, md", cliHelp);
+        Assert.Contains("simple|clean|raw|md", replHelp);
     }
 }

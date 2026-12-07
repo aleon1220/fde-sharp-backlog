@@ -9,6 +9,8 @@ namespace SmartBacklogAssistant.Services;
 /// </summary>
 public static class MarkdownOutcomeRenderer
 {
+    private const string InCellHorizontalRuleToken = "\u001f__SBA_IN_CELL_RULE__";
+
     public sealed record ParsedMarkdownOutcome(
         string? StageLabel,
         string? TitleLine,
@@ -56,6 +58,12 @@ public static class MarkdownOutcomeRenderer
 
             if (line.StartsWith("## ", StringComparison.Ordinal))
             {
+                if (!string.IsNullOrEmpty(currentSection) && IsSuggestedActionsHeaderLine(line[3..].Trim()))
+                {
+                    currentLines.Add(line);
+                    continue;
+                }
+
                 FlushSection(sections, currentSection, currentLines);
                 currentSection = MapHeadingToSectionName(line[3..].Trim());
                 currentLines.Clear();
@@ -88,6 +96,13 @@ public static class MarkdownOutcomeRenderer
 
         return new ParsedMarkdownOutcome(stageLabel, titleLine, sections);
     }
+
+    private static bool IsSuggestedActionsHeaderLine(string text) =>
+        text.TrimStart('#', ' ')
+            .Replace("**", string.Empty, StringComparison.Ordinal)
+            .Trim()
+            .TrimEnd(':')
+            .Equals("Suggested Actions", StringComparison.OrdinalIgnoreCase);
 
     public static (BacklogType BacklogType, ProcessedOutcome Outcome) ReconstructOutcomeFromMarkdown(
         string markdown,
@@ -292,7 +307,7 @@ public static class MarkdownOutcomeRenderer
                 !hasDescriptionSection &&
                 IsMeaningfulSupplemental(supplementalDescription))
             {
-                rows.Add(new OutcomeTableRow("Description", StripMarkdownFormatting(supplementalDescription!.Trim()), DividerBefore: true));
+                rows.Add(new OutcomeTableRow("Description", FormatSectionForTable("Description", supplementalDescription!.Trim()), DividerBefore: true));
                 addedSupplementalDescription = true;
             }
 
@@ -392,7 +407,8 @@ public static class MarkdownOutcomeRenderer
             var wrapped = WrapCellLines(row.Content, wrapCol2Width);
             foreach (var line in wrapped)
             {
-                if (line.Length > maxCol2LineLength)
+                if (!string.Equals(line, InCellHorizontalRuleToken, StringComparison.Ordinal) &&
+                    line.Length > maxCol2LineLength)
                 {
                     maxCol2LineLength = line.Length;
                 }
@@ -447,13 +463,21 @@ public static class MarkdownOutcomeRenderer
             {
                 var line = lines[i];
                 var col1Text = i == 0 ? sectionLabel : new string(' ', col1Width);
-                var padding = new string(' ', Math.Max(0, col2Width - line.Length));
 
                 color.WriteColored("│ ", borderColor);
                 color.WriteColored(col1Text, sectionColor);
                 color.WriteColored(" │ ", borderColor);
-                WriteStyledMarkdownCellLine(color, line, row.OverrideTextColor);
-                color.Write(padding);
+                if (string.Equals(line, InCellHorizontalRuleToken, StringComparison.Ordinal))
+                {
+                    color.WriteColored(new string('─', col2Width), borderColor);
+                }
+                else
+                {
+                    var padding = new string(' ', Math.Max(0, col2Width - line.Length));
+                    WriteStyledMarkdownCellLine(color, line, row.OverrideTextColor);
+                    color.Write(padding);
+                }
+
                 color.WriteLineColored(" │", borderColor);
             }
         }
@@ -563,6 +587,8 @@ public static class MarkdownOutcomeRenderer
 
         var lines = markdown.Replace("\r\n", "\n").Split('\n');
         var cleaned = new List<string>(lines.Length);
+        var inSuggestedActions = false;
+        var actionNumber = 0;
 
         foreach (var rawLine in lines)
         {
@@ -570,6 +596,7 @@ public static class MarkdownOutcomeRenderer
             if (line.StartsWith("# [Jira - ", StringComparison.OrdinalIgnoreCase))
             {
                 cleaned.Add(ExtractCleanTitle(line));
+                inSuggestedActions = false;
                 continue;
             }
 
@@ -586,6 +613,57 @@ public static class MarkdownOutcomeRenderer
 
             line = line.Replace("**", string.Empty, StringComparison.Ordinal)
                        .Replace("`", string.Empty, StringComparison.Ordinal);
+
+            var trimmed = line.Trim();
+            if (IsSuggestedActionsHeaderLine(trimmed))
+            {
+                if (cleaned.Count > 0 && !string.IsNullOrWhiteSpace(cleaned[^1]))
+                {
+                    cleaned.Add(string.Empty);
+                }
+
+                var headerIndentLen = line.Length - line.TrimStart(' ').Length;
+                var headerIndent = headerIndentLen > 0 ? line[..headerIndentLen] : string.Empty;
+                cleaned.Add($"{headerIndent}Suggested Actions");
+                inSuggestedActions = true;
+                actionNumber = 0;
+                continue;
+            }
+
+            if (inSuggestedActions)
+            {
+                if (string.IsNullOrWhiteSpace(trimmed))
+                {
+                    if (actionNumber > 0)
+                    {
+                        inSuggestedActions = false;
+                    }
+
+                    cleaned.Add(string.Empty);
+                    continue;
+                }
+
+                var indentLen = line.Length - line.TrimStart(' ').Length;
+                var indent = indentLen > 0 ? line[..indentLen] : string.Empty;
+
+                if (trimmed.StartsWith("* ", StringComparison.Ordinal) ||
+                    trimmed.StartsWith("- ", StringComparison.Ordinal) ||
+                    trimmed.StartsWith("• ", StringComparison.Ordinal))
+                {
+                    actionNumber++;
+                    cleaned.Add($"{indent}{actionNumber}. {trimmed[2..].TrimStart()}");
+                    continue;
+                }
+
+                if (GetNumberedListPrefixLength(trimmed) is > 0 and var numPrefixLen)
+                {
+                    actionNumber++;
+                    cleaned.Add($"{indent}{actionNumber}. {trimmed[numPrefixLen..].TrimStart()}");
+                    continue;
+                }
+
+                inSuggestedActions = false;
+            }
 
             cleaned.Add(line);
         }
@@ -1046,6 +1124,7 @@ public static class MarkdownOutcomeRenderer
 
         if (line.StartsWith("### ", StringComparison.Ordinal) ||
             line.StartsWith("## ", StringComparison.Ordinal) ||
+            IsSuggestedActionsHeaderLine(line.Trim()) ||
             (line.StartsWith("Scenario ", StringComparison.OrdinalIgnoreCase) && line.EndsWith(':')))
         {
             color.WriteColored(line, color.GetOptionKeyColor());
@@ -1257,6 +1336,16 @@ public static class MarkdownOutcomeRenderer
                 }
 
                 continue;
+            }
+
+            if (IsSuggestedActionsHeaderLine(rawLine.Trim()) && wrapped.Count > 0)
+            {
+                if (!string.IsNullOrEmpty(wrapped[^1]))
+                {
+                    wrapped.Add(string.Empty);
+                }
+
+                wrapped.Add(InCellHorizontalRuleToken);
             }
 
             wrapped.AddRange(WrapSingleLine(rawLine, maxWidth));

@@ -88,5 +88,53 @@ public sealed class CliSettingsService
         var json = JsonSerializer.Serialize(settings, JsonOptions);
         File.WriteAllText(settingsFilePath, json);
     }
+
+    public string FormatPrettyJson(CliSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return JsonSerializer.Serialize(settings, JsonOptions);
+    }
+
+    public void WritePrettySettingsJson(
+        WorkspaceDirectories baseWorkspace,
+        CliSettings currentSettings,
+        ConsoleColorWriter color)
+    {
+        ArgumentNullException.ThrowIfNull(baseWorkspace);
+        ArgumentNullException.ThrowIfNull(currentSettings);
+        ArgumentNullException.ThrowIfNull(color);
+
+        var path = GetSettingsFilePath(baseWorkspace);
+        color.WriteLine();
+        color.WriteSubHeader($"Settings JSON ({path}):");
+
+        if (!File.Exists(path))
+        {
+            color.WriteMuted("  (settings.json not written to disk yet; showing effective defaults)");
+            color.WriteLine(FormatPrettyJson(currentSettings));
+            return;
+        }
+
+        string prettyJson;
+        try
+        {
+            var rawJson = File.ReadAllText(path);
+            if (string.IsNullOrWhiteSpace(rawJson))
+            {
+                prettyJson = FormatPrettyJson(currentSettings);
+            }
+            else
+            {
+                using var doc = JsonDocument.Parse(rawJson);
+                prettyJson = JsonSerializer.Serialize(doc.RootElement, JsonOptions);
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or IOException)
+        {
+            prettyJson = FormatPrettyJson(currentSettings);
+        }
+
+        color.WriteLine(prettyJson);
+    }
 }
 

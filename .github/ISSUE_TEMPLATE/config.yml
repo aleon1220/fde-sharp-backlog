@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation & Getting Started
+    url: https://github.com/aleon1220/fde-sharp-backlog/blob/main/docs/README.md
+    about: Browse setup guides, CLI/REPL reference, provider configuration, and architecture docs before filing an issue.
+  - name: Install Verified Release Binary
+    url: https://github.com/aleon1220/fde-sharp-backlog/blob/main/docs/getting-started/install-binary.md
+    about: Download SHA256-verified, SLSA-attested binaries for Linux, Windows, and macOS.
+  - name: Project Backlog & Baseline Inventory
+    url: https://github.com/aleon1220/fde-sharp-backlog/blob/main/docs/project/BACKLOG.md
+    about: Check existing backlog items (SBA-101+) and verified baseline capabilities (#14-#24).

@@ -713,6 +713,7 @@ public static class Program
             theme: ConsoleColorWriter.ResolveTheme(options.CliTheme, currentSettings.Theme));
 
         var hasResetFlag = HasFlag(args, "--reset");
+        var showPrettyJson = HasAnyFlag(args, "--show", "--show-json", "--print");
         var updated = currentSettings;
         var changed = false;
 
@@ -872,6 +873,11 @@ public static class Program
         {
             var currentActiveWorkspace = workspaceService.ApplySettings(baseWorkspace, currentSettings);
             diagnosticService.RenderConfigSummary(baseWorkspace, currentActiveWorkspace, currentSettings, color);
+            if (showPrettyJson)
+            {
+                settingsService.WritePrettySettingsJson(baseWorkspace, currentSettings, color);
+            }
+
             return 0;
         }
 
@@ -916,6 +922,11 @@ public static class Program
 
         TerminalUx.WriteStepDone(color, "Saved", $"workspace settings to '{savedPath}'", sw.Elapsed);
         diagnosticService.RenderConfigSummary(baseWorkspace, activeWorkspace, updated, color);
+        if (showPrettyJson)
+        {
+            settingsService.WritePrettySettingsJson(baseWorkspace, updated, color);
+        }
+
         return 0;
     }
 
@@ -1797,7 +1808,7 @@ public static class Program
                 output.WriteLine("  --verbosity <min|bal|det> Set default outcome verbosity (Minimalistic, Balanced, Detailed)");
                 output.WriteLine("  --log-level <level|default> Set stderr log severity (trace, debug, information, warning, error, critical, none)");
                 output.WriteLine("  --log-format <text|json|default> Set stderr log serialization format (default: text)");
-                output.WriteLine("  --show                  Display current settings summary");
+                output.WriteLine("  --show                  Display current settings summary and pretty-printed settings.json");
                 output.WriteLine("  --reset                 Reset settings.json back to defaults");
                 output.WriteLine();
                 output.WriteLine("EXAMPLES:");
@@ -1903,7 +1914,8 @@ public static class Program
         output.WriteLine("INTERACTIVE REPL (run with zero arguments):");
         output.WriteLine("  Starts from [1] Backlog Assisted Orchestrator (all-in-one: Draft, Process, Preview/Refine, Copy, Settings, & Status),");
         output.WriteLine("  supporting [0-4], quick shortcuts [w/g/d/p/v/s/c/?/q], /slash commands (/wizard, /generate, /draft, /process,");
-        output.WriteLine("  /preview, /copy, /verbosity, /log-level, /log-format, /settings, /keys, /status, /config, /provider, /models, /theme, /json, /live, /help, /exit),");
+        output.WriteLine("  /preview, /copy, /verbosity, /log-level, /log-format, /verbose, /settings, /providers, /provider, /keys,");
+        output.WriteLine("  /status, /config, /models, /theme, /json, /live, /help, /clear, /exit),");
         output.WriteLine("  universal submenu [b]ack/[q]uit navigation, theme-matched option highlights, and @filename context mentions.");
         output.WriteLine();
         output.WriteLine("AI PROVIDERS (--provider):");
@@ -1920,7 +1932,7 @@ public static class Program
         output.WriteLine("  --search, --web              Run Google Search grounding on goal drafts (Gemini Live)");
         output.WriteLine("  --offline / --live           Toggle live AI generation vs local deterministic drafting");
         output.WriteLine("  -s, --select                 Interactive fuzzy output picker (stderr prompts, clean stdout)");
-        output.WriteLine("  --copy <target>              Copy outcome or field (raw, md, clean, title, story, desc, ac, alt1..)");
+        output.WriteLine("  --copy <target>              Copy outcome or field (simple, clean, raw, md, title, story, desc, ac, alt1..alt3)");
         output.WriteLine("  --log-level <level>          Stderr log level: trace, debug, information, warning (default), error, critical, none (env: SBA_LOG_LEVEL)");
         output.WriteLine("  --log-format <text|json>     Stderr log format: text (default) or json / NDJSON (env: SBA_LOG_FORMAT)");
         output.WriteLine("  -V, --verbose                Shortcut for --log-level debug (diagnostic logs routed to stderr)");

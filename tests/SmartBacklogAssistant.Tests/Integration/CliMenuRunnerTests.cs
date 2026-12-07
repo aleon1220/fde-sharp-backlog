@@ -759,13 +759,13 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Equal(5, clipboard.CopiedPayloads.Count);
         // [0] Raw Text from Guided Wizard
         Assert.Contains("┌", clipboard.CopiedPayloads[0]);
-        Assert.Contains("* Gather official rules", clipboard.CopiedPayloads[0]);
+        Assert.Contains("1. Gather official rules", clipboard.CopiedPayloads[0]);
         // [1] Markdown from Guided Wizard
         Assert.StartsWith("# [Jira - schedule (Type02)] Check Geocaching 2026 hiding movie theme", clipboard.CopiedPayloads[1]);
         Assert.DoesNotContain("┌", clipboard.CopiedPayloads[1]);
         // [2] Raw Text from Menu [4] reading saved .md
         Assert.Contains("┌", clipboard.CopiedPayloads[2]);
-        Assert.Contains("* Gather official rules", clipboard.CopiedPayloads[2]);
+        Assert.Contains("1. Gather official rules", clipboard.CopiedPayloads[2]);
         // [3] Markdown from Menu [4] reading saved .md
         Assert.StartsWith("# [Jira - schedule (Type02)] Check Geocaching 2026 hiding movie theme", clipboard.CopiedPayloads[3]);
         // [4] Raw Text from /preview + /copy raw

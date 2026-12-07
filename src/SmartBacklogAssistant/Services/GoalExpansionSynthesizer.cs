@@ -111,7 +111,8 @@ public static class GoalExpansionSynthesizer
             ]
         };
 
-        summaryBuilder.AppendLine("**Suggested Actions:**");
+        summaryBuilder.AppendLine();
+        summaryBuilder.AppendLine("## Suggested Actions");
         foreach (var item in checklist)
         {
             summaryBuilder.AppendLine($"* {item}");

@@ -11,10 +11,10 @@
 #                              Priority (P0, P1, P2, P3),
 #                              Backlog Type (Type01: Complete, Type02: Schedule, Baseline/Audit),
 #                              Area (CLI/TUI, AI Providers, SRE/DevOps, Prompt Library, Docs/GitHub),
-#                              Target Milestone (M1, M2, M3),
+#                              Target Milestone (M1, M2, M3, M4, M5),
 #                              Effort (XS, S, M, L), and Sprint (Iteration)
 #   --backfill                 Enroll and populate metadata for all repository
-#                              issues across Milestones #1-#3
+#                              issues across Milestones #1-#5
 #   --sync-event <path>        Process a GitHub Actions issues / pull_request_target
 #                              event payload, auto-enrolling items, populating
 #                              custom fields, and transitioning linked issues
@@ -190,8 +190,16 @@ classify_item_metadata() {
     target_milestone="M2"
   elif [[ "$milestone_num" == "3" || "$mtitle_lower" == *"v2.0.0"* ]]; then
     target_milestone="M3"
+  elif [[ "$milestone_num" == "4" || "$mtitle_lower" == *"v1.2.0"* ]]; then
+    target_milestone="M4"
+  elif [[ "$milestone_num" == "5" || "$mtitle_lower" == *"tweaks 1.5"* ]]; then
+    target_milestone="M5"
   elif [[ "$title_lower" == *"v2.0"* || "$body_lower" == *"milestone #3"* ]]; then
     target_milestone="M3"
+  elif [[ "$title_lower" == *"v1.2"* || "$body_lower" == *"milestone #4"* || "$body_lower" == *"v1.2.0"* ]]; then
+    target_milestone="M4"
+  elif [[ "$title_lower" == *"tweaks 1.5"* || "$body_lower" == *"milestone #5"* || "$body_lower" == *"tweaks 1.5"* ]]; then
+    target_milestone="M5"
   elif [[ "$body_lower" == *"milestone #1"* || "$body_lower" == *"release-fde-version"* ]]; then
     target_milestone="M1"
   fi

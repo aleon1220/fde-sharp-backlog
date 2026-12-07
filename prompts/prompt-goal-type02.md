@@ -37,7 +37,7 @@ Return only a valid JSON object, without Markdown fences or commentary:
 ```json
 {
   "title": "Clear, action-oriented Jira schedule item title enhanced with User Story principles",
-  "description": "**Objective:** Simple summary (max 57 words total).\n**Suggested Actions:**\n* Action 1\n* Action 2",
+  "description": "**Objective:** Simple summary (max 57 words total).\n\n## Suggested Actions\n* Action 1\n* Action 2",
   "alternatives": [
     {
       "angle": "Action & Delivery",

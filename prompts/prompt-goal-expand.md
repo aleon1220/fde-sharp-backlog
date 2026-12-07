@@ -33,7 +33,7 @@ Return only a valid JSON object, without Markdown fences or commentary:
 {
   "enhancedTitle": "Action-oriented title refined with User Story principles",
   "userStory": "As a <role>, I want <capability or verification>, so that <clear value or outcome>",
-  "discoverySummary": "**Objective:** Simple summary (max 57 words total).\n**Suggested Actions:**\n* Action 1\n* Action 2",
+  "discoverySummary": "**Objective:** Simple summary (max 57 words total).\n\n## Suggested Actions\n* Action 1\n* Action 2",
   "keyChecklist": [
     "Actionable step or verification criterion 1",
     "Actionable step or verification criterion 2",

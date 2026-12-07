@@ -51,8 +51,16 @@ public sealed class MarkdownOutcomeRendererTests
         Assert.Contains("Objective: Verify official rules and dates.", rendered);
         Assert.Contains("User Story", rendered);
         Assert.Contains("Description", rendered);
-        Assert.Contains("* Gather official rules and dates", rendered);
+        Assert.Contains("1. Gather official rules and dates", rendered);
+        Assert.Contains("2. Check open questions", rendered);
         Assert.Contains("Alternatives", rendered);
+
+        var objIdx = Array.FindIndex(tableLines, l => l.Contains("Objective: Verify official rules and dates."));
+        var actionsHeaderIdx = Array.FindIndex(tableLines, l => l.Contains("Suggested Actions"));
+        Assert.True(actionsHeaderIdx >= objIdx + 3);
+        Assert.DoesNotContain("Suggested Actions:", rendered);
+        Assert.True(string.IsNullOrWhiteSpace(tableLines[actionsHeaderIdx - 2].Split('│')[2]));
+        Assert.Contains(new string('─', 20), tableLines[actionsHeaderIdx - 1]);
     }
 
     [Fact]
@@ -106,11 +114,12 @@ public sealed class MarkdownOutcomeRendererTests
 
         Assert.Contains("┌", rawText);
         Assert.Contains("\n", rawText);
-        Assert.Contains("* Enable canary routing", rawText);
-        Assert.Contains("* Monitor latency metrics", rawText);
+        Assert.Contains("1. Enable canary routing", rawText);
+        Assert.Contains("2. Monitor latency metrics", rawText);
         Assert.DoesNotContain("\u001b[", rawText, StringComparison.Ordinal);
 
         Assert.StartsWith("# [Jira - schedule (Type02)] Plan Canary Rollout", mdText);
+        Assert.Contains("* Enable canary routing", mdText);
         Assert.DoesNotContain("┌", mdText);
     }
 
@@ -317,5 +326,72 @@ public sealed class MarkdownOutcomeRendererTests
         Assert.DoesNotContain("Markdown Content", rendered);
         Assert.DoesNotContain("Stage / Type", rendered);
         Assert.DoesNotContain("Provider Badge:", rendered);
+    }
+
+    [Fact]
+    public void WriteOutcomeTable_WithSuggestedActions_RendersBlankLineInCellSeparatorAndNumberedActionList()
+    {
+        var markdown = """
+            # [Jira - complete (Type01)] Improve Suggested Actions Presentation
+
+            ## User Story
+            As a reviewer, I want Suggested Actions clearly separated and numbered, so that steps are easy to read.
+
+            ## Description
+            **Objective:** Clarify Suggested Actions layout across terminal and clean text exports.
+
+            ## Suggested Actions
+            * Add a blank line above Suggested Actions
+            - Render a horizontal separator inside the Description table cell
+            • Convert bulleted actions into a numbered list
+
+            ## Acceptance Criteria (Given / When / Then)
+            ### Scenario 1
+            - **Given** An outcome includes a Suggested Actions list
+            - **When** The outcome renders in the terminal table
+            - **Then** A blank line, horizontal separator, and numbered items appear
+            """;
+
+        using var writer = new StringWriter();
+        var color = new ConsoleColorWriter(writer, enableColor: false);
+        MarkdownOutcomeRenderer.WriteOutcomeTable(color, [markdown], simplified: true);
+
+        var rendered = writer.ToString().Replace("\r\n", "\n");
+        var lines = rendered.Split('\n');
+        var tableWidth = lines.First(l => l.StartsWith('┌')).Length;
+
+        var headerIdx = Array.FindIndex(lines, l => l.Contains("Suggested Actions", StringComparison.Ordinal) &&
+                                                  !l.Contains("Presentation", StringComparison.Ordinal) &&
+                                                  !l.Contains("clearly separated", StringComparison.Ordinal) &&
+                                                  !l.Contains("layout across", StringComparison.Ordinal) &&
+                                                  !l.Contains("Add a blank line", StringComparison.Ordinal) &&
+                                                  !l.Contains("list", StringComparison.Ordinal));
+        var objIdx = Array.FindIndex(lines, l => l.Contains("Clarify Suggested Actions", StringComparison.Ordinal));
+        Assert.True(headerIdx >= objIdx + 3);
+        Assert.DoesNotContain("Suggested Actions:", rendered);
+
+        var blankRowIdx = headerIdx - 2;
+        Assert.StartsWith("│", lines[blankRowIdx]);
+        Assert.True(string.IsNullOrWhiteSpace(lines[blankRowIdx].Split('│')[2]));
+
+        var sepIdx = headerIdx - 1;
+        Assert.StartsWith("│", lines[sepIdx]);
+        Assert.Equal(tableWidth, lines[sepIdx].Length);
+        Assert.Contains(new string('─', 20), lines[sepIdx]);
+
+        Assert.Contains("1. Add a blank line above Suggested Actions", rendered);
+        Assert.Contains("2. Render a horizontal separator inside the Description table cell", rendered);
+        Assert.Contains("3. Convert bulleted actions into a numbered list", rendered);
+
+        var simpleText = MarkdownOutcomeRenderer.RenderSimpleUnformattedText([markdown]);
+        Assert.Contains("\n\nSuggested Actions\n1. Add a blank line above Suggested Actions\n2. Render a horizontal separator inside the Description table cell\n3. Convert bulleted actions into a numbered list", simpleText);
+
+        var cleanText = MarkdownOutcomeRenderer.RenderCleanPlainText([markdown]);
+        Assert.Contains("Objective: Clarify Suggested Actions layout across terminal and clean text exports.\n\nSuggested Actions\n1. Add a blank line above Suggested Actions\n2. Render a horizontal separator inside the Description table cell\n3. Convert bulleted actions into a numbered list", cleanText);
+
+        var (reconstructedType, reconstructedOutcome) = MarkdownOutcomeRenderer.ReconstructOutcomeFromMarkdown(markdown);
+        Assert.Equal(SmartBacklogAssistant.Domain.BacklogType.Type01, reconstructedType);
+        Assert.Contains("## Suggested Actions", reconstructedOutcome.Description);
+        Assert.Contains("* Add a blank line above Suggested Actions", reconstructedOutcome.Description);
     }
 }

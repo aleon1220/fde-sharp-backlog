@@ -92,7 +92,16 @@ public static class DescriptionFormatter
             return 0;
         }
 
-        return text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+        var count = 0;
+        foreach (var token in text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token is not ("#" or "##" or "###"))
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     public static string FormatWordBudgetBadge(string? description, int maxWords = MaxDescriptionWords) =>
@@ -153,6 +162,18 @@ public static class DescriptionFormatter
                 continue;
             }
 
+            if (IsSuggestedActionsHeader(rawLine))
+            {
+                if (result.Count > 0 && !previousBlank)
+                {
+                    result.Add(string.Empty);
+                }
+
+                previousBlank = false;
+                result.Add("## Suggested Actions");
+                continue;
+            }
+
             previousBlank = false;
             result.Add(NormalizeLineBullet(rawLine.TrimEnd()));
         }
@@ -164,6 +185,13 @@ public static class DescriptionFormatter
 
         return result;
     }
+
+    private static bool IsSuggestedActionsHeader(string rawLine) =>
+        rawLine.TrimStart('#', ' ')
+               .Replace("**", string.Empty, StringComparison.Ordinal)
+               .Trim()
+               .TrimEnd(':')
+               .Equals("Suggested Actions", StringComparison.OrdinalIgnoreCase);
 
     private static string NormalizeLineBullet(string line)
     {
@@ -252,8 +280,10 @@ public static class DescriptionFormatter
     private static bool IsHeaderOnlyLine(string line)
     {
         var trimmed = line.Trim();
-        return trimmed.EndsWith(":", StringComparison.Ordinal) ||
-               trimmed.EndsWith(":**", StringComparison.Ordinal);
+        return trimmed.StartsWith('#') ||
+               trimmed.EndsWith(":", StringComparison.Ordinal) ||
+               trimmed.EndsWith(":**", StringComparison.Ordinal) ||
+               IsSuggestedActionsHeader(trimmed);
     }
 
     private static string TruncateToMaxWords(string text, int maxWords)

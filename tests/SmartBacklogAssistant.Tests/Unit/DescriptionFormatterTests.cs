@@ -17,6 +17,8 @@ public sealed class DescriptionFormatterTests
 
         var actual = DescriptionFormatter.Normalize(input);
 
+        Assert.Contains("\n\n## Suggested Actions\n", actual);
+        Assert.DoesNotContain("Suggested Actions:", actual);
         Assert.Contains("* Check official launch dates", actual);
         Assert.Contains("* Confirm reviewer sign-off", actual);
         Assert.Contains("* Document next steps", actual);
@@ -50,7 +52,7 @@ public sealed class DescriptionFormatterTests
         var actual = DescriptionFormatter.Normalize(input);
 
         Assert.True(DescriptionFormatter.CountWords(actual) <= DescriptionFormatter.MaxDescriptionWords);
-        Assert.DoesNotContain("**Suggested Actions:**", actual);
+        Assert.DoesNotContain("Suggested Actions", actual);
     }
 
     [Fact]
@@ -70,7 +72,7 @@ public sealed class DescriptionFormatterTests
         var input = """
             **Objective:** Verify official rules, timelines, and campaign criteria for the 2026 release.
             **Context:** Include regional submission windows and reviewer guidelines for participants across all tiers.
-            **Suggested Actions:**
+            ## Suggested Actions
             * Gather official rules, references, and dates from the primary portal
             * Note open questions, edge cases, and cross-team dependencies
             * Summarize findings and next steps for stakeholder sign-off
@@ -82,9 +84,11 @@ public sealed class DescriptionFormatterTests
         var detailed = DescriptionFormatter.FormatWithVerbosity(input, SmartBacklogAssistant.Domain.OutcomeVerbosity.Detailed);
 
         Assert.True(DescriptionFormatter.CountWords(minimal) <= DescriptionFormatter.MaxMinimalisticWords);
-        Assert.DoesNotContain("**Suggested Actions:**", minimal);
+        Assert.DoesNotContain("Suggested Actions", minimal);
         Assert.True(DescriptionFormatter.CountWords(balanced) <= DescriptionFormatter.MaxDescriptionWords);
         Assert.True(DescriptionFormatter.CountWords(detailed) <= DescriptionFormatter.MaxDetailedWords);
+        Assert.Contains("## Suggested Actions", detailed);
+        Assert.DoesNotContain("Suggested Actions:", detailed);
         Assert.True(DescriptionFormatter.CountWords(detailed) >= DescriptionFormatter.CountWords(minimal));
     }
 }

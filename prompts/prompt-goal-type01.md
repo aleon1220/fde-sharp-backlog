@@ -35,7 +35,7 @@ Return only a valid JSON object, without Markdown fences or commentary:
 ```json
 {
   "title": "Action-oriented user story title enhanced with User Story principles",
-  "description": "**Objective:** Simple summary (max 57 words total).\n**Suggested Actions:**\n* Action 1\n* Action 2",
+  "description": "**Objective:** Simple summary (max 57 words total).\n\n## Suggested Actions\n* Action 1\n* Action 2",
   "userStory": "As a <role>, I want <goal>, so that <benefit>",
   "scenarios": [
     {
