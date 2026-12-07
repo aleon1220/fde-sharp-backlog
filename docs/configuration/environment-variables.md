@@ -17,6 +17,7 @@ export SBA_LOG_LEVEL="Warning"
 | Variable | Purpose | Notes |
 | --- | --- | --- |
 | `SBA_WORKSPACE_ROOT` | Workspace root directory override | Overrides default `/mnt/c/workspace` (WSL2) and `c:\workspace` (Windows); creates `<root>/smart-backlog-assistant/{in,out}`; overridden by `-w, --workspace` |
+| `SBA_MAX_INPUT_BYTES` | Ingestion size guardrail | Caps per-input discovery reads (`RawDataCollector`) at `262144` bytes (`256 KB`) by default (minimum `1024` bytes; accepts plain bytes or `KB`/`MB` suffix such as `512KB`, `2MB`) |
 | `SBA_OSC52` | ANSI OSC 52 terminal clipboard toggle | Set `1`/`on`/`true` to force OSC 52 clipboard output (auto-wraps for `tmux` when `TMUX` is set) or `0`/`off`/`false` to disable |
 | `GEMINI_API_KEY` | Google Gemini REST API key | Primary Gemini key (aliases: `GOOGLE_API_KEY`, `AI_API_KEY`); managed via `keys` / AI Providers Management or `--api-key`; never written to `settings.json` |
 | `OPENAI_API_KEY` | OpenAI Direct / custom gateway API key | Sent as `Authorization: Bearer` (or Azure `api-key` on Azure hosts); overridden by `--api-key`; never written to `settings.json` |

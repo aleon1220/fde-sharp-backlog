@@ -64,4 +64,27 @@ export XAI_API_KEY="$(gcloud secrets versions access latest --secret=xai-api-key
 # Windows PowerShell: $env:XAI_API_KEY = gcloud secrets versions access latest --secret=xai-api-key
 ```
 
+## Ingestion Guardrails, Prompt Delimiter Isolation & Pre-Egress Secret Scanning ([Issue #45](https://github.com/aleon1220/fde-sharp-backlog/issues/45))
+
+Untrusted discovery notes and transcripts in `./in` pass through three deterministic boundary defenses before reaching terminal rendering or external AI providers:
+
+* **Bounded Input Reads (`SBA_MAX_INPUT_BYTES`):** [`RawDataCollector`](../../src/SmartBacklogAssistant/Services/RawDataCollector.cs) caps reads at `256 KB` (`262144` bytes) by default (configurable via `SBA_MAX_INPUT_BYTES`, minimum `1024` bytes, supporting `KB`/`MB` suffixes) with UTF-8-safe truncation and warning telemetry (`EventId = 2004`).
+* **Terminal Escape & Control-Character Sanitization ([`InputSanitizer`](../../src/SmartBacklogAssistant/Services/InputSanitizer.cs)):** Strips ANSI/VT escape sequences (CSI, OSC, DCS/PM/APC), C0/C1 controls, DEL, and Unicode bidirectional override characters (preserving `\t`, `\n`, `\r`) from ingested inputs and live AI outputs (`EventId = 2005`).
+* **Untrusted-Data Prompt Fencing ([`PromptTemplateService`](../../src/SmartBacklogAssistant/Services/PromptTemplateService.cs)):** Wraps `{{RAW_DATA}}` inside `<<<BEGIN UNTRUSTED INPUT DATA>>>` / `<<<END UNTRUSTED INPUT DATA>>>` markers, neutralizing spoofed delimiters (`[removed-delimiter]`) and triple-backtick code-fence breakouts (`'''`), paired with data-only analysis instructions across `prompts/*.md`.
+* **Pre-Egress Secret Scanner ([`EgressSecretScanner`](../../src/SmartBacklogAssistant/Services/EgressSecretScanner.cs)):** Scans outbound content for private keys, AWS/Google/GitHub/OpenAI/Anthropic/xAI/Slack keys, JWTs, bearer tokens, connection-string passwords, and credentialed URLs before contacting any live AI provider (`EventId = 2006`, reporting only kind and line number):
+  * Default live runs emit a warning when credentials or `SBA_MAX_INPUT_BYTES` truncation occur.
+  * `--strict-egress` fails closed (`EgressBlockedException`, exit code `1`) before any external HTTP/SDK egress.
+  * `--allow-sensitive` overrides blocking intentionally; `--offline` and `manual` prompt generation never trigger egress blocking.
+
+```bash
+# 1. Fail closed before calling live AI if credentials or size truncation are detected
+backlog process all --provider openai --strict-egress
+
+# 2. Keep processing safely offline with deterministic drafting
+backlog process all --strict-egress --offline
+
+# 3. Override strict blocking intentionally after redacting or reviewing warnings, or raise input cap
+SBA_MAX_INPUT_BYTES=512KB backlog process discovery.txt --provider openai --strict-egress --allow-sensitive
+```
+
 See also: [providers.md](providers.md) · [environment-variables.md](environment-variables.md) · [workspace.md](workspace.md) · [engineering-principles.md](../project/engineering-principles.md) · [archive.md](../archive.md)

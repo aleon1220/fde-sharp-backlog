@@ -43,7 +43,9 @@ public sealed record WorkflowOptions(
     string? OpenAiWireApi = null,
     string? PersistedOpenAiBaseUrl = null,
     string? PersistedOpenAiWireApi = null,
-    string? PersistedXaiBaseUrl = null);
+    string? PersistedXaiBaseUrl = null,
+    bool StrictEgress = false,
+    bool AllowSensitive = false);
 
 public sealed class AiUserStoryWorkItemFlow
 {
@@ -357,6 +359,8 @@ public sealed class AiUserStoryWorkItemFlow
             ? $"goal '{options.GoalTitle}'"
             : $"raw discovery context ({Path.GetFileName(options.InputFilePath)})";
         TerminalUx.WriteStepDone(colorWriter, "Collected", collectDetail, collectSw.Elapsed);
+        var ingestionReport = _collector.LastIngestionReport;
+        WriteIngestionNotices(colorWriter, ingestionReport);
 
         // 2. Local: Process & Inject Secret API Key at Runtime
         var apiKey = provider == AiProviderType.GoogleGemini ? initialSecret.ApiKey : null;
@@ -508,6 +512,21 @@ public sealed class AiUserStoryWorkItemFlow
             }
         }
 
+        var liveEnabled = options.GeminiLive ?? (provider is AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway or AiProviderType.XaiGrok);
+        var isProviderLiveForGeneration = provider switch
+        {
+            AiProviderType.GoogleGemini => options.GeminiLive == true,
+            AiProviderType.GitHubCopilot => liveEnabled,
+            AiProviderType.OpenAiGateway => liveEnabled && !string.IsNullOrWhiteSpace(apiKey),
+            AiProviderType.XaiGrok => liveEnabled && !string.IsNullOrWhiteSpace(apiKey),
+            AiProviderType.AzureOpenAi or AiProviderType.AnthropicClaude => liveEnabled,
+            _ => false
+        };
+
+        // Pre-egress guard (#45): scan collected input for embedded secrets / oversized content before any
+        // live external AI call (model discovery, search grounding, goal expansion, draft generation).
+        ApplyPreEgressGuard(colorWriter, provider, rawData, ingestionReport, isProviderLiveForGeneration, options);
+
         var backlogTypeSelection = options.BacklogTypeInput;
         if (options.CombinedOutput && string.IsNullOrWhiteSpace(backlogTypeSelection))
         {
@@ -595,17 +614,6 @@ public sealed class AiUserStoryWorkItemFlow
                 colorWriter.WriteMuted($"  [i] Google Search grounding (--search) runs with Google Gemini Live mode; continuing with {provider}.");
             }
         }
-
-        var liveEnabled = options.GeminiLive ?? (provider is AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway or AiProviderType.XaiGrok);
-        var isProviderLiveForGeneration = provider switch
-        {
-            AiProviderType.GoogleGemini => options.GeminiLive == true,
-            AiProviderType.GitHubCopilot => liveEnabled,
-            AiProviderType.OpenAiGateway => liveEnabled && !string.IsNullOrWhiteSpace(apiKey),
-            AiProviderType.XaiGrok => liveEnabled && !string.IsNullOrWhiteSpace(apiKey),
-            AiProviderType.AzureOpenAi or AiProviderType.AnthropicClaude => liveEnabled,
-            _ => false
-        };
 
         GoalExpansionResult? capturedExpansion = null;
         var isBareGoalDraft = GoalExpansionSynthesizer.IsBareGoalWithoutDiscoveryNotes(options.GoalTitle, rawData);
@@ -945,6 +953,12 @@ public sealed class AiUserStoryWorkItemFlow
             rawData = GoalExpansionSynthesizer.MergeExpansionIntoRawData(rawData, capturedExpansion, includeSyntheticGwt: true);
         }
 
+        if (generatedContent is not null)
+        {
+            // Live AI responses are untrusted too: never let echoed escape sequences reach the terminal renderer (#45).
+            generatedContent = InputSanitizer.StripUnsafeControlCharacters(generatedContent).Text;
+        }
+
         outcome = _orchestrator.Process(
             rawData,
             renderedPrompt,
@@ -1077,6 +1091,90 @@ public sealed class AiUserStoryWorkItemFlow
         }
 
         return tickets;
+    }
+
+    private static void WriteIngestionNotices(ConsoleColorWriter colorWriter, IngestionReport? report)
+    {
+        if (report is null)
+        {
+            return;
+        }
+
+        if (report.RemovedControlSequences > 0)
+        {
+            colorWriter.WriteMuted($"  [i] Sanitized {report.RemovedControlSequences} terminal escape / control sequence(s) from input.");
+        }
+
+        if (report.WasTruncated)
+        {
+            colorWriter.WriteWarning(
+                $"  [!] Input size ({report.OriginalBytes:N0} bytes) exceeded {RawDataCollector.MaxInputBytesEnvVar} ({report.MaxInputBytes:N0} bytes); truncated to {report.RetainedBytes:N0} bytes. Increase {RawDataCollector.MaxInputBytesEnvVar} or split the file if needed.");
+        }
+    }
+
+    private void ApplyPreEgressGuard(
+        ConsoleColorWriter colorWriter,
+        AiProviderType provider,
+        string rawData,
+        IngestionReport? report,
+        bool willEgress,
+        WorkflowOptions options)
+    {
+        var decision = EgressSecretScanner.Evaluate(
+            rawData,
+            inputTruncated: report?.WasTruncated == true,
+            willEgress: willEgress,
+            strictEgress: options.StrictEgress,
+            allowSensitive: options.AllowSensitive);
+
+        if (decision.Action == EgressAction.None)
+        {
+            return;
+        }
+
+        var providerCode = RuntimeEnvironmentService.FormatProviderCode(provider);
+        LogEvents.PreEgressScanEvaluated(
+            _logger,
+            providerCode,
+            decision.Findings.Count,
+            decision.DescribeKinds(),
+            decision.InputTruncated,
+            decision.Action.ToString().ToLowerInvariant());
+
+        var concernParts = new List<string>();
+        if (decision.Findings.Count > 0)
+        {
+            var distinctLines = string.Join(", ", decision.Findings.Select(static f => f.LineNumber).Distinct().OrderBy(static n => n));
+            concernParts.Add($"{decision.Findings.Count} potential secret(s) [{decision.DescribeKinds()}] (line(s) {distinctLines})");
+        }
+
+        if (decision.InputTruncated)
+        {
+            var budgetDetail = report is not null
+                ? $"{RawDataCollector.MaxInputBytesEnvVar} exceeded ({report.OriginalBytes:N0} > {report.MaxInputBytes:N0} bytes)"
+                : $"{RawDataCollector.MaxInputBytesEnvVar} exceeded";
+            concernParts.Add(budgetDetail);
+        }
+
+        var concernSummary = string.Join("; ", concernParts);
+
+        switch (decision.Action)
+        {
+            case EgressAction.Block:
+                throw new EgressBlockedException(
+                    $"Pre-egress guard blocked sending input to live provider '{providerCode}' (--strict-egress): {concernSummary}.",
+                    decision);
+
+            case EgressAction.Warn:
+                colorWriter.WriteWarning(
+                    $"  [!] Pre-egress warning ({providerCode}): {concernSummary}. Pass '--strict-egress' to fail closed or '--allow-sensitive' to acknowledge.");
+                break;
+
+            case EgressAction.Override:
+                colorWriter.WriteMuted(
+                    $"  [i] Pre-egress check overridden via --allow-sensitive ({concernSummary}).");
+                break;
+        }
     }
 
     private static string BuildSingleLinePreview(string text, int maxLength = 200)

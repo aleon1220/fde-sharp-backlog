@@ -21,6 +21,7 @@ dotnet run --project src/SmartBacklogAssistant -- status
 * **Format Selection (`-t, --type`):** Generate `Type01` (`01`, User Story + Given/When/Then), `Type02` (`02`, Schedule Item with Title + Description), or `both`.
 * **Goal Enrichment (`-d, --details`, `--search`):** Supply extra scope details with `-d`, enable live Google Search grounding with `--search`, or run deterministically with `--offline`.
 * **Safe Terminal Preview (`--preview` / `--dry-run`):** Render the unified outcome table in the terminal without writing files to `./out`.
+* **Pre-Egress Security Guard (`--strict-egress` / `--allow-sensitive`):** Live AI runs automatically scan inputs for embedded credentials; pass `--strict-egress` to fail closed before egress (if secrets or `SBA_MAX_INPUT_BYTES` truncation occur), or `--allow-sensitive` to override intentionally.
 
 ```bash
 # Quick-draft Type 01 (User Story + GWT), Type 02 (Schedule Item), or both
@@ -34,6 +35,7 @@ backlog draft "Add Redis Distributed Cache" --type both --json --offline
 ## 2. Process Discovery Files (`process` / `run`)
 
 * **Batch or Targeted Processing:** Pass `all` (default) to process all `.txt`/`.md` files in `./in`, or specify a single filename / `@filename` context mention.
+* **Bounded Ingestion & Terminal Sanitization (`SBA_MAX_INPUT_BYTES`):** [`RawDataCollector`](../../src/SmartBacklogAssistant/Services/RawDataCollector.cs) caps reads at `256 KB` by default (configurable via `SBA_MAX_INPUT_BYTES`) and strips ANSI/VT escape sequences, C0/C1 controls, and Unicode bidirectional overrides before rendering or prompt assembly.
 * **Consistent Timestamped Artifacts:** Outputs written inside `./out` use standardized `yyyy-MM-dd_HHmm-<concise-name>-goal.md` filenames (covering the legacy `jira-backlog-item.md` and `type01-/type02-<slug>.md` names now documented in [archive.md](../archive.md)).
 * **Dual Export (`--json`):** Emit `.json` artifacts alongside `.md` files in `./out`.
 
@@ -45,6 +47,10 @@ backlog process all --dry-run --offline
 backlog process raw-notes.txt -t 01 --provider copilot-sdk --json
 backlog process raw-notes.txt -t 01 --provider openai --gateway-url https://api.openai.com/v1 --wire-api chat
 backlog process raw-notes.txt -t 01 --provider grok --offline
+
+# Enforce fail-closed pre-egress credential/size checks or override intentionally
+backlog process all --provider openai --strict-egress
+backlog process all --provider openai --strict-egress --allow-sensitive
 ```
 
 ## 3. Preview, Interactive Selection & Linux Piping (`preview` / `view`)

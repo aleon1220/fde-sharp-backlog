@@ -106,6 +106,38 @@ internal static partial class LogEvents
         ILogger logger,
         int charCount);
 
+    [LoggerMessage(
+        EventId = 2004,
+        Level = LogLevel.Information,
+        Message = "Raw input '{Source}' truncated to {RetainedBytes} of {OriginalBytes} bytes (SBA_MAX_INPUT_BYTES={MaxInputBytes})")]
+    public static partial void RawInputTruncated(
+        ILogger logger,
+        string source,
+        long retainedBytes,
+        long originalBytes,
+        int maxInputBytes);
+
+    [LoggerMessage(
+        EventId = 2005,
+        Level = LogLevel.Debug,
+        Message = "Stripped {RemovedCount} terminal escape sequence(s) / unsafe control character(s) from raw input '{Source}'")]
+    public static partial void RawInputSanitized(
+        ILogger logger,
+        int removedCount,
+        string source);
+
+    [LoggerMessage(
+        EventId = 2006,
+        Level = LogLevel.Information,
+        Message = "Pre-egress scan to {Provider}: {FindingCount} potential secret(s) [{Kinds}], truncated={Truncated}, action={Action}")]
+    public static partial void PreEgressScanEvaluated(
+        ILogger logger,
+        string provider,
+        int findingCount,
+        string kinds,
+        bool truncated,
+        string action);
+
     // 3000-3099: Workflow orchestration, formatting & validation
     [LoggerMessage(
         EventId = 3001,

@@ -1337,6 +1337,172 @@ public sealed class CliSubcommandTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Execute_ProcessWithAnsiEscapesAndSecrets_StrictEgressBlocksBeforeApiCallAndAllowOrOfflineProceeds()
+    {
+        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var dirs = workspaceService.Resolve(_tempRoot);
+        Directory.CreateDirectory(dirs.InputDirectory);
+        Directory.CreateDirectory(dirs.OutputDirectory);
+
+        var privateKeyLine = "-----BEGIN RSA " + "PRIVATE KEY-----";
+        var embeddedOpenAiSecret = "sk-proj-" + "InjectedNoteSecretKey1234567890";
+        var notesFile = Path.Combine(dirs.InputDirectory, "hostile-notes.txt");
+        File.WriteAllText(
+            notesFile,
+            "\u001B[31mTitle: Rotate gateway keys\u001B[0m\n" +
+            $"Context: Found {privateKeyLine} and {embeddedOpenAiSecret} in transcript\n");
+
+        var liveCalls = 0;
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            liveCalls++;
+            return JsonResponse("""
+                {
+                  "choices": [
+                    {
+                      "message": {
+                        "content": "{\"title\":\"Rotate gateway keys\",\"description\":\"**Objective:** Rotate exposed credentials immediately.\\n* Revoke leaked key\\n* Audit discovery ingestion\",\"userStory\":\"As a security engineer, I want secret scanning before egress so leaked keys are caught.\",\"scenarios\":[{\"given\":\"input contains a secret\",\"when\":\"process runs\",\"then\":\"pre-egress guard catches it\"}]}"
+                      }
+                    }
+                  ]
+                }
+                """);
+        });
+        var stubClient = new OpenAiGatewayClient(new HttpClient(handler));
+        var env = new Dictionary<string, string?>
+        {
+            [OpenAiGatewayClient.ApiKeyEnvVar] = "sk-live-egress-test-9999"
+        };
+        string? ReadEnv(string key) => env.TryGetValue(key, out var val) ? val : null;
+
+        // 1. --strict-egress with live provider halts BEFORE any HTTP call and prints actionable hint without leaking raw secret.
+        using (var strictOut = new StringWriter())
+        using (var strictErr = new StringWriter())
+        {
+            var strictExit = Program.Execute(
+                ["-w", _tempRoot, "-p", _promptFile, "process", "hostile-notes.txt", "--provider", "openai", "--strict-egress", "--non-interactive"],
+                new StringReader(string.Empty),
+                strictOut,
+                strictErr,
+                clipboardService: null,
+                environmentReader: ReadEnv,
+                openAiGatewayClient: stubClient);
+
+            Assert.Equal(1, strictExit);
+            Assert.Equal(0, liveCalls);
+            var errText = strictErr.ToString();
+            Assert.Contains("error:", errText);
+            Assert.Contains("--strict-egress", errText);
+            Assert.Contains("hint :", errText);
+            Assert.Contains("--offline", errText);
+            Assert.Contains("--allow-sensitive", errText);
+            Assert.DoesNotContain(embeddedOpenAiSecret, errText);
+            Assert.DoesNotContain(embeddedOpenAiSecret, strictOut.ToString());
+        }
+
+        // 2. --offline bypasses strict-egress blocking, makes zero HTTP calls, and strips ANSI escape codes cleanly.
+        using (var offlineOut = new StringWriter())
+        using (var offlineErr = new StringWriter())
+        {
+            var offlineExit = Program.Execute(
+                ["-w", _tempRoot, "-p", _promptFile, "process", "hostile-notes.txt", "--provider", "openai", "--strict-egress", "--offline", "--non-interactive"],
+                new StringReader(string.Empty),
+                offlineOut,
+                offlineErr,
+                clipboardService: null,
+                environmentReader: ReadEnv,
+                openAiGatewayClient: stubClient);
+
+            Assert.Equal(0, offlineExit);
+            Assert.Equal(0, liveCalls);
+            var outText = offlineOut.ToString();
+            Assert.Contains("Sanitized", outText);
+            Assert.DoesNotContain("\u001B[31m", outText);
+        }
+
+        // 3. --allow-sensitive permits live call and records override acknowledgment.
+        using (var allowOut = new StringWriter())
+        using (var allowErr = new StringWriter())
+        {
+            var allowExit = Program.Execute(
+                ["-w", _tempRoot, "-p", _promptFile, "process", "hostile-notes.txt", "--provider", "openai", "--strict-egress", "--allow-sensitive", "--non-interactive"],
+                new StringReader(string.Empty),
+                allowOut,
+                allowErr,
+                clipboardService: null,
+                environmentReader: ReadEnv,
+                openAiGatewayClient: stubClient);
+
+            Assert.Equal(0, allowExit);
+            Assert.Equal(1, liveCalls);
+            Assert.Contains("Pre-egress check overridden via --allow-sensitive", allowOut.ToString());
+        }
+    }
+
+    [Fact]
+    public void Execute_ProcessWithOversizedInput_RespectsSbaMaxInputBytesAndStrictEgress()
+    {
+        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var dirs = workspaceService.Resolve(_tempRoot);
+        Directory.CreateDirectory(dirs.InputDirectory);
+        Directory.CreateDirectory(dirs.OutputDirectory);
+
+        var bigContent = "Title: Large Discovery Log\n" + new string('A', 6000);
+        File.WriteAllText(Path.Combine(dirs.InputDirectory, "oversized.txt"), bigContent);
+
+        var liveCalls = 0;
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            liveCalls++;
+            return JsonResponse("""{"choices":[{"message":{"content":"{}"}}]}""");
+        });
+        var stubClient = new OpenAiGatewayClient(new HttpClient(handler));
+        var env = new Dictionary<string, string?>
+        {
+            [RawDataCollector.MaxInputBytesEnvVar] = "2048",
+            [OpenAiGatewayClient.ApiKeyEnvVar] = "sk-live-size-test-1234"
+        };
+        string? ReadEnv(string key) => env.TryGetValue(key, out var val) ? val : null;
+
+        // 1. Offline mode succeeds with truncation notice when exceeding SBA_MAX_INPUT_BYTES.
+        using (var offlineOut = new StringWriter())
+        using (var offlineErr = new StringWriter())
+        {
+            var exit = Program.Execute(
+                ["-w", _tempRoot, "-p", _promptFile, "process", "oversized.txt", "--offline", "--non-interactive"],
+                new StringReader(string.Empty),
+                offlineOut,
+                offlineErr,
+                clipboardService: null,
+                environmentReader: ReadEnv,
+                openAiGatewayClient: stubClient);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(0, liveCalls);
+            Assert.Contains("SBA_MAX_INPUT_BYTES", offlineOut.ToString());
+            Assert.Contains("truncated to", offlineOut.ToString());
+        }
+
+        // 2. Live provider with --strict-egress halts when input was truncated by SBA_MAX_INPUT_BYTES.
+        using (var strictOut = new StringWriter())
+        using (var strictErr = new StringWriter())
+        {
+            var exit = Program.Execute(
+                ["-w", _tempRoot, "-p", _promptFile, "process", "oversized.txt", "--provider", "openai", "--strict-egress", "--non-interactive"],
+                new StringReader(string.Empty),
+                strictOut,
+                strictErr,
+                clipboardService: null,
+                environmentReader: ReadEnv,
+                openAiGatewayClient: stubClient);
+
+            Assert.Equal(1, exit);
+            Assert.Equal(0, liveCalls);
+            Assert.Contains("SBA_MAX_INPUT_BYTES exceeded", strictErr.ToString());
+        }
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempRoot))
