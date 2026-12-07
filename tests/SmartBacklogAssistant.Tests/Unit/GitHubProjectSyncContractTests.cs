@@ -40,7 +40,7 @@ public sealed class GitHubProjectSyncContractTests
             areaField.Options.Select(static o => o.Name).ToArray());
 
         Assert.True(fieldsByName.TryGetValue("Target Milestone", out var milestoneField));
-        Assert.Equal(["M1", "M2", "M3"], milestoneField.Options.Select(static o => o.Name).ToArray());
+        Assert.Equal(["M1", "M2", "M3", "M4", "M5"], milestoneField.Options.Select(static o => o.Name).ToArray());
 
         Assert.True(fieldsByName.TryGetValue("Effort", out var effortField));
         Assert.Equal(["XS", "S", "M", "L"], effortField.Options.Select(static o => o.Name).ToArray());
@@ -215,5 +215,50 @@ public sealed class GitHubProjectSyncContractTests
         var redacted = redactor.Redact("Sync failed with token MyCustomProjectSecretToken9876");
         Assert.DoesNotContain("MyCustomProjectSecretToken9876", redacted);
         Assert.Contains("****9876", redacted);
+    }
+
+    [Fact]
+    public void ClassifyItem_MapsMilestone4V120AndMilestone5Tweaks15_WithAndWithoutExplicitMilestone()
+    {
+        var milestone4Explicit = GitHubProjectSyncService.ClassifyItem(
+            title: "Unified Multi-Provider Secret Hygiene & Kubernetes SecretKeyRef",
+            body: "**Priority:** P0",
+            state: "OPEN",
+            milestoneNumber: 4,
+            milestoneTitle: "v1.2.0-sre-hardening-and-batch-intelligence");
+        Assert.Equal("M4", milestone4Explicit.TargetMilestone);
+
+        var milestone4ByBody = GitHubProjectSyncService.ClassifyItem(
+            title: "SRE Hardening Task",
+            body: "Scheduled for Milestone #4 (v1.2.0).",
+            state: "OPEN",
+            milestoneNumber: null,
+            milestoneTitle: null);
+        Assert.Equal("M4", milestone4ByBody.TargetMilestone);
+
+        var milestone5Explicit = GitHubProjectSyncService.ClassifyItem(
+            title: "Group Test Report Summary",
+            body: "Completed in Tweaks 1.5.",
+            state: "CLOSED",
+            milestoneNumber: 5,
+            milestoneTitle: "Tweaks 1.5");
+        Assert.Equal("M5", milestone5Explicit.TargetMilestone);
+        Assert.Equal(GitHubProjectSyncService.StatusDone, milestone5Explicit.Status);
+
+        var milestone5ByBody = GitHubProjectSyncService.ClassifyItem(
+            title: "Tweaks 1.5 polish follow-up",
+            body: "Tracked under Milestone #5.",
+            state: "OPEN",
+            milestoneNumber: null,
+            milestoneTitle: null);
+        Assert.Equal("M5", milestone5ByBody.TargetMilestone);
+
+        var bashScript = File.ReadAllText(Path.Combine(RepositoryRoot, "scripts", "setup-github-project.sh"));
+        Assert.Contains("target_milestone=\"M4\"", bashScript);
+        Assert.Contains("target_milestone=\"M5\"", bashScript);
+
+        var psScript = File.ReadAllText(Path.Combine(RepositoryRoot, "scripts", "setup-github-project.ps1"));
+        Assert.Contains("$targetMilestone = \"M4\"", psScript);
+        Assert.Contains("$targetMilestone = \"M5\"", psScript);
     }
 }

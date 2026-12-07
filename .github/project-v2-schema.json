@@ -133,6 +133,16 @@
           "name": "M3",
           "color": "PURPLE",
           "description": "Milestone #3: v2.0.0-managed-fde-backlog"
+        },
+        {
+          "name": "M4",
+          "color": "ORANGE",
+          "description": "Milestone #4: v1.2.0-sre-hardening-and-batch-intelligence"
+        },
+        {
+          "name": "M5",
+          "color": "GREEN",
+          "description": "Milestone #5: Tweaks 1.5"
         }
       ]
     },

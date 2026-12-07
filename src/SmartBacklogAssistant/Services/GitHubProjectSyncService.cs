@@ -441,10 +441,36 @@ public sealed partial class GitHubProjectSyncService
             return "M3";
         }
 
+        if (milestoneNumber == 4 ||
+            (milestoneTitle?.Contains("v1.2.0", StringComparison.OrdinalIgnoreCase) ?? false))
+        {
+            return "M4";
+        }
+
+        if (milestoneNumber == 5 ||
+            (milestoneTitle?.Contains("Tweaks 1.5", StringComparison.OrdinalIgnoreCase) ?? false))
+        {
+            return "M5";
+        }
+
         if (title.Contains("v2.0", StringComparison.OrdinalIgnoreCase) ||
             body.Contains("Milestone #3", StringComparison.OrdinalIgnoreCase))
         {
             return "M3";
+        }
+
+        if (title.Contains("v1.2", StringComparison.OrdinalIgnoreCase) ||
+            body.Contains("Milestone #4", StringComparison.OrdinalIgnoreCase) ||
+            body.Contains("v1.2.0", StringComparison.OrdinalIgnoreCase))
+        {
+            return "M4";
+        }
+
+        if (title.Contains("Tweaks 1.5", StringComparison.OrdinalIgnoreCase) ||
+            body.Contains("Milestone #5", StringComparison.OrdinalIgnoreCase) ||
+            body.Contains("Tweaks 1.5", StringComparison.OrdinalIgnoreCase))
+        {
+            return "M5";
         }
 
         if (body.Contains("Milestone #1", StringComparison.OrdinalIgnoreCase) ||

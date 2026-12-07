@@ -6,7 +6,7 @@
     Validates .github/project-v2-schema.json, creates/links the repository's GitHub Project V2
     board, configures custom single-select fields (Priority, Backlog Type, Area, Target Milestone,
     Effort) and Status options (Todo, In Progress, In Review, Done), and backfills or syncs
-    issues and pull requests across Milestones #1-#3.
+    issues and pull requests across Milestones #1-#5.
 
 .PARAMETER DryRun
     Validates the schema manifest and runs a local classification preview without mutating GitHub.
@@ -16,7 +16,7 @@
     custom fields and options defined in .github/project-v2-schema.json.
 
 .PARAMETER Backfill
-    Enrolls and populates metadata for all repository issues across Milestones #1-#3.
+    Enrolls and populates metadata for all repository issues across Milestones #1-#5.
 
 .PARAMETER Repo
     Target repository in owner/name format (default: aleon1220/fde-sharp-backlog).
@@ -131,8 +131,16 @@ function Get-ItemClassification {
         $targetMilestone = "M2"
     } elseif ($MilestoneNumber -eq 3 -or $MilestoneTitle -match "v2\.0\.0") {
         $targetMilestone = "M3"
+    } elseif ($MilestoneNumber -eq 4 -or $MilestoneTitle -match "v1\.2\.0") {
+        $targetMilestone = "M4"
+    } elseif ($MilestoneNumber -eq 5 -or $MilestoneTitle -match "Tweaks 1\.5") {
+        $targetMilestone = "M5"
     } elseif ($Title -match "v2\.0" -or $Body -match "Milestone #3") {
         $targetMilestone = "M3"
+    } elseif ($Title -match "v1\.2" -or $Body -match "Milestone #4" -or $Body -match "v1\.2\.0") {
+        $targetMilestone = "M4"
+    } elseif ($Title -match "Tweaks 1\.5" -or $Body -match "Milestone #5" -or $Body -match "Tweaks 1\.5") {
+        $targetMilestone = "M5"
     } elseif ($Body -match "Milestone #1" -or $Body -match "release-fde-version") {
         $targetMilestone = "M1"
     }

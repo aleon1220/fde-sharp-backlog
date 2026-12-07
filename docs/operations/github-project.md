@@ -11,7 +11,7 @@ The repository defines a declarative GitHub Project V2 schema ([`.github/project
   * `Priority`: `P0`, `P1`, `P2`, `P3`
   * `Backlog Type`: `Type01: Complete`, `Type02: Schedule`, `Baseline/Audit`
   * `Area`: `CLI/TUI`, `AI Providers`, `SRE/DevOps`, `Prompt Library`, `Docs/GitHub`
-  * `Target Milestone`: `M1` (`release-fde-version`), `M2` (`v1.1.0-core-capabilities-and-polish`), `M3` (`v2.0.0-managed-fde-backlog`)
+  * `Target Milestone`: `M1` (`release-fde-version`), `M2` (`v1.1.0-core-capabilities-and-polish`), `M3` (`v2.0.0-managed-fde-backlog`), `M4` (`v1.2.0-sre-hardening-and-batch-intelligence`), `M5` (`Tweaks 1.5`)
   * `Effort`: `XS`, `S`, `M`, `L` (+ `Sprint` 14-day iteration field)
 * **Saved Project Views:**
   1. **Active Sprint Board** (`BOARD_LAYOUT`, grouped by `Status`, sorted by `Priority:asc`, filter `is:open`)
@@ -27,7 +27,7 @@ The repository defines a declarative GitHub Project V2 schema ([`.github/project
 ./scripts/setup-github-project.sh --dry-run
 pwsh ./scripts/setup-github-project.ps1 -DryRun
 
-# Bootstrap Project V2 custom fields & backfill existing Milestones #1-#3 issues (requires 'project' token scope)
+# Bootstrap Project V2 custom fields & backfill existing Milestones #1-#5 issues (requires 'project' token scope)
 GH_TOKEN="$PROJECT_TOKEN" ./scripts/setup-github-project.sh --bootstrap --backfill
 ```
 
