@@ -23,7 +23,7 @@ During the implementation and verification of the **Runtime Gemini Secret API Ke
 
 ### Finding 4: Host .NET SDK Drift & Container Virtualization Diagnostics
 * **Observation:** On the Windows test host (`Microsoft Windows 10.0.26100 | X64`), the global `C:\Program Files\dotnet` installation only contained the `.NET 8.0.33` runtime without a `.NET 10.0` SDK, and WSL2/Podman Machine was blocked by `HCS_E_HYPERV_NOT_INSTALLED`. Installing `.NET SDK 10.0.403` into the user-scoped `$HOME\.dotnet` directory enabled native `.NET 10` compilation and test execution without admin privileges.
-* **Action Taken:** `RuntimeEnvironmentService` now inspects and prints OS platform/architecture, assembly build version/configuration (`Debug`/`Release`), `.NET` framework description, and the enabled AI model (`Google Gemini (gemini-2.5-flash)`) at startup so environment discrepancies are immediately visible.
+* **Action Taken:** `RuntimeEnvironmentService` now inspects and prints OS platform/architecture, assembly build version/configuration (`Debug`/`Release`), `.NET` framework description, and the enabled AI model (`Google Gemini (gemini-3.8-flash)` by default, falling back during live discovery to `gemini-2.5-flash` when needed) at startup so environment discrepancies are immediately visible.
 
 ### Finding 5: Non-Clean Workstation NuGet Source Drift & Pre-Production Restore Hardening ([Issue #57](https://github.com/aleon1220/fde-sharp-backlog/issues/57) · Child of [#6](https://github.com/aleon1220/fde-sharp-backlog/issues/6))
 * **Observation:** During live UAT and dogfooding on a non-clean workstation environment, package restore for `Microsoft.Copilot.SDK` (`2.0.1`) and test runners failed because the host user's `NuGet.Config` lacked an active `nuget.org` v3 feed registration (or carried stale/disabled feeds).
@@ -68,8 +68,8 @@ During the implementation and verification of the **Runtime Gemini Secret API Ke
 
 The following backlog items have been structured in Jira-ready `Type01` (`complete` — Given/When/Then) and `Type02` (`schedule` — Title + Description) formats for upcoming sprints:
 
-### [SBA-101] Live Google Gemini `generateContent` API Integration (`Type01` — `complete` | Priority: P0)
-* **User Story:** As an engineering lead, I want the orchestrator to send the rendered Markdown prompt to the live Google Gemini API (`gemini-2.5-flash`) using the runtime-injected `GEMINI_API_KEY`, so that unstructured discovery notes and noisy transcripts are dynamically transformed into validated Jira stories.
+### [SBA-101] Live Google Gemini `generateContent` API Integration (`Type01` — `complete` | Priority: P0 — **COMPLETED**)
+* **User Story:** As an engineering lead, I want the orchestrator to send the rendered Markdown prompt to the live Google Gemini API (`gemini-3.8-flash` default via `RuntimeEnvironmentService.DefaultGeminiModel`, with live discovery fallback to `gemini-2.5-flash`) using the runtime-injected `GEMINI_API_KEY`, so that unstructured discovery notes and noisy transcripts are dynamically transformed into validated Jira stories.
 * **Acceptance Criteria (Given / When / Then):**
   * **Given** a valid `GEMINI_API_KEY` obtained from `https://aistudio.google.com/api-keys` is injected via OS environment variable or CLI prompt
   * **When** `AiModelOrchestrator` processes raw discovery notes with `AiProviderType.GoogleGemini`

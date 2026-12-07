@@ -6,8 +6,8 @@ Configure, authenticate, discover models for, and verify all supported AI provid
 
 All `--provider` targets enforce strict **Zero Hallucination** prompt rules and Type `01`/`02` formatting parity:
 
-* **1. `gemini` (Default — Google Gemini REST):**
-  * Resolves keys from `--api-key`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `AI_API_KEY`, or masked interactive prompt (`*` keystrokes via `ReadKey`).
+* **1. `gemini` (Default — Google Gemini REST, `gemini-3.8-flash`):**
+  * Resolves keys from `--api-key`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `AI_API_KEY`, or masked interactive prompt (`*` keystrokes via `ReadKey`), defaulting to `gemini-3.8-flash` (with live model discovery fallback to `gemini-2.5-flash`).
   * Supports live Google Search grounding (`--search`), dynamic `/models` discovery, and deterministic offline drafting (`--offline` / `/live off`).
 * **2. `copilot-sdk` (`Microsoft.Copilot.SDK` `2.0.1`):**
   * Uses `CopilotClient` (`CopilotClientMode.CodingAgent`) and `CreateSessionOptions` with strict prompt isolation (disabled config discovery, skills, repository hooks, host git, and built-in tools).
