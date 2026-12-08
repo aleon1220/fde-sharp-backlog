@@ -24,7 +24,8 @@ public static class GoalExpansionSynthesizer
     public static GoalExpansionResult ExpandOffline(
         string goalTitle,
         string? userContext = null,
-        string? webResearchFindings = null)
+        string? webResearchFindings = null,
+        OutcomeVerbosity verbosity = OutcomeVerbosity.Balanced)
     {
         var cleanTitle = ExtractCleanHeadline(goalTitle);
         var (verb, topicPhrase) = SplitLeadingVerb(cleanTitle);
@@ -66,18 +67,34 @@ public static class GoalExpansionSynthesizer
             _ => $"**Objective:** Deliver and validate {topicPhrase} with clear checks."
         });
 
-        if (!string.IsNullOrWhiteSpace(userContext))
+        var totalWords = DescriptionFormatter.ResolveMaxWords(verbosity);
+        var (extractedActions, contextProse) = ParseUserContextDetails(userContext);
+
+        // Reserve room for objective (~11w), header (2w) and checklist bullets.
+        var webCap = verbosity switch
         {
-            summaryBuilder.AppendLine($"**Context:** {DescriptionFormatter.Normalize(userContext, 20)}");
+            OutcomeVerbosity.Minimalistic => 10,
+            OutcomeVerbosity.Detailed => 28,
+            _ => 18
+        };
+        var hasLongProse = DescriptionFormatter.CountWords(contextProse) > 20;
+        var actionWords = extractedActions.Sum(a => a.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length);
+        var fallbackReserve = extractedActions.Count > 0 ? actionWords : (verbosity == OutcomeVerbosity.Minimalistic ? 0 : (hasLongProse ? 12 : 18));
+        var webReserve = string.IsNullOrWhiteSpace(webResearchFindings) ? 0 : Math.Min(webCap, 14) + 3;
+        var contextCap = Math.Max(8, totalWords - 13 - 2 - fallbackReserve - webReserve - 4);
+
+        if (!string.IsNullOrWhiteSpace(contextProse))
+        {
+            summaryBuilder.AppendLine($"**Context:** {DescriptionFormatter.Normalize(contextProse, contextCap)}");
         }
 
         if (!string.IsNullOrWhiteSpace(webResearchFindings))
         {
             summaryBuilder.AppendLine("**Web Research Insights:**");
-            summaryBuilder.AppendLine(DescriptionFormatter.Normalize(webResearchFindings, 18));
+            summaryBuilder.AppendLine(DescriptionFormatter.Normalize(webResearchFindings, webCap));
         }
 
-        IReadOnlyList<string> checklist = intentKind switch
+        IReadOnlyList<string> defaultChecklist = intentKind switch
         {
             IntentKind.Verify =>
             [
@@ -111,6 +128,10 @@ public static class GoalExpansionSynthesizer
             ]
         };
 
+        IReadOnlyList<string> checklist = extractedActions.Count > 0
+            ? extractedActions
+            : (hasLongProse ? defaultChecklist.Take(2).ToList() : defaultChecklist);
+
         summaryBuilder.AppendLine();
         summaryBuilder.AppendLine("## Suggested Actions");
         foreach (var item in checklist)
@@ -118,7 +139,7 @@ public static class GoalExpansionSynthesizer
             summaryBuilder.AppendLine($"* {item}");
         }
 
-        var discoverySummary = DescriptionFormatter.Normalize(summaryBuilder.ToString());
+        var discoverySummary = DescriptionFormatter.FormatWithVerbosity(summaryBuilder.ToString(), verbosity);
         var alternatives = BuildAlternatives(cleanTitle, topicPhrase, intentKind);
 
         return new GoalExpansionResult(
@@ -127,6 +148,65 @@ public static class GoalExpansionSynthesizer
             DiscoverySummary: discoverySummary,
             KeyChecklist: checklist,
             Alternatives: alternatives);
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex BulletPrefix =
+        new(@"^\s*(?:[*\-+\u2022]|\d+[.)])\s+", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// Splits -d/--details into explicit action items (bullets, numbered lines, or 2+ semicolon/newline
+    /// separated clauses) and remaining narrative prose.
+    /// </summary>
+    internal static (IReadOnlyList<string> Actions, string Prose) ParseUserContextDetails(string? userContext)
+    {
+        if (string.IsNullOrWhiteSpace(userContext))
+        {
+            return ([], string.Empty);
+        }
+
+        var actions = new List<string>();
+        var prose = new List<string>();
+        foreach (var raw in userContext.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("Context:", StringComparison.OrdinalIgnoreCase))
+            {
+                line = line["Context:".Length..].Trim();
+            }
+
+            if (line.Length == 0 || line.TrimStart('#', ' ').Equals("Suggested Actions", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (BulletPrefix.IsMatch(line))
+            {
+                var item = BulletPrefix.Replace(line, string.Empty).Trim();
+                if (item.Length > 0)
+                {
+                    actions.Add(item);
+                }
+            }
+            else
+            {
+                prose.Add(line);
+            }
+        }
+
+        if (actions.Count == 0)
+        {
+            var clauses = prose
+                .SelectMany(l => l.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                .Where(c => c.Length > 0)
+                .ToList();
+            var multiLine = prose.Count >= 2 && prose.All(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length <= 12);
+            if (clauses.Count >= 2 && (multiLine || prose.Any(l => l.Contains(';'))))
+            {
+                return (clauses.Select(c => c.TrimEnd('.')).ToList(), string.Empty);
+            }
+        }
+
+        return (actions, string.Join(' ', prose));
     }
 
     public static string MergeExpansionIntoRawData(
