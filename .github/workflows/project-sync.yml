@@ -81,11 +81,11 @@ jobs:
           fi
 
       - name: Auto-enroll issue or PR via actions/add-to-project
-        if: steps.token_check.outputs.has_token == 'true' && env.PROJECT_URL_CONFIG != '' && (github.event_name == 'issues' || github.event_name == 'pull_request_target')
+        if: steps.token_check.outputs.has_token == 'true' && vars.GITHUB_PROJECT_URL != '' && (github.event_name == 'issues' || github.event_name == 'pull_request_target')
         uses: actions/add-to-project@v1.0.2
         continue-on-error: true
         with:
-          project-url: ${{ env.PROJECT_URL_CONFIG }}
+          project-url: ${{ vars.GITHUB_PROJECT_URL }}
           github-token: ${{ secrets.PROJECT_TOKEN }}
 
       - name: Checkout trusted Project V2 schema and sync script from default branch

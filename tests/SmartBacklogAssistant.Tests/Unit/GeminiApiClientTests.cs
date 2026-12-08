@@ -159,21 +159,8 @@ public sealed class GeminiApiClientTests
             new GeminiApiClient(unauthorizedClient).GatherWebGrounding("bad-key", "gemini-2.5-flash", "topic"));
     }
 
-    private static HttpClient CreateHttpClient(Func<HttpRequestMessage, HttpResponseMessage> responseFactory)
-    {
-        var handler = new StubHttpMessageHandler(responseFactory);
-        return new HttpClient(handler);
-    }
+    private static HttpClient CreateHttpClient(Func<HttpRequestMessage, HttpResponseMessage> responseFactory) =>
+        new(new StubHttpMessageHandler(responseFactory));
 
-    private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
-    {
-        Content = new StringContent(json, Encoding.UTF8, "application/json")
-    };
-
-    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responseFactory)
-        : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(responseFactory(request));
-    }
+    private static HttpResponseMessage JsonResponse(string json) => TestHttp.Json(json);
 }

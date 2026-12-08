@@ -6,8 +6,7 @@ namespace SmartBacklogAssistant.Tests.Unit;
 
 public sealed class CliSettingsServiceTests : IDisposable
 {
-    private static readonly string RepositoryRoot =
-        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+    private static readonly string RepositoryRoot = TestPaths.RepositoryRoot;
 
     private readonly string _tempRoot;
 

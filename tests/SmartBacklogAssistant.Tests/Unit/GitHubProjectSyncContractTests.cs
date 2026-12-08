@@ -9,8 +9,7 @@ namespace SmartBacklogAssistant.Tests.Unit;
 /// </summary>
 public sealed class GitHubProjectSyncContractTests
 {
-    private static readonly string RepositoryRoot =
-        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+    private static readonly string RepositoryRoot = TestPaths.RepositoryRoot;
 
     [Fact]
     public void ProjectV2SchemaManifest_DefinesAllRequiredCustomFieldsOptionsAndFourSavedViews()
@@ -174,6 +173,8 @@ public sealed class GitHubProjectSyncContractTests
         Assert.Contains("pull_request_target:", workflow);
         Assert.Contains("workflow_dispatch:", workflow);
         Assert.Contains("actions/add-to-project@v1.0.2", workflow);
+        Assert.Contains("vars.GITHUB_PROJECT_URL", workflow);
+        Assert.DoesNotContain("project-url: ${{ env.", workflow);
         Assert.Contains("PROJECT_TOKEN", workflow);
         Assert.Contains("scripts/setup-github-project.sh", workflow);
         Assert.Contains("--sync-event", workflow);

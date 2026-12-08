@@ -28,11 +28,9 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_ProcessAllFiles_UsesInputDirectoryAndWritesToOutputDirectory()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        var dirs = new WorkspacePathService(environmentReader: _ => null).Resolve(_tempWorkspaceRoot);
         Directory.CreateDirectory(dirs.InputDirectory);
         Directory.CreateDirectory(dirs.OutputDirectory);
-
         File.WriteAllText(Path.Combine(dirs.InputDirectory, "discovery-01.txt"), """
             Discovery Note - Automated Failover Check
             Context: Regional database failover requires manual intervention today.
@@ -43,18 +41,7 @@ public sealed class CliMenuRunnerTests : IDisposable
             """);
 
         // [1] Backlog Assisted Orchestrator -> [2] Process Input Files -> [1] Process All Files -> 01 -> [0] Back -> [0] Back -> [0] Exit
-        using var input = new StringReader("1\n2\n1\n01\n0\n0\n0\n");
-        using var output = new StringWriter();
-
-        var menu = CreateMenuRunner(workspaceService);
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            ApiKey: "AIzaSyMenuTestKey1234",
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        var (exitCode, consoleText, _, _, _) = RunMenu("1\n2\n1\n01\n0\n0\n0\n", apiKey: "AIzaSyMenuTestKey1234");
 
         Assert.Equal(0, exitCode);
         var processMdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
@@ -63,7 +50,6 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Empty(Directory.GetFiles(dirs.OutputDirectory, "*.json"));
         Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.md")));
 
-        var consoleText = output.ToString();
         Assert.Contains("Smart Backlog Assistant", consoleText);
         Assert.Contains("SHARP BACKLOG ASSISTANT", consoleText);
         Assert.Contains("Process Input Files", consoleText);
@@ -74,64 +60,41 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_DryRunPreviewsSelectedFileWithoutWritingArtifacts()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        var dirs = new WorkspacePathService(environmentReader: _ => null).Resolve(_tempWorkspaceRoot);
         Directory.CreateDirectory(dirs.InputDirectory);
         Directory.CreateDirectory(dirs.OutputDirectory);
         File.WriteAllText(Path.Combine(dirs.InputDirectory, "preview.txt"), "Title: Preview only\nContext: Validate dry-run behavior.");
 
         // [2] Create / Generate Backlog -> [2] Process Input Files -> [3] Dry Run (Preview Only) -> 01 -> [0] Back -> [0] Back -> [0] Exit
-        using var input = new StringReader("2\n2\n3\n01\n0\n0\n0\n");
-        using var output = new StringWriter();
-        var menu = CreateMenuRunner(workspaceService);
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            ApiKey: "AIzaSyDryRunKey1234",
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        var (exitCode, text, _, _, _) = RunMenu("2\n2\n3\n01\n0\n0\n0\n", apiKey: "AIzaSyDryRunKey1234");
 
         Assert.Equal(0, exitCode);
         Assert.Empty(Directory.GetFiles(dirs.OutputDirectory));
-        Assert.Contains("Dry Run (Preview Only)", output.ToString());
-        Assert.Contains("No files written", output.ToString());
+        Assert.Contains("Dry Run (Preview Only)", text);
+        Assert.Contains("No files written", text);
     }
 
     [Fact]
     public void Run_WorkspaceSettings_PersistsJsonThemeAndInspectsDiagnosticsAndExports()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        var dirs = new WorkspacePathService(environmentReader: _ => null).Resolve(_tempWorkspaceRoot);
         Directory.CreateDirectory(dirs.InputDirectory);
         Directory.CreateDirectory(dirs.OutputDirectory);
         File.WriteAllText(Path.Combine(dirs.InputDirectory, "queued.txt"), "queued");
+        var settingsService = new CliSettingsService();
 
         // [4] Workspace & Settings -> [4] Theme (uv -> kubectl) -> [3] Toggle JSON ON -> [5] Inspect Dirs -> [6] Diagnostics -> [7] View settings.json -> [0] Back
         // -> [2] Create / Generate Backlog -> [1] Draft Goal -> [1] Type01 -> Goal -> Skip details -> [A] Accept & Save -> [0] Back -> [0] Exit
-        using var input = new StringReader(
-            "4\n4\n2\n4\n3\n3\n5\n6\n7\n0\n" +
-            "2\n1\n1\nEnable JSON Export Setting\n\na\n0\n" +
-            "0\n");
-        using var output = new StringWriter();
-
-        var menu = CreateMenuRunner(workspaceService, settingsService);
-        var options = new WorkflowOptions(
-            InputFilePath: "samples/raw-notes.txt",
-            PromptFilePath: _promptFilePath,
-            ApiKey: "AIzaSyMenuSettingsKey1234",
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        var (exitCode, consoleText, _, _, _) = RunMenu(
+            "4\n4\n2\n4\n3\n3\n5\n6\n7\n0\n2\n1\n1\nEnable JSON Export Setting\n\na\n0\n0\n",
+            apiKey: "AIzaSyMenuSettingsKey1234",
+            settingsService: settingsService);
 
         Assert.Equal(0, exitCode);
 
         var persistedSettings = settingsService.Load(dirs);
         Assert.True(persistedSettings.JsonFileOut);
-        Assert.Equal(SmartBacklogAssistant.Domain.CliThemeStyle.Kubectl, persistedSettings.Theme);
+        Assert.Equal(CliThemeStyle.Kubectl, persistedSettings.Theme);
         Assert.True(File.Exists(settingsService.GetSettingsFilePath(dirs)));
 
         var settingsMdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
@@ -142,7 +105,6 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-enable-json-export-setting-goal\.json$", Path.GetFileName(settingsJsonFiles[0]));
         Assert.False(File.Exists(Path.Combine(dirs.OutputDirectory, "jira-backlog-item.md")));
 
-        var consoleText = output.ToString();
         Assert.Contains("Workspace & Settings", consoleText);
         Assert.Contains("Theme: agy", consoleText);
         Assert.Contains("=== CLI Theme Configuration ===", consoleText);
@@ -161,32 +123,9 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_BacklogOrchestrator_DraftsType01Type02AndBothOutputsWithDiagnostics()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-
-        // [1] Backlog Assisted Orchestrator:
-        //   [1] Draft -> Type01 -> Implement OAuth2 PKCE Login -> skip details -> [A] Accept & Save
-        //   [1] Draft -> Type02 -> Migrate Telemetry to OpenTelemetry -> skip details -> [A] Accept & Save
-        //   [1] Draft -> Both -> Generate Both OAuth2 Formats -> skip details -> [A] Accept & Save
-        //   [5] Workspace & Settings -> [6] Runtime & AI Diagnostics -> [0] Back -> [0] Back -> [0] Exit
-        using var input = new StringReader(
-            "1\n" +
-            "1\n1\nImplement OAuth2 PKCE Login\n\na\n" +
-            "1\n2\nMigrate Telemetry to OpenTelemetry\n\na\n" +
-            "1\n3\nGenerate Both OAuth2 Formats\n\na\n" +
-            "5\n6\n0\n" +
-            "0\n0\n");
-        using var output = new StringWriter();
-
-        var menu = CreateMenuRunner(workspaceService);
-        var options = new WorkflowOptions(
-            InputFilePath: "samples/raw-notes.txt",
-            PromptFilePath: _promptFilePath,
-            ApiKey: "AIzaSyMenuKey7788",
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        var (exitCode, consoleText, dirs, _, _) = RunMenu(
+            "1\n1\n1\nImplement OAuth2 PKCE Login\n\na\n1\n2\nMigrate Telemetry to OpenTelemetry\n\na\n1\n3\nGenerate Both OAuth2 Formats\n\na\n5\n6\n0\n0\n0\n",
+            apiKey: "AIzaSyMenuKey7788");
 
         Assert.Equal(0, exitCode);
 
@@ -211,7 +150,6 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("# [Jira - schedule (Type02)] Migrate Telemetry to OpenTelemetry", type02Content);
         Assert.Contains("## Description", type02Content);
 
-        var consoleText = output.ToString();
         Assert.Contains(@"Windows: c:\workspace\smart-backlog-assistant\in", consoleText);
         Assert.Contains("WSL    : /mnt/c/workspace/smart-backlog-assistant/in", consoleText);
     }
@@ -219,8 +157,6 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_DraftGoal_CallsGeminiAndUsesGeneratedResponse()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
         var requestMethods = new List<HttpMethod>();
         var requestBodies = new List<string>();
         using var httpClient = new HttpClient(new StubHttpMessageHandler(request =>
@@ -253,26 +189,21 @@ public sealed class CliMenuRunnerTests : IDisposable
                 }
                 """);
         }));
-        var menu = CreateMenuRunner(workspaceService, geminiApiClient: new GeminiApiClient(httpClient));
-        // [2] Create / Generate Backlog -> [1] Draft Goal -> [1] Type01 -> Goal -> skip details -> [n] No search -> [\n] default model -> [a] Accept & Save -> [0] Back -> [0] Exit
-        using var input = new StringReader("2\n1\n1\nImplement account recovery\n\nn\n\na\n0\n0\n");
-        using var output = new StringWriter();
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            ApiKey: "test-key-not-a-real-credential",
-            WorkspaceRoot: _tempWorkspaceRoot);
 
-        var exitCode = menu.Run(options, input, output);
+        // [2] Create / Generate Backlog -> [1] Draft Goal -> [1] Type01 -> Goal -> skip details -> [n] No search -> [\n] default model -> [a] Accept & Save -> [0] Back -> [0] Exit
+        var (exitCode, text, dirs, _, _) = RunMenu(
+            "2\n1\n1\nImplement account recovery\n\nn\n\na\n0\n0\n",
+            geminiLive: null,
+            apiKey: "test-key-not-a-real-credential",
+            geminiApiClient: new GeminiApiClient(httpClient));
 
         Assert.Equal(0, exitCode);
         Assert.Equal(new[] { HttpMethod.Get, HttpMethod.Post }, requestMethods);
         var generationRequest = Assert.Single(requestBodies);
         Assert.Contains("Goal: Implement account recovery", generationRequest);
         Assert.DoesNotContain("Context: Backlog goal added", generationRequest);
-        Assert.Contains("✓ Generated structured Type01 draft via Google Gemini", output.ToString());
-        var accountFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
-        var accountFile = Assert.Single(accountFiles);
+        Assert.Contains("✓ Generated structured Type01 draft via Google Gemini", text);
+        var accountFile = Assert.Single(Directory.GetFiles(dirs.OutputDirectory, "*.md"));
         Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-account-recovery-goal\.md$", Path.GetFileName(accountFile));
         Assert.Contains("Account recovery", File.ReadAllText(accountFile));
     }
@@ -280,36 +211,11 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_DraftPreview_DoesNotSaveArtifacts()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        var clipboard = new FakeClipboardService();
-        var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-        using var output = new StringWriter();
-
-        // [1] Wizard Orchestrator -> [1] Draft from Goal -> [2] Type02 -> Goal -> Skip details
-        // -> [v] Verbosity -> [1] Minimalistic (<=25w) -> [n] Copy Simple Text (Title / --- / Description)
-        // -> [p] Preview only (finish without writing files) -> [0] Back to Main -> [0] Exit
-        var exitCode = menu.Run(
-            options,
-            new StringReader(
-                "1\n1\n" +
-                "2\n" +
-                "check Geocaching 2026 hiding movie theme\n" +
-                "\n" +
-                "v\n1\n" +
-                "n\n" +
-                "p\n" +
-                "0\n0\n"),
-            output);
+        var (exitCode, text, dirs, clipboard, _) = RunMenu(
+            "1\n1\n2\ncheck Geocaching 2026 hiding movie theme\n\nv\n1\nn\np\n0\n0\n");
 
         Assert.Equal(0, exitCode);
         Assert.Empty(Directory.GetFiles(dirs.OutputDirectory));
-        var text = output.ToString();
         Assert.Contains("=== Backlog Assisted Orchestrator ===", text);
         Assert.Contains("Outcome Verbosity: [1/min] Minimalistic (<=25w)", text);
         Assert.Contains("✓ Outcome verbosity set to Minimalistic (<=25w).", text);
@@ -317,8 +223,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("[Preview] Type02 item 'Check Geocaching 2026 hiding movie theme' generated. No files written.", text);
         Assert.DoesNotContain("Not specified in discovery notes", text);
 
-        var simpleCopied = Assert.Single(clipboard.CopiedPayloads);
-        var simpleLines = simpleCopied.Replace("\r\n", "\n").Split('\n');
+        var simpleLines = Assert.Single(clipboard.CopiedPayloads).Replace("\r\n", "\n").Split('\n');
         Assert.Equal("Check Geocaching 2026 hiding movie theme", simpleLines[0]);
         Assert.Equal("---", simpleLines[1]);
         Assert.Contains("Objective:", simpleLines[2]);
@@ -327,78 +232,51 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_DisablingLiveGeminiPersistsAndSkipsApiForNextInteractiveDraft()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
         var apiRequestCount = 0;
         using var httpClient = new HttpClient(new StubHttpMessageHandler(_ =>
         {
             apiRequestCount++;
             return JsonResponse("{}");
         }));
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot);
+        var settingsService = new CliSettingsService();
 
-        // 4 (Settings) -> 1 (AI Providers Management) -> 5 (Toggle Live AI OFF) -> 0 (Settings) -> 0 (Main) -> 0 (Exit)
-        var settingsMenu = CreateMenuRunner(workspaceService, settingsService, new GeminiApiClient(httpClient));
-        using var settingsOutput = new StringWriter();
-        settingsMenu.Run(options, new StringReader("4\n1\n5\n0\n0\n0\n"), settingsOutput);
-        Assert.Contains("Live AI API is now OFF", settingsOutput.ToString());
+        var (_, settingsOut, _, _, _) = RunMenu("4\n1\n5\n0\n0\n0\n", geminiLive: null, settingsService: settingsService, geminiApiClient: new GeminiApiClient(httpClient));
+        Assert.Contains("Live AI API is now OFF", settingsOut);
 
-        var draftMenu = CreateMenuRunner(workspaceService, settingsService, new GeminiApiClient(httpClient));
-        using var output = new StringWriter();
-        draftMenu.Run(options, new StringReader("2\n1\n1\nImplement account recovery\n\na\n0\n0\n"), output);
+        var (_, output, dirs, _, _) = RunMenu("2\n1\n1\nImplement account recovery\n\na\n0\n0\n", geminiLive: null, settingsService: settingsService, geminiApiClient: new GeminiApiClient(httpClient));
 
         Assert.False(settingsService.Load(dirs).GeminiLive);
         Assert.Equal(0, apiRequestCount);
-        Assert.Contains("✓ Generated deterministic Type01 draft", output.ToString());
-        var mdFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
-        var mdFile = Assert.Single(mdFiles);
+        Assert.Contains("✓ Generated deterministic Type01 draft", output);
+        var mdFile = Assert.Single(Directory.GetFiles(dirs.OutputDirectory, "*.md"));
         Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-implement-account-recovery-goal\.md$", Path.GetFileName(mdFile));
     }
 
     [Fact]
     public void Run_SlashCommandsInMainRepl_UpdateSettingsRenderStatusAndRunInlineDrafts()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempWorkspaceRoot);
         Directory.CreateDirectory(dirs.InputDirectory);
         File.WriteAllText(Path.Combine(dirs.InputDirectory, "notes.txt"), "Title: Slash Note\nContext: Validate slash processing.");
 
-        using var input = new StringReader(
-            "/help\n" +
-            "/status\n" +
-            "/theme uv\n" +
-            "/json on\n" +
-            "/provider copilot-sdk\n" +
-            "/live off\n" +
-            "/process notes.txt --dry-run\n" +
-            "/draft \"Inline Slash Draft\" -t 02 --preview\n" +
-            "/exit\n");
-        using var output = new StringWriter();
-
-        var menu = CreateMenuRunner(workspaceService, settingsService);
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        var (exitCode, text, _, _, settingsService) = RunMenu(
+            "/help\n/status\n/theme uv\n/json on\n/provider copilot-sdk\n/live off\n/process notes.txt --dry-run\n/draft \"Inline Slash Draft\" -t 02 --preview\n/exit\n");
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
-        Assert.Contains("Interactive REPL Commands & Context Mentions", text);
-        Assert.Contains("Smart Backlog Assistant — Workspace & AI Status", text);
-        Assert.Contains("CLI Theme is now uv (Astral uv Style)", text);
-        Assert.Contains("JSON Export is now ON", text);
-        Assert.Contains("Active AI Provider set to 'copilot-sdk'", text);
-        Assert.Contains("Export: .md (JSON: ON)", text);
-        Assert.Contains("Provider: copilot-sdk", text);
-        Assert.Contains("[Preview] Type02 item 'Inline Slash Draft' generated", text);
+        foreach (var expected in new[]
+        {
+            "Interactive REPL Commands & Context Mentions",
+            "Smart Backlog Assistant — Workspace & AI Status",
+            "CLI Theme is now uv (Astral uv Style)",
+            "JSON Export is now ON",
+            "Active AI Provider set to 'copilot-sdk'",
+            "Export: .md (JSON: ON)",
+            "Provider: copilot-sdk",
+            "[Preview] Type02 item 'Inline Slash Draft' generated"
+        })
+        {
+            Assert.Contains(expected, text);
+        }
         Assert.Empty(Directory.GetFiles(dirs.OutputDirectory));
 
         var saved = settingsService.Load(dirs);
@@ -411,8 +289,7 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_AtFileContextMentions_AttachContextForDraftsOrHandleMissingGracefully()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempWorkspaceRoot);
         Directory.CreateDirectory(dirs.InputDirectory);
         File.WriteAllText(Path.Combine(dirs.InputDirectory, "discovery.txt"), """
             Context: Existing checkout takes 4 clicks.
@@ -422,24 +299,10 @@ public sealed class CliMenuRunnerTests : IDisposable
             Expected Outcome: Order completes in one step.
             """);
 
-        using var input = new StringReader(
-            "@missing-file.txt\n" +
-            "@discovery.txt Optimize Checkout Flow --dry-run\n" +
-            "@\n" +
-            "/exit\n");
-        using var output = new StringWriter();
-
-        var menu = CreateMenuRunner(workspaceService);
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        var (exitCode, text, _, _, _) = RunMenu(
+            "@missing-file.txt\n@discovery.txt Optimize Checkout Flow --dry-run\n@\n/exit\n");
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("Could not resolve context reference(s): @missing-file.txt", text);
         Assert.Contains("✓ Attached context '@discovery.txt'", text);
         Assert.Contains("[Preview] 'Optimize Checkout Flow' generated from @context", text);
@@ -716,91 +579,32 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_PreviewMenuAndOrchestratorCopy_ReadsMarkdownTableAndCopiesRawAndMarkdown()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        var clipboard = new FakeClipboardService();
-        var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
-
-        // 1) Backlog Assisted Orchestrator -> Draft: draft Type02, copy Raw Text [W], copy Markdown [M], Accept & Save [A], Back [0]
-        // 2) Main menu [3] Preview: select #1, copy Raw Text [1], copy Markdown [2], Back [0]
-        // 3) REPL /preview + /copy raw, then /exit
-        using var input = new StringReader(
-            "1\n1\n" +
-            "2\n" +
-            "Check Geocaching 2026 hiding movie theme\n" +
-            "\n" +
-            "w\n" +
-            "m\n" +
-            "a\n" +
-            "0\n" +
-            "3\n" +
-            "\n" +
-            "1\n" +
-            "2\n" +
-            "0\n" +
-            "/preview geocaching\n" +
-            "/copy raw\n" +
-            "/exit\n");
-        using var output = new StringWriter();
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        var (exitCode, consoleText, _, clipboard, _) = RunMenu(
+            "1\n1\n2\nCheck Geocaching 2026 hiding movie theme\n\nw\nm\na\n0\n" +
+            "3\n\n1\n2\n0\n/preview geocaching\n/copy raw\n/exit\n");
 
         Assert.Equal(0, exitCode);
-        var consoleText = output.ToString();
         Assert.Contains("=== Preview Workspace & Outcomes ===", consoleText);
         Assert.Contains("✓ Copied Raw Text outcome to clipboard", consoleText);
         Assert.Contains("✓ Copied Markdown outcome to clipboard", consoleText);
-
         Assert.Equal(5, clipboard.CopiedPayloads.Count);
-        // [0] Raw Text from Guided Wizard
         Assert.Contains("┌", clipboard.CopiedPayloads[0]);
         Assert.Contains("1. Gather official rules", clipboard.CopiedPayloads[0]);
-        // [1] Markdown from Guided Wizard
         Assert.StartsWith("# [Jira - schedule (Type02)] Check Geocaching 2026 hiding movie theme", clipboard.CopiedPayloads[1]);
         Assert.DoesNotContain("┌", clipboard.CopiedPayloads[1]);
-        // [2] Raw Text from Menu [4] reading saved .md
         Assert.Contains("┌", clipboard.CopiedPayloads[2]);
         Assert.Contains("1. Gather official rules", clipboard.CopiedPayloads[2]);
-        // [3] Markdown from Menu [4] reading saved .md
         Assert.StartsWith("# [Jira - schedule (Type02)] Check Geocaching 2026 hiding movie theme", clipboard.CopiedPayloads[3]);
-        // [4] Raw Text from /preview + /copy raw
         Assert.Contains("┌", clipboard.CopiedPayloads[4]);
     }
 
     [Fact]
     public void Run_MainMenuQuickShortcuts_NavigateToOrchestratorGeneratePreviewCopyAndHelp()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        var clipboard = new FakeClipboardService();
-        var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
-
-        // ? (Help) -> w (Backlog Assisted Orchestrator -> Draft -> Type02 -> goal -> accept -> back)
-        // -> g (Create / Generate Backlog -> back) -> v (Preview -> #1 -> back) -> c (Copy -> Raw Text -> back) -> q (Quit)
-        using var input = new StringReader(
-            "?\n" +
-            "w\n1\n2\nSimplify CLI menu\n\na\n0\n" +
-            "g\n0\n" +
-            "v\n\n0\n" +
-            "c\n1\n0\n" +
-            "q\n");
-        using var output = new StringWriter();
-
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        var (exitCode, text, dirs, clipboard, _) = RunMenu(
+            "?\nw\n1\n2\nSimplify CLI menu\n\na\n0\ng\n0\nv\n\n0\nc\n1\n0\nq\n");
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("Tip: ↑/↓ + Enter or [0-4] │ Shortcuts [w/g/d/p/v/s/c/?/q]", text);
         Assert.Contains("Shortcuts      [w] Orchestrator  [g] Generate  [d] Draft  [p] Process  [v] Preview", text);
         Assert.Contains("=== Backlog Assisted Orchestrator ===", text);
@@ -810,38 +614,17 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("=== Preview Workspace & Outcomes ===", text);
         Assert.Contains("✓ Copied Raw Text outcome to clipboard", text);
         Assert.Single(clipboard.CopiedPayloads);
-        var shortcutFiles = Directory.GetFiles(dirs.OutputDirectory, "*.md");
-        var shortcutFile = Assert.Single(shortcutFiles);
+        var shortcutFile = Assert.Single(Directory.GetFiles(dirs.OutputDirectory, "*.md"));
         Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-simplify-cli-menu-goal\.md$", Path.GetFileName(shortcutFile));
     }
 
     [Fact]
     public void Run_UniversalBackAndQuitShortcuts_WorkAcrossSubmenus()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        var menu = CreateMenuRunner(workspaceService);
-
-        // p -> b (Process -> Back), d -> b (Draft -> Back), /wizard -> 1 (Draft) -> Cancel -> 0 (Main),
-        // s -> q (Settings compact header -> Quit directly from submenu)
-        using var input = new StringReader(
-            "p\nb\n" +
-            "d\nb\n" +
-            "/wizard\n1\n\nCancelled Draft\n\nc\n0\n" +
-            "s\nq\n");
-        using var output = new StringWriter();
-
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        var (exitCode, text, dirs, _, _) = RunMenu("p\nb\nd\nb\n/wizard\n1\n\nCancelled Draft\n\nc\n0\ns\nq\n");
 
         Assert.Equal(0, exitCode);
         Assert.Empty(Directory.GetFiles(dirs.OutputDirectory));
-        var text = output.ToString();
         Assert.Contains("=== Process Input Files ===", text);
         Assert.Contains("=== Backlog Assisted Orchestrator ===", text);
         Assert.Contains("--- Backlog Assisted Orchestrator: Draft & Refine ---", text);
@@ -857,100 +640,40 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_PreviewFuzzyFilterAndUnifiedFieldCopy_CopiesCleanTextAndIndividualFields()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        var clipboard = new FakeClipboardService();
-        var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
-
-        // 1) Wizard Orchestrator from Main Menu: [1] Draft Type02, [S] select & copy 'clean' and 'title', [0] back to review, [A] save
-        // 2) Still in Wizard: [1] Draft another file so multiple .md files exist in ./out, then [0] Back to Main
-        // 3) [v] Preview & Copy -> fuzzy filter 'osc52' -> copy 'desc' and 'alt1' -> [0] back
-        // 4) /copy title -> q (Exit)
-        using var input = new StringReader(
-            "w\n1\n2\nBuild OSC52 Clipboard\n\ns\nclean\ntitle\n0\na\n" +
-            "1\n2\nAudit Release Gates\n\na\n0\n" +
-            "v\nosc52\ndesc\nalt1\n0\n" +
-            "/copy title\n" +
-            "q\n");
-        using var output = new StringWriter();
-
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        var (exitCode, text, _, clipboard, _) = RunMenu(
+            "w\n1\n2\nBuild OSC52 Clipboard\n\ns\nclean\ntitle\n0\na\n1\n2\nAudit Release Gates\n\na\n0\nv\nosc52\ndesc\nalt1\n0\n/copy title\nq\n");
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("Selectable Output Formats & Jira Fields:", text);
         Assert.Matches(@"✓ Matched '\d{4}-\d{2}-\d{2}_\d{4}-build-osc52-clipboard-goal\.md'", text);
         Assert.Contains("✓ Copied Clean Plain Text outcome to clipboard", text);
         Assert.Contains("✓ Copied Title to clipboard", text);
         Assert.Contains("✓ Copied Description to clipboard", text);
         Assert.Contains("✓ Copied Alternative #1 to clipboard", text);
-
         Assert.Equal(5, clipboard.CopiedPayloads.Count);
-        // [0] Clean Plain Text (no box borders or markdown markers)
         Assert.DoesNotContain("┌", clipboard.CopiedPayloads[0]);
         Assert.DoesNotContain("**", clipboard.CopiedPayloads[0]);
         Assert.Contains("Build OSC52 Clipboard", clipboard.CopiedPayloads[0]);
-        // [1] Clean Title from Wizard [S]
         Assert.Equal("Build OSC52 Clipboard", clipboard.CopiedPayloads[1]);
-        // [2] Clean Description from [v] fuzzy preview
         Assert.Contains("Objective:", clipboard.CopiedPayloads[2]);
         Assert.DoesNotContain("**", clipboard.CopiedPayloads[2]);
-        // [3] Alternative #1 from [v] fuzzy preview
         Assert.Contains("\n", clipboard.CopiedPayloads[3]);
-        // [4] Title from /copy title
         Assert.Equal("Build OSC52 Clipboard", clipboard.CopiedPayloads[4]);
     }
 
     [Fact]
     public void Run_BacklogOrchestrator_SupportsSingleFileReviewSavedPreviewCopySettingsAndStatus()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempWorkspaceRoot);
         Directory.CreateDirectory(dirs.InputDirectory);
-        var inputNotePath = Path.Combine(dirs.InputDirectory, "note.txt");
         File.WriteAllText(
-            inputNotePath,
+            Path.Combine(dirs.InputDirectory, "note.txt"),
             "Migrate cache layer to Redis cluster for lower tail latency and zero-downtime failover.");
 
-        var clipboard = new FakeClipboardService();
-        var menu = CreateMenuRunner(workspaceService, settingsService, clipboardService: clipboard);
-
-        // 1 (Wizard Orchestrator)
-        // -> @note.txt -> 2 (Type02) -> n (Simple Copy) -> a (Save & back to Wizard)
-        // -> 3 (Preview, Refine & Copy .md in Wizard) -> Enter (#1) -> v -> 3 (Detailed) -> t -> 1 (Type01) -> n (Simple Copy) -> a (Save)
-        // -> 4 (Quick Copy Last Outcome) -> 4 (Simple Copy) -> 0 (Back to Wizard)
-        // -> 5 (Workspace & Settings) -> 2 (Default Verbosity) -> 1 (Minimalistic) -> 0 (Back to Wizard)
-        // -> 6 (Status & AI Diagnostics)
-        // -> /verbosity det (persists Detailed)
-        // -> 0 (Back to Main) -> 0 (Exit)
-        using var input = new StringReader(
-            "1\n" +
-            "@note.txt\n2\nn\na\n" +
-            "3\n\nv\n3\nt\n1\nn\na\n" +
-            "4\n4\n0\n" +
-            "5\n2\n1\n0\n" +
-            "6\n" +
-            "/verbosity det\n" +
-            "0\n0\n");
-        using var output = new StringWriter();
-
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        var (exitCode, text, _, clipboard, settingsService) = RunMenu(
+            "1\n@note.txt\n2\nn\na\n3\n\nv\n3\nt\n1\nn\na\n4\n4\n0\n5\n2\n1\n0\n6\n/verbosity det\n0\n0\n");
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("=== Backlog Assisted Orchestrator ===", text);
         Assert.Contains("--- Backlog Assisted Orchestrator: Reviewing 'note.txt' ---", text);
         Assert.Contains("Outcome verbosity set to Detailed (<=95w)", text);
@@ -975,12 +698,10 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_PreviewMenu_CanPromoteToOrchestratorReviewAndUseSimpleCopy()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempWorkspaceRoot);
         Directory.CreateDirectory(dirs.OutputDirectory);
-        var savedMdPath = Path.Combine(dirs.OutputDirectory, "type02-release-check.md");
         File.WriteAllText(
-            savedMdPath,
+            Path.Combine(dirs.OutputDirectory, "type02-release-check.md"),
             """
             # [Jira - schedule (Type02)] Release Check
 
@@ -992,30 +713,15 @@ public sealed class CliMenuRunnerTests : IDisposable
             * Sign off release notes
             """);
 
-        var clipboard = new FakeClipboardService();
-        var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
-
-        // 3 (Preview) -> Enter (#1) -> 4 (Simple Copy) -> e (Promote to Orchestrator Review) -> v -> 1 (Minimalistic) -> 4 (Step 5/5) -> 3 (Copy Simple Text & Save) -> 0 (Exit)
-        using var input = new StringReader(
-            "3\n\n4\ne\nv\n1\n4\n3\n0\n");
-        using var output = new StringWriter();
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        var (exitCode, text, _, clipboard, _) = RunMenu("3\n\n4\ne\nv\n1\n4\n3\n0\n");
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("=== Preview Workspace & Outcomes ===", text);
         Assert.Contains("[4/5 Review Decision]", text);
         Assert.Contains("[5/5 Process Completion]", text);
         Assert.Equal(2, clipboard.CopiedPayloads.Count);
         Assert.StartsWith("Release Check\n---\n", clipboard.CopiedPayloads[0]);
         Assert.StartsWith("Release Check\n---\n", clipboard.CopiedPayloads[1]);
-        // Second Simple copy after switching verbosity to Minimalistic should be strictly shorter or equal word count.
         Assert.True(clipboard.CopiedPayloads[1].Length <= clipboard.CopiedPayloads[0].Length);
     }
 
@@ -1180,38 +886,24 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_GeneralPreview_ListsAndPreviewsActiveSessionMarkdownJsonAndInputNotes()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        var dirs = new WorkspacePathService(environmentReader: _ => null).Resolve(_tempWorkspaceRoot);
         Directory.CreateDirectory(dirs.InputDirectory);
         Directory.CreateDirectory(dirs.OutputDirectory);
         File.WriteAllText(Path.Combine(dirs.InputDirectory, "raw-discovery.txt"), "Raw requirement note: Support SSO login.");
         File.WriteAllText(Path.Combine(dirs.OutputDirectory, "sample-outcome.md"), "# [Jira - schedule (Type02)] Sample Outcome\n\n## Description\n**Objective:** Verify preview.");
         File.WriteAllText(Path.Combine(dirs.OutputDirectory, "sample-outcome.json"), "{\"title\":\"Sample Outcome\",\"type\":\"Type02\"}");
 
-        var clipboard = new FakeClipboardService();
-        var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
-
         // /draft inline creates in-memory active session draft without writing to disk
         // -> 3 (Preview) -> fuzzy 'raw-discovery' (shows raw note) -> 2 (Copy Raw Note) -> b (Back to Main highlighting [3] Preview)
         // -> 3 (Preview) -> fuzzy 'json' (shows JSON export) -> 1 (Copy JSON) -> 0 (Back to Preview List) -> 0 (Back to Main)
         // -> 0 (Exit)
-        using var input = new StringReader(
+        var (exitCode, text, _, clipboard, _) = RunMenu(
             "/draft \"In Memory Session Draft\" -t 02 --preview\n" +
             "3\nraw-discovery\n2\nb\n" +
             "3\njson\n1\n0\n0\n" +
             "0\n");
-        using var output = new StringWriter();
-
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("=== Preview Workspace & Outcomes ===", text);
         Assert.Contains("Active: In Memory Session Draft [session]", text);
         Assert.Contains("sample-outcome.md [md]", text);
@@ -1228,9 +920,7 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_ReplSlashLogLevelAndSettingsSubmenu_ReconfiguresLiveStderrLoggerAndPersistsSettings()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
         var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
         using var stderr = new StringWriter();
         using var loggerFactory = new StderrLoggerFactory(
             stderr,
@@ -1238,29 +928,12 @@ public sealed class CliMenuRunnerTests : IDisposable
             outputFormat: LogOutputFormat.Text,
             enableColor: false);
 
-        var runner = CreateMenuRunner(
-            workspaceService,
-            settingsService,
-            loggerFactory: loggerFactory,
-            environmentReader: _ => null);
-
-        // 1) /log-level debug -> updates live factory & persists
-        // 2) /log-format json -> switches to NDJSON & persists
-        // 3) /log-level invalid-level -> warns cleanly
-        // 4) /verbose off -> turns off verbose debug override
-        // 5) 4 (Settings) -> 8 (Select Log Level) -> 1 (Trace) -> 0 (Back to Main)
-        // 6) /status -> displays Trace & json
-        // 7) 0 (Exit)
-        using var input = new StringReader("/log-level debug\n/log-format json\n/log-level bogus\n/verbose off\n4\n8\n1\n0\n/status\n0\n");
-        using var output = new StringWriter();
-
-        var exitCode = runner.Run(
-            new WorkflowOptions(dirs.InputDirectory, _promptFilePath, WorkspaceRoot: _tempWorkspaceRoot, GeminiLive: false),
-            input,
-            output);
+        var (exitCode, text, dirs, _, _) = RunMenu(
+            "/log-level debug\n/log-format json\n/log-level bogus\n/verbose off\n4\n8\n1\n0\n/status\n0\n",
+            settingsService: settingsService,
+            loggerFactory: loggerFactory);
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("Log Level is now Debug (text -> stderr).", text);
         Assert.Contains("Log Format is now json (stderr).", text);
         Assert.Contains("Unknown log level 'bogus'", text);
@@ -1283,9 +956,6 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_ReplSlashCommands_WithOpenAiGateway_ExecutesModelsDraftAndStatusSafely()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
         var secretKey = "sk-menu-secret-5566";
         var env = new Dictionary<string, string?>
         {
@@ -1308,29 +978,19 @@ public sealed class CliMenuRunnerTests : IDisposable
                 """);
         });
 
-        var runner = CreateMenuRunner(
-            workspaceService,
-            settingsService,
-            openAiGatewayClient: new OpenAiGatewayClient(new HttpClient(openAiHandler)),
-            environmentReader: key => env.TryGetValue(key, out var val) ? val : null);
-
-        using var input = new StringReader(
+        var (exitCode, text, _, _, _) = RunMenu(
             "/provider openai\n" +
             "/config --gateway-url https://proxy.internal/v1 --wire-api responses\n" +
             "/providers\n0\n" +
             "/models\n" +
             "/draft \"Add OpenAI Gateway REPL\" -t 02 --preview\n" +
             "/status\n" +
-            "4\n6\n0\n0\n");
-        using var output = new StringWriter();
-
-        var exitCode = runner.Run(
-            new WorkflowOptions(dirs.InputDirectory, _promptFilePath, WorkspaceRoot: _tempWorkspaceRoot, GeminiLive: true),
-            input,
-            output);
+            "4\n6\n0\n0\n",
+            geminiLive: true,
+            openAiGatewayClient: new OpenAiGatewayClient(new HttpClient(openAiHandler)),
+            environmentReader: key => env.TryGetValue(key, out var val) ? val : null);
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("Active AI Provider set to 'openai'.", text);
         Assert.Contains("=== AI Providers Management ===", text);
         Assert.Contains("Available OpenAI Gateway Models (https://proxy.internal/v1):", text);
@@ -1394,6 +1054,53 @@ public sealed class CliMenuRunnerTests : IDisposable
             environmentReader: effectiveEnvReader,
             apiKeyService: apiKeyService,
             secretRedactor: secretRedactor);
+    }
+
+    private (int ExitCode, string Output, WorkspaceDirectories Dirs, TestClipboardService Clipboard, CliSettingsService Settings) RunMenu(
+        string stdinScript,
+        bool? geminiLive = false,
+        string? apiKey = null,
+        CliSettingsService? settingsService = null,
+        TestClipboardService? clipboard = null,
+        GeminiApiClient? geminiApiClient = null,
+        ICopilotSdkGateway? copilotGateway = null,
+        OpenAiGatewayClient? openAiGatewayClient = null,
+        Func<string, string?>? environmentReader = null,
+        StderrLoggerFactory? loggerFactory = null,
+        GeminiSecretProvider? secretProvider = null,
+        ApiKeyManagementService? apiKeyService = null,
+        SecretRedactor? secretRedactor = null)
+    {
+        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        var effectiveSettings = settingsService ?? new CliSettingsService();
+        var effectiveClipboard = clipboard ?? new TestClipboardService();
+        var runner = CreateMenuRunner(
+            workspaceService,
+            effectiveSettings,
+            geminiApiClient,
+            effectiveClipboard,
+            copilotGateway,
+            loggerFactory,
+            environmentReader,
+            openAiGatewayClient,
+            secretProvider: secretProvider,
+            apiKeyService: apiKeyService,
+            secretRedactor: secretRedactor);
+
+        using var input = new StringReader(stdinScript);
+        using var output = new StringWriter();
+        var exitCode = runner.Run(
+            new WorkflowOptions(
+                InputFilePath: dirs.InputDirectory,
+                PromptFilePath: _promptFilePath,
+                ApiKey: apiKey,
+                WorkspaceRoot: _tempWorkspaceRoot,
+                GeminiLive: geminiLive),
+            input,
+            output);
+
+        return (exitCode, output.ToString(), dirs, effectiveClipboard, effectiveSettings);
     }
 
     [Fact]
@@ -1550,17 +1257,12 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_InteractiveTtyKeyManager_MasksKeystrokesWithAsterisksWithoutEchoingPlaintext()
     {
-        var workspaceService = new WorkspacePathService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        Directory.CreateDirectory(dirs.InputDirectory);
-        Directory.CreateDirectory(dirs.OutputDirectory);
         var envStore = new SessionEnvironmentStore(externalReader: _ => null);
         var apiKeyService = new ApiKeyManagementService(envStore);
 
         // Simulate interactive TTY keystrokes for entering 'AIzaTtySecret99888' with a mistyped char fixed via Backspace
         var keystrokes = new Queue<ConsoleKeyInfo>();
-        const string typedPrefix = "AIzaTtySecret998X";
-        foreach (var ch in typedPrefix)
+        foreach (var ch in "AIzaTtySecret998X")
         {
             keystrokes.Enqueue(new ConsoleKeyInfo(ch, ConsoleKey.A, false, false, false));
         }
@@ -1576,22 +1278,14 @@ public sealed class CliMenuRunnerTests : IDisposable
             keyReader: () => keystrokes.Dequeue(),
             isInteractive: () => true);
 
-        var runner = CreateMenuRunner(
-            workspaceService,
+        var (exitCode, text, _, _, _) = RunMenu(
+            "/keys\n1\nn\n1\n0\n0\n",
+            geminiLive: null,
             environmentReader: envStore.Read,
             secretProvider: ttySecretProvider,
             apiKeyService: apiKeyService);
 
-        using var input = new StringReader("/keys\n1\nn\n1\n0\n0\n");
-        using var output = new StringWriter();
-
-        var exitCode = runner.Run(
-            new WorkflowOptions(dirs.InputDirectory, _promptFilePath, WorkspaceRoot: _tempWorkspaceRoot),
-            input,
-            output);
-
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Equal("AIzaTtySecret99888", envStore.Read(GeminiSecretProvider.PrimaryEnvVar));
         Assert.Contains("****9888", text);
         Assert.Contains("*****************\b \b**", text);
@@ -1601,12 +1295,7 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_SlashKeysAndAzureClaudeModels_DiscoverLiveModelsWhenConfiguredAndFallbackAfterClear()
     {
-        var workspaceService = new WorkspacePathService();
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        Directory.CreateDirectory(dirs.InputDirectory);
-        Directory.CreateDirectory(dirs.OutputDirectory);
         var envStore = new SessionEnvironmentStore(externalReader: _ => null);
-
         const string claudeSecret = "sk-ant-ReplClaudeSecret1234";
         const string azureSecret = "AzureReplSecretKey99887766";
 
@@ -1633,14 +1322,7 @@ public sealed class CliMenuRunnerTests : IDisposable
             environmentReader: envStore.Read,
             environmentWriter: envStore.WriteProcess);
 
-        var runner = CreateMenuRunner(
-            workspaceService,
-            environmentReader: envStore.Read,
-            openAiGatewayClient: openAiClient,
-            secretProvider: secretProvider,
-            apiKeyService: apiKeyService);
-
-        using var input = new StringReader(
+        var (exitCode, text, _, _, _) = RunMenu(
             $"/keys set claude {claudeSecret} --verify\n" +
             "/provider claude\n" +
             "/models\n" +
@@ -1650,17 +1332,14 @@ public sealed class CliMenuRunnerTests : IDisposable
             $"/keys set azure {azureSecret} --verify\n" +
             "/provider azure\n" +
             "/models\n" +
-            "4\n6\n0\n" +
-            "0\n");
-        using var output = new StringWriter();
-
-        var exitCode = runner.Run(
-            new WorkflowOptions(dirs.InputDirectory, _promptFilePath, WorkspaceRoot: _tempWorkspaceRoot, GeminiLive: true),
-            input,
-            output);
+            "4\n6\n0\n0\n",
+            geminiLive: true,
+            environmentReader: envStore.Read,
+            openAiGatewayClient: openAiClient,
+            secretProvider: secretProvider,
+            apiKeyService: apiKeyService);
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("Available Anthropic Claude Models:", text);
         Assert.Contains("claude-sonnet-4-5-20250929", text);
         Assert.Contains("ANTHROPIC_API_KEY not configured", text);
@@ -1675,42 +1354,29 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_ModelsSlashCommandWithGemini_OfflineAndMissingKey_ShowsRecommendationsWithoutPrompting()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        Directory.CreateDirectory(dirs.InputDirectory);
-        Directory.CreateDirectory(dirs.OutputDirectory);
-
         var envStore = new SessionEnvironmentStore(externalReader: _ => null);
         var secretProvider = new GeminiSecretProvider(
             environmentReader: envStore.Read,
             environmentWriter: envStore.WriteProcess);
-        var runner = CreateMenuRunner(
-            workspaceService,
+
+        var (offlineExit, offlineText, _, _, _) = RunMenu(
+            "/models\n0\n",
+            geminiLive: false,
             environmentReader: envStore.Read,
             secretProvider: secretProvider);
 
-        using var offlineInput = new StringReader("/models\n0\n");
-        using var offlineOutput = new StringWriter();
-        var offlineExit = runner.Run(
-            new WorkflowOptions(dirs.InputDirectory, _promptFilePath, WorkspaceRoot: _tempWorkspaceRoot, GeminiLive: false),
-            offlineInput,
-            offlineOutput);
-
         Assert.Equal(0, offlineExit);
-        var offlineText = offlineOutput.ToString();
         Assert.Contains("Offline mode (--offline) active; showing curated Google Gemini recommendations.", offlineText);
         Assert.Contains("Recommended Models (gemini):", offlineText);
         Assert.DoesNotContain("Enter your Gemini API key to proceed", offlineText);
 
-        using var liveMissingInput = new StringReader("/models\n0\n");
-        using var liveMissingOutput = new StringWriter();
-        var liveMissingExit = runner.Run(
-            new WorkflowOptions(dirs.InputDirectory, _promptFilePath, WorkspaceRoot: _tempWorkspaceRoot, GeminiLive: true),
-            liveMissingInput,
-            liveMissingOutput);
+        var (liveMissingExit, liveMissingText, _, _, _) = RunMenu(
+            "/models\n0\n",
+            geminiLive: true,
+            environmentReader: envStore.Read,
+            secretProvider: secretProvider);
 
         Assert.Equal(0, liveMissingExit);
-        var liveMissingText = liveMissingOutput.ToString();
         Assert.Contains("GEMINI_API_KEY not configured; showing curated Google Gemini recommendations.", liveMissingText);
         Assert.Contains("Recommended Models (gemini):", liveMissingText);
         Assert.DoesNotContain("Enter your Gemini API key to proceed", liveMissingText);
@@ -1719,39 +1385,13 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_ReviewDecision_SimplifiedMainMenuAndMoreOptionsFlow_CopiesOutcomeFieldAndSavesCleanly()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
-        var clipboard = new FakeClipboardService();
-        var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
-
         // [1] Orchestrator -> [1] Draft -> [2] Type02 -> goal -> skip details
-        // -> [1] Copy full outcome (advances focus to [4] Next: Step 5/5)
-        // -> Enter (transitions via highlighted [4] to [5/5 Process Completion]) -> [0] Back to [4/5]
-        // -> [2] Select & Copy field -> title -> [0] back to Review Decision
-        // -> [3] More options -> [0] back to Review Decision -> [3] More options -> [N] Step 5/5 -> [1] Accept, Save & Finish -> [0] -> [0] Exit
-        using var input = new StringReader(
-            "1\n1\n" +
-            "2\n" +
-            "Streamline Post Outcome UX\n" +
-            "\n" +
-            "1\n" +
-            "\n" +
-            "0\n" +
-            "2\ntitle\n0\n" +
-            "3\n0\n" +
-            "3\nn\n1\n" +
-            "0\n0\n");
-        using var output = new StringWriter();
-        var options = new WorkflowOptions(
-            InputFilePath: dirs.InputDirectory,
-            PromptFilePath: _promptFilePath,
-            WorkspaceRoot: _tempWorkspaceRoot,
-            GeminiLive: false);
-
-        var exitCode = menu.Run(options, input, output);
+        // -> [1] Copy full outcome -> Enter (Step 5/5) -> [0] Back -> [2] Select & Copy field -> title -> [0]
+        // -> [3] More options -> [0] -> [3] More options -> [N] Step 5/5 -> [1] Accept, Save & Finish -> [0] -> [0] Exit
+        var (exitCode, text, dirs, clipboard, _) = RunMenu(
+            "1\n1\n2\nStreamline Post Outcome UX\n\n1\n\n0\n2\ntitle\n0\n3\n0\n3\nn\n1\n0\n0\n");
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("Outcome (schedule (Type02))", text);
         Assert.DoesNotContain("Smart Backlog Assistant — Markdown Outcome", text);
         Assert.DoesNotContain("[Preview / Dry Run]", text);
@@ -1777,8 +1417,7 @@ public sealed class CliMenuRunnerTests : IDisposable
     [Fact]
     public void Run_PreviewMenuWithPairedJsonTicket_DisplaysPairedBadgesAndCopiesStructuredJiraFieldsFromJson()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        var dirs = new WorkspacePathService(environmentReader: _ => null).Resolve(_tempWorkspaceRoot);
         Directory.CreateDirectory(dirs.OutputDirectory);
 
         var ticket = new JiraBacklogTicket(
@@ -1805,23 +1444,10 @@ public sealed class CliMenuRunnerTests : IDisposable
             Path.Combine(dirs.OutputDirectory, "2026-12-08_1000-rotate-oauth-keys-goal.json"),
             System.Text.Json.JsonSerializer.Serialize(ticket, AiUserStoryWorkItemFlow.TicketJsonOptions));
 
-        var clipboard = new FakeClipboardService();
-        var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
-
         // 3 (Preview) -> 2 (select .json item) -> 2 (Copy Individual Jira Fields) -> title -> 0 (Done/Back) -> 0 (Back to Main) -> 0 (Exit)
-        using var input = new StringReader("3\n2\n2\ntitle\n0\n0\n0\n");
-        using var output = new StringWriter();
-        var exitCode = menu.Run(
-            new WorkflowOptions(
-                InputFilePath: dirs.InputDirectory,
-                PromptFilePath: _promptFilePath,
-                WorkspaceRoot: _tempWorkspaceRoot,
-                GeminiLive: false),
-            input,
-            output);
+        var (exitCode, text, _, clipboard, _) = RunMenu("3\n2\n2\ntitle\n0\n0\n0\n");
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("paired [.md + .json]", text);
         Assert.Contains("Copy Individual Jira Fields", text);
         Assert.Contains("Rotate OAuth Signing Keys", clipboard.CopiedPayloads);
@@ -1850,17 +1476,6 @@ public sealed class CliMenuRunnerTests : IDisposable
             throw new NotSupportedException("Generation not used in menu tests.");
     }
 
-    private sealed class FakeClipboardService : IClipboardService
-    {
-        public List<string> CopiedPayloads { get; } = [];
-
-        public ClipboardCopyResult CopyText(string text)
-        {
-            CopiedPayloads.Add(text);
-            return new ClipboardCopyResult(true, "fake-clipboard", "Copied via fake-clipboard.");
-        }
-    }
-
     public void Dispose()
     {
         if (Directory.Exists(_tempWorkspaceRoot))
@@ -1869,15 +1484,5 @@ public sealed class CliMenuRunnerTests : IDisposable
         }
     }
 
-    private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
-    {
-        Content = new StringContent(json, Encoding.UTF8, "application/json")
-    };
-
-    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responseFactory)
-        : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(responseFactory(request));
-    }
+    private static HttpResponseMessage JsonResponse(string json) => TestHttp.Json(json);
 }

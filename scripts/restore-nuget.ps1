@@ -316,12 +316,22 @@ try {
     Write-ColorLine "  dotnet          : $dotnetBin ($dotnetVersion)" "Green"
     Write-Host "  solution        : $solutionPath"
     Write-Host "  configfile      : $configFile"
-    Write-ColorLine ("  locked-mode     : {0}" -f $(if ($effectiveLockedMode) { $effectiveLockedMode } else { "$IconWarn $effectiveLockedMode" })) $(if ($effectiveLockedMode) { "Green" } else { "Yellow" })
-    Write-Host "  http-retry      : $($env:NUGET_ENABLE_ENHANCED_HTTP_RETRY) (maxTries=$($env:NUGET_ENHANCED_MAX_NETWORK_TRY_COUNT), delayMs=$($env:NUGET_ENHANCED_NETWORK_RETRY_DELAY_MILLISECONDS), retry429=$($env:NUGET_RETRY_HTTP_429))"
-    Write-ColorLine ("  proxy-feed      : $(if ($effectiveProxyUrl) { $effectiveProxyUrl } else { '(none)' })$(if ($effectiveProxyOnly) { ' (proxy-only=true)' } else { '' })") $(if ($effectiveProxyUrl) { "Cyan" } else { "DarkGray" })
-    Write-ColorLine ("  auth-token      : $(if ([string]::IsNullOrWhiteSpace($authToken)) { "$IconWarn " } else { "" })$(Mask-Secret $authToken) (source=$authSource, user=$authUser)") $(if ([string]::IsNullOrWhiteSpace($authToken)) { "Yellow" } else { "Green" })
-    Write-ColorLine ("  fallback-feed   : $(if ($effectiveFallbackDir) { $effectiveFallbackDir } else { '(none)' })") $(if ($effectiveFallbackDir) { "Cyan" } else { "DarkGray" })
-    Write-ColorLine ("  fallback-cache  : $(if ($effectiveFallbackPackages) { $effectiveFallbackPackages } else { '(none)' })") $(if ($effectiveFallbackPackages) { "Cyan" } else { "DarkGray" })
+    $lockedDisplay = if ($effectiveLockedMode) { [string]$effectiveLockedMode } else { "$IconWarn $effectiveLockedMode" }
+    $lockedColor = if ($effectiveLockedMode) { "Green" } else { "Yellow" }
+    $proxyDisplay = if ($effectiveProxyUrl) { $effectiveProxyUrl } else { "(none)" }
+    if ($effectiveProxyOnly) { $proxyDisplay = "$proxyDisplay (proxy-only=true)" }
+    $proxyColor = if ($effectiveProxyUrl) { "Cyan" } else { "DarkGray" }
+    $authPrefix = if ([string]::IsNullOrWhiteSpace($authToken)) { "$IconWarn " } else { "" }
+    $authColor = if ([string]::IsNullOrWhiteSpace($authToken)) { "Yellow" } else { "Green" }
+    $fallbackFeedDisplay = if ($effectiveFallbackDir) { $effectiveFallbackDir } else { "(none)" }
+    $fallbackCacheDisplay = if ($effectiveFallbackPackages) { $effectiveFallbackPackages } else { "(none)" }
+
+    Write-ColorLine ("  locked-mode     : {0}" -f $lockedDisplay) $lockedColor
+    Write-Host ("  http-retry      : {0} (maxTries={1}, delayMs={2}, retry429={3})" -f $env:NUGET_ENABLE_ENHANCED_HTTP_RETRY, $env:NUGET_ENHANCED_MAX_NETWORK_TRY_COUNT, $env:NUGET_ENHANCED_NETWORK_RETRY_DELAY_MILLISECONDS, $env:NUGET_RETRY_HTTP_429)
+    Write-ColorLine ("  proxy-feed      : {0}" -f $proxyDisplay) $proxyColor
+    Write-ColorLine ("  auth-token      : {0}{1} (source={2}, user={3})" -f $authPrefix, (Mask-Secret $authToken), $authSource, $authUser) $authColor
+    Write-ColorLine ("  fallback-feed   : {0}" -f $fallbackFeedDisplay) $(if ($effectiveFallbackDir) { "Cyan" } else { "DarkGray" })
+    Write-ColorLine ("  fallback-cache  : {0}" -f $fallbackCacheDisplay) $(if ($effectiveFallbackPackages) { "Cyan" } else { "DarkGray" })
 
     if ($DryRun) {
         Write-StatusLine ("{0} [dry-run]" -f $IconWarn) "Yellow" "Restore command: $dotnetBin $($restoreArgs -join ' ')"

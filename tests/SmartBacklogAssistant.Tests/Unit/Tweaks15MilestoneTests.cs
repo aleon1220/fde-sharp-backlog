@@ -25,17 +25,8 @@ public sealed class Tweaks15MilestoneTests
         public override DateTimeOffset GetUtcNow() => fixedLocalTime.ToUniversalTime();
     }
 
-    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(handler(request));
-    }
-
     private static HttpResponseMessage JsonResponse(string json, HttpStatusCode status = HttpStatusCode.OK) =>
-        new(status)
-        {
-            Content = new StringContent(json, Encoding.UTF8, new MediaTypeHeaderValue("application/json"))
-        };
+        TestHttp.Json(json, status);
 
     // --- Issue #71: First-Class xAI Grok Provider ---
 
