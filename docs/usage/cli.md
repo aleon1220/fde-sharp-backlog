@@ -75,7 +75,8 @@ TITLE="$(backlog preview latest --copy title 2>/dev/null)"
 ## 4. Workspace Configuration (`config`)
 
 * **Persisted Settings (`settings.json`):** Configure default JSON export, optional `jira-backlog-item.md` latest pointer (`--latest-pointer`), custom `./in` and `./out` directories, CLI theme (`agy`, `uv`, `kubectl`), active provider, verbosity (`min`, `bal`, `det`), and log level.
-* **Pretty-Print Inspection (`--show`):** Run `backlog config --show` (or `/config --show` in the REPL) to print both the workspace configuration summary table and pretty-printed `settings.json` (showing effective defaults when the file has not yet been written).
+* **Pretty-Print Inspection (`--show`):** Run `backlog config --show` (or `/config --show` in the REPL, or `[7] View settings.json` in Workspace & Settings) to print both the workspace configuration summary table and pretty-printed `settings.json` (showing effective defaults when the file has not yet been written).
+* **Colorized JSON View:** `settings.json` and every JSON preview (`[3] Preview`, `/preview --json`, `backlog preview --json`) render inside a framed section with a status/path line and syntax colors (keys follow the theme accent, strings/`true` green, `false` yellow, numbers magenta, `null` and punctuation gray). Redirected or `TERM=dumb` output stays plain, indented JSON with no ANSI codes.
 
 ```bash
 # Persist workspace settings in $SBA_WORKSPACE_ROOT/smart-backlog-assistant/settings.json

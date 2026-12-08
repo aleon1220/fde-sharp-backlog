@@ -1078,7 +1078,8 @@ public sealed class CliSubcommandTests : IDisposable
         var (jsonExit, jsonOut, jsonErr) = RunCli(["-w", _tempRoot, "preview", "--json", "latest", "--copy", "json"], clipboard: clipboard);
         Assert.Equal(0, jsonExit);
         Assert.Empty(jsonErr);
-        Assert.Contains("Saved JSON Outcome", jsonOut);
+        Assert.Contains("=== Saved JSON Outcome — ", jsonOut);
+        Assert.Contains("  \"Title\": \"Audit Zero Trust Token Store\"", jsonOut);
         Assert.Contains("Audit Zero Trust Token Store", clipboard.CopiedTexts[0]);
 
         Assert.Equal(0, RunCli(["-w", _tempRoot, "preview", Path.GetFileName(slugJsonPath), "--copy", "title"], clipboard: clipboard).ExitCode);

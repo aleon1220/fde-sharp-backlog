@@ -633,9 +633,11 @@ public static class Program
         var color = new ConsoleColorWriter(output, theme: theme);
         if (isJsonOutcome)
         {
-            color.WriteMuted($"  Reading JSON: {resolvedPath}");
-            color.WriteHeader($"Saved JSON Outcome — {Path.GetFileName(resolvedPath)}");
-            output.WriteLine(content.TrimEnd());
+            color.WriteEmphasizedSection(
+                $"=== Saved JSON Outcome — {Path.GetFileName(resolvedPath)} ===",
+                () => color.WriteMuted($"  Reading JSON: {resolvedPath}"));
+            color.WritePrettyJson(content);
+            color.WriteHorizontalRule();
         }
         else
         {

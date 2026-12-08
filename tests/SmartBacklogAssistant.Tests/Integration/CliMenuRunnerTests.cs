@@ -116,7 +116,8 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("queued.txt (6 bytes)", consoleText);
         Assert.Contains("GEMINI_API_KEY:", consoleText);
         Assert.Contains("AI Model Enabled", consoleText);
-        Assert.Contains("Settings JSON (", consoleText);
+        Assert.Contains("=== Settings JSON (", consoleText);
+        Assert.Contains("persisted on disk", consoleText);
         Assert.Contains("\"jsonFileOut\": true", consoleText);
     }
 
@@ -911,6 +912,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("raw-discovery.txt [input]", text);
         Assert.Contains("=== Preview (INPUT): raw-discovery.txt ===", text);
         Assert.Contains("=== Preview (JSON): sample-outcome.json ===", text);
+        Assert.Contains("  \"title\": \"Sample Outcome\",", text);
         Assert.Contains("❯ [3] Preview", text);
         Assert.Equal(2, clipboard.CopiedPayloads.Count);
         Assert.Contains("Support SSO login", clipboard.CopiedPayloads[0]);

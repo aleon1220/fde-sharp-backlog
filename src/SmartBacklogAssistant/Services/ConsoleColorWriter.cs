@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using SmartBacklogAssistant.Domain;
 
 namespace SmartBacklogAssistant.Services;
@@ -699,6 +700,129 @@ public sealed class ConsoleColorWriter
             },
             width,
             preferUnicode);
+    }
+
+    private static readonly JsonSerializerOptions PrettyJsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    /// <summary>
+    /// Re-indents JSON text for human review. Invalid JSON is returned unchanged (trimmed)
+    /// so previews never fail just because a file is malformed.
+    /// </summary>
+    public static string FormatPrettyJson(string jsonText)
+    {
+        if (string.IsNullOrWhiteSpace(jsonText))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(jsonText);
+            return JsonSerializer.Serialize(document.RootElement, PrettyJsonOptions);
+        }
+        catch (JsonException)
+        {
+            return jsonText.TrimEnd();
+        }
+    }
+
+    /// <summary>
+    /// Splits formatted JSON into colored segments. Concatenating every segment's text
+    /// reproduces the input exactly, so redirected output stays byte-identical.
+    /// </summary>
+    internal static IReadOnlyList<(string Text, ConsoleColor? Color)> TokenizeJsonForColor(
+        string formattedJson,
+        ConsoleColor keyColor)
+    {
+        var tokens = new List<(string Text, ConsoleColor? Color)>();
+        var text = formattedJson ?? string.Empty;
+        var index = 0;
+        while (index < text.Length)
+        {
+            var current = text[index];
+            var start = index;
+            if (char.IsWhiteSpace(current))
+            {
+                while (index < text.Length && char.IsWhiteSpace(text[index]))
+                {
+                    index++;
+                }
+
+                tokens.Add((text[start..index], null));
+            }
+            else if (current is '{' or '}' or '[' or ']' or ':' or ',')
+            {
+                index++;
+                tokens.Add((text[start..index], ConsoleColor.DarkGray));
+            }
+            else if (current == '"')
+            {
+                index++;
+                while (index < text.Length && text[index] != '"')
+                {
+                    index += text[index] == '\\' ? 2 : 1;
+                }
+
+                index = Math.Min(index + 1, text.Length);
+                var lookahead = index;
+                while (lookahead < text.Length && text[lookahead] is ' ' or '\t')
+                {
+                    lookahead++;
+                }
+
+                var isKey = lookahead < text.Length && text[lookahead] == ':';
+                tokens.Add((text[start..index], isKey ? keyColor : ConsoleColor.Green));
+            }
+            else
+            {
+                while (index < text.Length
+                       && !char.IsWhiteSpace(text[index])
+                       && text[index] is not ('{' or '}' or '[' or ']' or ':' or ',' or '"'))
+                {
+                    index++;
+                }
+
+                var literal = text[start..index];
+                ConsoleColor color = literal switch
+                {
+                    "true" => ConsoleColor.Green,
+                    "false" => ConsoleColor.Yellow,
+                    "null" => ConsoleColor.DarkGray,
+                    _ when char.IsDigit(literal[0]) || literal[0] == '-' => ConsoleColor.Magenta,
+                    _ => ConsoleColor.White
+                };
+                tokens.Add((literal, color));
+            }
+        }
+
+        return tokens;
+    }
+
+    /// <summary>
+    /// Writes indented JSON with syntax colors (keys, strings, booleans, numbers, nulls).
+    /// Degrades to plain formatted JSON when output is redirected or colors are disabled.
+    /// </summary>
+    public void WritePrettyJson(string jsonText)
+    {
+        var formatted = FormatPrettyJson(jsonText);
+        using var _ = BeginBatch();
+        foreach (var (segment, segmentColor) in TokenizeJsonForColor(formatted, GetSubHeaderColor()))
+        {
+            if (segmentColor is { } tokenColor)
+            {
+                WriteColored(segment, tokenColor);
+            }
+            else
+            {
+                Write(segment);
+            }
+        }
+
+        WriteLine();
     }
 
     public void WriteMenuOption(string key, string label, string? description = null)

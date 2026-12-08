@@ -6117,7 +6117,15 @@ public sealed class CliMenuRunner
         color.WriteEmphasizedSection(
             $"=== Preview ({artifact.CategoryBadge.ToUpperInvariant()}): {artifact.DisplayName} ===",
             () => color.WriteMuted($"  Path: {artifact.FullPath} ({detailSuffix})"));
-        color.WriteLine(content);
+        if (artifact.Kind == PreviewArtifactKind.JsonExport)
+        {
+            color.WritePrettyJson(content);
+        }
+        else
+        {
+            color.WriteLine(content);
+        }
+
         color.WriteHorizontalRule();
         color.WriteLine();
 
@@ -6296,7 +6304,7 @@ public sealed class CliMenuRunner
                     color.WriteEmphasizedSection(
                         $"=== Preview (JSON): {Path.GetFileName(outcomePath)} ===",
                         () => color.WriteMuted($"  Path: {outcomePath} ({WorkspacePathService.FormatOutcomePairStatus(outcomePath)})"));
-                    color.WriteLine(jsonContent);
+                    color.WritePrettyJson(jsonContent);
                     color.WriteHorizontalRule();
                     color.WriteMuted("  Tip: Use '/preview --json', '/copy title', or open [3] Preview for interactive copy.");
                     return;
@@ -6327,7 +6335,16 @@ public sealed class CliMenuRunner
                             color.WriteEmphasizedSection(
                                 $"=== Preview ({match.CategoryBadge.ToUpperInvariant()}): {match.DisplayName} ===",
                                 () => color.WriteMuted($"  Path: {match.FullPath}"));
-                            color.WriteLine(File.ReadAllText(match.FullPath));
+                            var matchContent = File.ReadAllText(match.FullPath);
+                            if (match.Kind == PreviewArtifactKind.JsonExport)
+                            {
+                                color.WritePrettyJson(matchContent);
+                            }
+                            else
+                            {
+                                color.WriteLine(matchContent);
+                            }
+
                             color.WriteHorizontalRule();
                             return;
                         }

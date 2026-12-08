@@ -202,7 +202,7 @@ public sealed class CliSettingsServiceTests : IDisposable
             new CliSettings(),
             new ConsoleColorWriter(unsavedOut, enableColor: false));
         var unsavedText = unsavedOut.ToString();
-        Assert.Contains("Settings JSON (", unsavedText);
+        Assert.Contains("=== Settings JSON (", unsavedText);
         Assert.Contains("not written to disk yet", unsavedText);
         Assert.Contains("\"jsonFileOut\": false", unsavedText);
 
@@ -216,6 +216,7 @@ public sealed class CliSettingsServiceTests : IDisposable
             sut.Load(workspace),
             new ConsoleColorWriter(savedOut, enableColor: false));
         var savedText = savedOut.ToString();
+        Assert.Contains("persisted on disk", savedText);
         Assert.Contains("\"jsonFileOut\": true", savedText);
         Assert.Contains("\"theme\": \"kubectl\"", savedText);
         Assert.DoesNotContain("not written to disk yet", savedText);
