@@ -12,5 +12,6 @@
   "logFormat": "text",
   "openAiBaseUrl": null,
   "openAiWireApi": null,
-  "xaiBaseUrl": null
+  "xaiBaseUrl": null,
+  "canonicalLatestPointer": false
 }

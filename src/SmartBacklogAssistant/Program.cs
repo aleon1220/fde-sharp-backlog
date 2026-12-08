@@ -38,7 +38,10 @@ public static class Program
         "--json",
         "--json-out",
         "--json-file-out",
-        "--live"
+        "--live",
+        "--latest-pointer",
+        "--canonical-pointer",
+        "--latest-md"
     };
 
     public static int Main(string[] args) =>
@@ -406,6 +409,7 @@ public static class Program
         var cliTheme = GetArgValue(args, "--theme");
         var strictEgress = HasFlag(args, "--strict-egress");
         var allowSensitive = HasFlag(args, "--allow-sensitive");
+        var canonicalLatestPointer = ParseLatestPointerArg(args);
 
         return new WorkflowOptions(
             InputFilePath: inputPath,
@@ -439,7 +443,8 @@ public static class Program
             OpenAiBaseUrl: openAiBaseUrl,
             OpenAiWireApi: openAiWireApi,
             StrictEgress: strictEgress,
-            AllowSensitive: allowSensitive);
+            AllowSensitive: allowSensitive,
+            CanonicalLatestPointer: canonicalLatestPointer);
     }
 
     public static bool ShouldLaunchMenu(string[] args, WorkflowOptions options)
@@ -546,13 +551,20 @@ public static class Program
         var (_, positionalTarget) = ParseSubcommand(args);
         var explicitTarget = GetArgValue(args, "--input", "-i") ?? positionalTarget;
 
+        var preferJson = HasAnyFlag(args, "--json", "--json-out", "--json-file-out") ||
+            (!string.IsNullOrWhiteSpace(explicitTarget) &&
+             explicitTarget.Trim().TrimStart('@').EndsWith(".json", StringComparison.OrdinalIgnoreCase));
+
         string resolvedPath;
         if (selectInteractive && string.IsNullOrWhiteSpace(explicitTarget))
         {
-            var savedFiles = CliMenuRunner.GetSavedMarkdownFiles(outputDir);
+            var savedFiles = preferJson
+                ? CliMenuRunner.GetSavedJsonFiles(outputDir)
+                : CliMenuRunner.GetSavedOutcomeFiles(outputDir, includeJson: true);
             if (savedFiles.Count == 0)
             {
-                throw new FileNotFoundException($"No saved Markdown outcome files (.md) found in '{outputDir}'.", outputDir);
+                var emptyLabel = preferJson ? "JSON (.json)" : "Markdown/JSON (.md/.json)";
+                throw new FileNotFoundException($"No saved {emptyLabel} outcome files found in '{outputDir}'.", outputDir);
             }
 
             if (savedFiles.Count == 1)
@@ -563,7 +575,11 @@ public static class Program
             {
                 EnsureInteractiveInputAvailable(input);
                 var promptColor = new ConsoleColorWriter(error, theme: theme);
-                var chosenPath = InteractiveSelector.SelectFileInteractive(savedFiles, input, promptColor);
+                var chosenPath = InteractiveSelector.SelectFileInteractive(
+                    savedFiles,
+                    input,
+                    promptColor,
+                    heading: preferJson ? "Select a saved JSON outcome file:" : null);
                 if (chosenPath is null)
                 {
                     promptColor.WriteMuted("  Selection cancelled.");
@@ -575,7 +591,7 @@ public static class Program
         }
         else
         {
-            resolvedPath = CliMenuRunner.ResolveSavedMarkdownTarget(explicitTarget, outputDir);
+            resolvedPath = CliMenuRunner.ResolveSavedOutcomeTarget(explicitTarget, outputDir, preferJson);
         }
 
         if (logger is not null)
@@ -583,18 +599,19 @@ public static class Program
             LogEvents.PreviewingMarkdown(logger, resolvedPath, selectInteractive, copyMode ?? "none");
         }
 
-        var markdown = File.ReadAllText(resolvedPath);
+        var content = File.ReadAllText(resolvedPath);
+        var isJsonOutcome = resolvedPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+        var selectableItems = BuildPreviewSelectableItems(resolvedPath, content, isJsonOutcome);
 
         if (selectInteractive)
         {
             var promptColor = new ConsoleColorWriter(error, theme: theme);
             if (!string.IsNullOrWhiteSpace(copyMode))
             {
-                var items = MarkdownOutcomeRenderer.ExtractSelectableItems([markdown]);
-                var matches = InteractiveSelector.FilterOutputItems(items, copyMode.Trim());
+                var matches = InteractiveSelector.FilterOutputItems(selectableItems, copyMode.Trim());
                 if (matches.Count == 0)
                 {
-                    var validTargets = string.Join(", ", items.Select(i => i.Id));
+                    var validTargets = string.Join(", ", selectableItems.Select(i => i.Id));
                     throw new ArgumentException($"Unsupported --copy target '{copyMode}'. Available targets: {validTargets}.");
                 }
 
@@ -603,12 +620,10 @@ public static class Program
                 return 0;
             }
 
-            return RunInteractiveOutputSelection(
+            return RunInteractiveOutputSelectionForItems(
                 options,
                 ConsoleColorWriter.GetThemeCode(theme),
-                [markdown],
-                null,
-                null,
+                selectableItems,
                 clipboardService,
                 input,
                 output,
@@ -616,18 +631,114 @@ public static class Program
         }
 
         var color = new ConsoleColorWriter(output, theme: theme);
-        color.WriteMuted($"  Reading Markdown: {resolvedPath}");
-        MarkdownOutcomeRenderer.WriteOutcomeTable(
-            color,
-            [markdown],
-            includeAlternatives: options.ShowAlternatives);
+        if (isJsonOutcome)
+        {
+            color.WriteMuted($"  Reading JSON: {resolvedPath}");
+            color.WriteHeader($"Saved JSON Outcome — {Path.GetFileName(resolvedPath)}");
+            output.WriteLine(content.TrimEnd());
+        }
+        else
+        {
+            color.WriteMuted($"  Reading Markdown: {resolvedPath}");
+            MarkdownOutcomeRenderer.WriteOutcomeTable(
+                color,
+                [content],
+                includeAlternatives: options.ShowAlternatives);
+        }
 
         if (!string.IsNullOrWhiteSpace(copyMode))
         {
-            CopyOutcomeWithMode(copyMode, [markdown], null, null, clipboardService, color);
+            var matches = InteractiveSelector.FilterOutputItems(selectableItems, copyMode.Trim());
+            if (matches.Count == 0)
+            {
+                var validTargets = string.Join(", ", selectableItems.Select(i => i.Id));
+                throw new ArgumentException($"Unsupported --copy target '{copyMode}'. Available targets: {validTargets}.");
+            }
+
+            MarkdownOutcomeRenderer.CopySelectableItemToClipboard(clipboardService, matches[0], color);
         }
 
         return 0;
+    }
+
+    private static IReadOnlyList<MarkdownOutcomeRenderer.SelectableOutputItem> BuildPreviewSelectableItems(
+        string resolvedPath,
+        string content,
+        bool isJsonOutcome)
+    {
+        if (isJsonOutcome)
+        {
+            var trimmedJson = content.TrimEnd();
+            var items = new List<MarkdownOutcomeRenderer.SelectableOutputItem>
+            {
+                new(
+                    "1",
+                    "json",
+                    "Full JSON Export (.json)",
+                    "JSON Export",
+                    trimmedJson,
+                    SummarizePreviewSnippet(trimmedJson),
+                    ["json", "raw", "all", "full", "json-raw"])
+            };
+
+            string? linkedMarkdown = null;
+            if (AiUserStoryWorkItemFlow.TryDeserializeTicketJson(trimmedJson, out var ticket) &&
+                !string.IsNullOrWhiteSpace(ticket?.FormattedMarkdown))
+            {
+                linkedMarkdown = ticket.FormattedMarkdown;
+            }
+            else
+            {
+                var pairedMdPath = Path.ChangeExtension(resolvedPath, ".md");
+                if (File.Exists(pairedMdPath))
+                {
+                    linkedMarkdown = File.ReadAllText(pairedMdPath);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(linkedMarkdown))
+            {
+                var mdItems = MarkdownOutcomeRenderer.ExtractSelectableItems([linkedMarkdown]);
+                var nextNumber = 2;
+                foreach (var mdItem in mdItems)
+                {
+                    items.Add(mdItem with { NumberKey = (nextNumber++).ToString() });
+                }
+            }
+
+            return items;
+        }
+
+        var markdownItems = MarkdownOutcomeRenderer.ExtractSelectableItems([content]).ToList();
+        var pairedJsonPath = Path.ChangeExtension(resolvedPath, ".json");
+        if (File.Exists(pairedJsonPath))
+        {
+            var pairedJson = File.ReadAllText(pairedJsonPath).TrimEnd();
+            if (!string.IsNullOrWhiteSpace(pairedJson))
+            {
+                markdownItems.Add(new MarkdownOutcomeRenderer.SelectableOutputItem(
+                    (markdownItems.Count + 1).ToString(),
+                    "json",
+                    "Paired JSON Export (.json)",
+                    "Paired JSON Export",
+                    pairedJson,
+                    SummarizePreviewSnippet(pairedJson),
+                    ["json", "json-export", "json-file"]));
+            }
+        }
+
+        return markdownItems;
+    }
+
+    private static string SummarizePreviewSnippet(string text, int maxLen = 72)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        var singleLine = string.Join(' ', text.Split(['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries));
+        return singleLine.Length <= maxLen ? singleLine : singleLine[..maxLen] + "...";
     }
 
     private static int RunInteractiveOutputSelection(
@@ -641,6 +752,30 @@ public static class Program
         TextWriter output,
         TextWriter error)
     {
+        var items = MarkdownOutcomeRenderer.ExtractSelectableItems(
+            markdownDocuments,
+            supplementalUserStory,
+            supplementalDescription);
+
+        return RunInteractiveOutputSelectionForItems(
+            options,
+            cliTheme,
+            items,
+            clipboardService,
+            input,
+            output,
+            error);
+    }
+
+    private static int RunInteractiveOutputSelectionForItems(
+        WorkflowOptions options,
+        string? cliTheme,
+        IReadOnlyList<MarkdownOutcomeRenderer.SelectableOutputItem> items,
+        IClipboardService clipboardService,
+        TextReader input,
+        TextWriter output,
+        TextWriter error)
+    {
         if (options.NonInteractive)
         {
             throw new InvalidOperationException("Interactive selection ('--select') requires an interactive terminal session.");
@@ -649,11 +784,6 @@ public static class Program
         EnsureInteractiveInputAvailable(input);
 
         var promptColor = new ConsoleColorWriter(error, theme: ConsoleColorWriter.ResolveTheme(cliTheme));
-        var items = MarkdownOutcomeRenderer.ExtractSelectableItems(
-            markdownDocuments,
-            supplementalUserStory,
-            supplementalDescription);
-
         var selected = InteractiveSelector.SelectOutputItemInteractive(items, input, promptColor);
         if (selected is null)
         {
@@ -733,6 +863,12 @@ public static class Program
             if (TryParseStrictConfigBoolFlag(args, "--json", "--json-out", "--json-file-out", "--no-json", "--no-json-out", out var jsonSetting))
             {
                 updated = updated with { JsonFileOut = jsonSetting };
+                changed = true;
+            }
+
+            if (TryParseStrictConfigBoolFlag(args, "--latest-pointer", "--canonical-pointer", "--latest-md", "--no-latest-pointer", "--no-canonical-pointer", out var latestPointerSetting))
+            {
+                updated = updated with { CanonicalLatestPointer = latestPointerSetting };
                 changed = true;
             }
 
@@ -1753,6 +1889,7 @@ public static class Program
                 output.WriteLine("  --dry-run, --preview    Preview extracted Jira items without writing to disk");
                 output.WriteLine("  --json [on|off]         Enable .json + .md dual export for this run");
                 output.WriteLine("  --no-json               Write .md artifacts only for this run");
+                output.WriteLine("  --latest-pointer [on|off] Also update canonical jira-backlog-item.md (.json) pointer in ./out");
                 output.WriteLine("  -i, --input <path>      Explicit input file or directory override");
                 output.WriteLine("  --output-dir <path>     Explicit output directory override");
                 output.WriteLine("  --provider <name>       AI provider: gemini, copilot-sdk, openai, grok, azure, claude, manual");
@@ -1786,6 +1923,7 @@ public static class Program
                 output.WriteLine("  --search, --web            Run live Google Search grounding first (Gemini Live mode)");
                 output.WriteLine("  --preview, --dry-run       Preview generated Jira draft in terminal without writing files");
                 output.WriteLine("  --json [on|off]            Write .json alongside .md output");
+                output.WriteLine("  --latest-pointer [on|off]  Also update canonical jira-backlog-item.md (.json) pointer in ./out");
                 output.WriteLine("  --provider <name>          AI provider: gemini, copilot-sdk, openai, grok, azure, claude, manual");
                 output.WriteLine("  -m, --model <name>         Target model ID override");
                 output.WriteLine("  --gateway-url <url>        OpenAI/xAI-compatible gateway base URL override (env: OPENAI_BASE_URL / XAI_BASE_URL)");
@@ -1807,6 +1945,7 @@ public static class Program
                 output.WriteLine();
                 output.WriteLine("OPTIONS:");
                 output.WriteLine("  --json <on|off>         Enable/disable persistent .json + .md dual export");
+                output.WriteLine("  --latest-pointer <on|off> Maintain canonical jira-backlog-item.md (.json) latest pointer");
                 output.WriteLine("  --in <path|default>     Set custom input directory (./in) or reset to default");
                 output.WriteLine("  --out <path|default>    Set custom output directory (./out) or reset to default");
                 output.WriteLine("  --provider <name>       Set default AI provider (gemini, copilot-sdk, openai, grok, azure, claude, manual)");
@@ -1886,14 +2025,15 @@ public static class Program
                 return;
 
             case "preview":
-                color.WriteHeader("Preview Saved Markdown Outcome");
+                color.WriteHeader("Preview Saved Markdown Outcome (.md / .json)");
                 color.WriteMuted("USAGE: backlog preview [filename | latest] [OPTIONS]");
                 output.WriteLine();
-                output.WriteLine("Reads a saved .md outcome from ./out (or explicit path) and previews it in one colored table.");
+                output.WriteLine("Reads a saved .md or .json outcome from ./out (or explicit path) and previews it.");
                 output.WriteLine();
                 output.WriteLine("OPTIONS:");
-                output.WriteLine("  -s, --select             Interactively fuzzy-select file & field (prompts on stderr, clean value on stdout)");
-                output.WriteLine("  --copy <target>          Copy to clipboard: raw, md, clean, simple, title, story, desc, ac, alt1..alt3");
+                output.WriteLine("  -s, --select             Interactively fuzzy-select saved .md/.json file & field (prompts on stderr, value on stdout)");
+                output.WriteLine("  --json                   Target saved .json artifacts instead of .md by default");
+                output.WriteLine("  --copy <target>          Copy to clipboard: raw, md, json, clean, simple, title, story, desc, ac, alt1..alt3");
                 output.WriteLine("  --output-dir <path>      Override ./out directory to inspect");
                 output.WriteLine("  -w, --workspace <path>   Workspace root override");
                 output.WriteLine("  --log-level <level>      Diagnostic stderr log severity (stdout remains clean)");
@@ -1913,7 +2053,7 @@ public static class Program
         output.WriteLine("SUBCOMMANDS (Astral uv style):");
         output.WriteLine("  process [all | <file>]   Process queued ./in files or a specific file (alias: run)");
         output.WriteLine("  draft \"<Goal or Title>\"  Draft a Type01 User Story and/or Type02 Schedule Item (alias: add)");
-        output.WriteLine("  preview [<file>|latest]  Preview a saved ./out/*.md file in one colored table (alias: view)");
+        output.WriteLine("  preview [<file>|latest]  Preview a saved ./out/*.md or *.json file (alias: view)");
         output.WriteLine("  status                   Show WSL2/Windows paths, queued files, & AI readiness table (alias: doctor)");
         output.WriteLine("  keys [status|set|verify|clear] Manage & validate AI provider API keys securely (masked, never in settings.json)");
         output.WriteLine("  config                   Configure persisted settings (--json, --in, --out, --provider, --gateway-url, --log-level, --theme)");
@@ -2153,6 +2293,7 @@ public static class Program
             BacklogTypeInput = effectiveBacklogType,
             ProviderInput = effectiveProvider,
             JsonFileOut = effectiveJsonOut,
+            CanonicalLatestPointer = options.CanonicalLatestPointer ?? persistedSettings.CanonicalLatestPointer,
             CliTheme = effectiveTheme,
             ModelName = !string.IsNullOrWhiteSpace(options.ModelName)
                 ? options.ModelName
@@ -2273,6 +2414,32 @@ public static class Program
             if (string.Equals(args[i], "--json", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(args[i], "--json-out", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(args[i], "--json-file-out", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 < args.Length && TryParseBooleanToken(args[i + 1], out var parsed))
+                {
+                    return parsed;
+                }
+
+                return true;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool? ParseLatestPointerArg(string[] args)
+    {
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (string.Equals(args[i], "--no-latest-pointer", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(args[i], "--no-canonical-pointer", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (string.Equals(args[i], "--latest-pointer", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(args[i], "--canonical-pointer", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(args[i], "--latest-md", StringComparison.OrdinalIgnoreCase))
             {
                 if (i + 1 < args.Length && TryParseBooleanToken(args[i + 1], out var parsed))
                 {

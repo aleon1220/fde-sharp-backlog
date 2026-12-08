@@ -1527,6 +1527,137 @@ public sealed class CliSubcommandTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Execute_PreviewJsonAndCopyFields_BrowsesJsonArtifactsAndCopiesRawOrStructuredFields()
+    {
+        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var dirs = workspaceService.Resolve(_tempRoot);
+        var clipboard = new RecordingClipboardService();
+
+        using (var draftOut = new StringWriter())
+        using (var draftErr = new StringWriter())
+        {
+            var draftExit = Program.Execute(
+                ["-w", _tempRoot, "-p", _promptFile, "draft", "Audit Zero Trust Token Store", "-t", "01", "--json", "--latest-pointer", "--offline"],
+                new StringReader(string.Empty),
+                draftOut,
+                draftErr,
+                clipboard);
+            Assert.Equal(0, draftExit);
+        }
+
+        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, WorkspacePathService.CanonicalMarkdownFileName)));
+        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, WorkspacePathService.CanonicalJsonFileName)));
+        var slugJsonPath = Assert.Single(
+            Directory.GetFiles(dirs.OutputDirectory, "*.json"),
+            p => !WorkspacePathService.IsCanonicalPointerFile(p));
+
+        // 1. preview --json latest --copy json copies full JSON payload
+        using (var jsonOut = new StringWriter())
+        using (var jsonErr = new StringWriter())
+        {
+            var exit = Program.Execute(
+                ["-w", _tempRoot, "preview", "--json", "latest", "--copy", "json"],
+                new StringReader(string.Empty),
+                jsonOut,
+                jsonErr,
+                clipboard);
+            Assert.Equal(0, exit);
+            Assert.Empty(jsonErr.ToString());
+            Assert.Contains("Saved JSON Outcome", jsonOut.ToString());
+            Assert.Contains("Audit Zero Trust Token Store", clipboard.CopiedTexts[0]);
+        }
+
+        // 2. preview <file.json> --copy title extracts structured Jira Title field from saved JSON
+        using (var titleOut = new StringWriter())
+        using (var titleErr = new StringWriter())
+        {
+            var exit = Program.Execute(
+                ["-w", _tempRoot, "preview", Path.GetFileName(slugJsonPath), "--copy", "title"],
+                new StringReader(string.Empty),
+                titleOut,
+                titleErr,
+                clipboard);
+            Assert.Equal(0, exit);
+            Assert.Equal("Audit Zero Trust Token Store", clipboard.CopiedTexts[1]);
+        }
+
+        // 3. preview latest --copy json from .md outcome copies paired .json artifact
+        using (var pairedOut = new StringWriter())
+        using (var pairedErr = new StringWriter())
+        {
+            var exit = Program.Execute(
+                ["-w", _tempRoot, "preview", "latest", "--copy", "json"],
+                new StringReader(string.Empty),
+                pairedOut,
+                pairedErr,
+                clipboard);
+            Assert.Equal(0, exit);
+            Assert.Contains("\"Title\"", clipboard.CopiedTexts[2]);
+        }
+
+        // 4. preview --select shows paired badge and lets user select .json file and copy full JSON
+        using (var selectOut = new StringWriter())
+        using (var selectErr = new StringWriter())
+        {
+            var exit = Program.Execute(
+                ["-w", _tempRoot, "preview", "--select"],
+                new StringReader($"{Path.GetFileName(slugJsonPath)}\njson\n"),
+                selectOut,
+                selectErr,
+                clipboard);
+            Assert.Equal(0, exit);
+            Assert.Contains("paired [.md + .json]", selectErr.ToString());
+            Assert.Contains("\"Audit Zero Trust Token Store\"", selectOut.ToString());
+        }
+    }
+
+    [Fact]
+    public void Execute_SequentialDraftsWithSameGoalAndConfigLatestPointer_PreserveUniqueSlugsAndUpdatePointer()
+    {
+        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var dirs = workspaceService.Resolve(_tempRoot);
+
+        using (var cfgOut = new StringWriter())
+        using (var cfgErr = new StringWriter())
+        {
+            var cfgExit = Program.Execute(
+                ["-w", _tempRoot, "config", "--latest-pointer", "on", "--json", "on"],
+                new StringReader(string.Empty),
+                cfgOut,
+                cfgErr);
+            Assert.Equal(0, cfgExit);
+            Assert.Contains("Latest Pointer", cfgOut.ToString());
+        }
+
+        for (var i = 1; i <= 2; i++)
+        {
+            using var draftOut = new StringWriter();
+            using var draftErr = new StringWriter();
+            var exit = Program.Execute(
+                ["-w", _tempRoot, "-p", _promptFile, "draft", "Enable MFA Recovery Codes", "-t", "02", "-d", $"Iteration {i} details", "--offline"],
+                new StringReader(string.Empty),
+                draftOut,
+                draftErr);
+            Assert.Equal(0, exit);
+        }
+
+        var slugMds = Directory.GetFiles(dirs.OutputDirectory, "*.md")
+            .Where(p => !WorkspacePathService.IsCanonicalPointerFile(p))
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var slugJsons = Directory.GetFiles(dirs.OutputDirectory, "*.json")
+            .Where(p => !WorkspacePathService.IsCanonicalPointerFile(p))
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        Assert.Equal(2, slugMds.Length);
+        Assert.Equal(2, slugJsons.Length);
+        Assert.NotEqual(slugMds[0], slugMds[1]);
+        Assert.Contains("Iteration 2 details", File.ReadAllText(Path.Combine(dirs.OutputDirectory, WorkspacePathService.CanonicalMarkdownFileName)));
+        Assert.Contains("Iteration 2 details", File.ReadAllText(Path.Combine(dirs.OutputDirectory, WorkspacePathService.CanonicalJsonFileName)));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempRoot))

@@ -226,4 +226,5 @@ public sealed record CliSettings(
     LogOutputFormat? LogFormat = null,
     string? OpenAiBaseUrl = null,
     string? OpenAiWireApi = null,
-    string? XaiBaseUrl = null);
+    string? XaiBaseUrl = null,
+    bool CanonicalLatestPointer = false);

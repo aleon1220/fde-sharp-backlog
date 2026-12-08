@@ -155,7 +155,8 @@ public sealed class CliMenuRunner
             PreferredProvider = resolvedProvider,
             DefaultVerbosity = persistedSettings.DefaultVerbosity,
             LogLevel = persistedSettings.LogLevel,
-            LogFormat = persistedSettings.LogFormat
+            LogFormat = persistedSettings.LogFormat,
+            CanonicalLatestPointer = baseOptions.CanonicalLatestPointer ?? persistedSettings.CanonicalLatestPointer
         };
         var resolvedVerbosity = baseOptions.Verbosity != OutcomeVerbosity.Balanced
             ? baseOptions.Verbosity
@@ -177,6 +178,7 @@ public sealed class CliMenuRunner
         {
             OutputDirectory = effectiveOutputDir,
             JsonFileOut = currentSettings.JsonFileOut,
+            CanonicalLatestPointer = currentSettings.CanonicalLatestPointer,
             CliTheme = ConsoleColorWriter.GetThemeCode(currentSettings.Theme),
             ModelName = currentSettings.ModelName,
             GeminiLive = currentSettings.GeminiLive,
@@ -1376,6 +1378,11 @@ public sealed class CliMenuRunner
                     };
                 }
             }
+            var latestPointerArg = GetInlineFlagValue(args, "--latest-pointer", "--canonical-pointer");
+            if (!string.IsNullOrWhiteSpace(latestPointerArg))
+            {
+                updated = updated with { CanonicalLatestPointer = ParseBooleanToggle(latestPointerArg, updated.CanonicalLatestPointer) };
+            }
         }
 
         currentSettings = updated;
@@ -1391,6 +1398,7 @@ public sealed class CliMenuRunner
         sessionOptions = sessionOptions with
         {
             JsonFileOut = currentSettings.JsonFileOut,
+            CanonicalLatestPointer = currentSettings.CanonicalLatestPointer,
             OutputDirectory = workspace.OutputDirectory,
             CliTheme = ConsoleColorWriter.GetThemeCode(currentSettings.Theme),
             GeminiLive = currentSettings.GeminiLive,
@@ -2340,7 +2348,8 @@ public sealed class CliMenuRunner
                 sessionOptions.OutputDirectory,
                 currentSettings.JsonFileOut,
                 output,
-                sessionOptions.CliTheme);
+                sessionOptions.CliTheme,
+                sessionOptions.CanonicalLatestPointer ?? currentSettings.CanonicalLatestPointer);
             if (savedPaths.Count > 0)
             {
                 _lastMarkdownDocuments = savedPaths.Select(File.ReadAllText).ToArray();
@@ -5913,9 +5922,14 @@ public sealed class CliMenuRunner
             {
                 var artifact = candidates[i];
                 var (badgeFg, badgeBg) = GetPreviewBadgeColors(artifact.Kind, color);
+                var pairStatus = artifact.Kind is PreviewArtifactKind.MarkdownOutcome or PreviewArtifactKind.JsonExport
+                    ? WorkspacePathService.FormatOutcomePairStatus(artifact.FullPath)
+                    : string.Empty;
                 var detail = artifact.Kind == PreviewArtifactKind.ActiveSession
                     ? "in-memory active draft / outcome"
-                    : $"{artifact.SizeBytes:N0} bytes";
+                    : string.IsNullOrWhiteSpace(pairStatus)
+                        ? $"{artifact.SizeBytes:N0} bytes"
+                        : $"{artifact.SizeBytes:N0} bytes · {pairStatus}";
                 options.Add(new HighlightedMenuOption(
                     (i + 1).ToString(),
                     artifact.DisplayName,
@@ -6075,10 +6089,34 @@ public sealed class CliMenuRunner
         MenuState returnState)
     {
         var content = File.ReadAllText(artifact.FullPath);
+        string? linkedMarkdown = null;
+        if (artifact.Kind == PreviewArtifactKind.JsonExport)
+        {
+            if (AiUserStoryWorkItemFlow.TryDeserializeTicketJson(content, out var parsedTicket) &&
+                !string.IsNullOrWhiteSpace(parsedTicket?.FormattedMarkdown))
+            {
+                linkedMarkdown = parsedTicket.FormattedMarkdown;
+            }
+            else
+            {
+                var pairedMdPath = Path.ChangeExtension(artifact.FullPath, ".md");
+                if (File.Exists(pairedMdPath))
+                {
+                    linkedMarkdown = File.ReadAllText(pairedMdPath);
+                }
+            }
+        }
+
         color.WriteLine();
+        var pairStatus = artifact.Kind == PreviewArtifactKind.JsonExport
+            ? WorkspacePathService.FormatOutcomePairStatus(artifact.FullPath)
+            : string.Empty;
+        var detailSuffix = string.IsNullOrWhiteSpace(pairStatus)
+            ? $"{artifact.SizeBytes:N0} bytes"
+            : $"{artifact.SizeBytes:N0} bytes · {pairStatus}";
         color.WriteEmphasizedSection(
             $"=== Preview ({artifact.CategoryBadge.ToUpperInvariant()}): {artifact.DisplayName} ===",
-            () => color.WriteMuted($"  Path: {artifact.FullPath} ({artifact.SizeBytes:N0} bytes)"));
+            () => color.WriteMuted($"  Path: {artifact.FullPath} ({detailSuffix})"));
         color.WriteLine(content);
         color.WriteHorizontalRule();
         color.WriteLine();
@@ -6092,6 +6130,10 @@ public sealed class CliMenuRunner
         else
         {
             options.Add(new("1", $"Copy {artifact.CategoryBadge.ToUpperInvariant()} Content to Clipboard"));
+            if (!string.IsNullOrWhiteSpace(linkedMarkdown))
+            {
+                options.Add(new("2", "Copy Individual Jira Fields (Title / Story / Description / AC)", "fields", ConsoleColor.Black, ConsoleColor.Cyan, "Copy structured fields or Markdown from paired ticket"));
+            }
         }
 
         options.Add(new("0", "Back to Preview List"));
@@ -6138,8 +6180,24 @@ public sealed class CliMenuRunner
                 returnState: MenuState.PreviewOutcome);
         }
 
+        if (artifact.Kind == PreviewArtifactKind.JsonExport &&
+            !string.IsNullOrWhiteSpace(linkedMarkdown) &&
+            normalized is "2" or "f" or "field" or "fields")
+        {
+            _lastMarkdownDocuments = [linkedMarkdown];
+            _lastSupplementalUserStory = null;
+            _lastSupplementalDescription = null;
+            var fieldCopyState = PromptCopyFormatLoop(
+                input,
+                color,
+                returnState: MenuState.PreviewOutcome,
+                allowWizardPromotion: false,
+                headerTitle: $"Copy Jira Fields from '{artifact.DisplayName}':");
+            return fieldCopyState == MenuState.Exit ? MenuState.Exit : MenuState.PreviewOutcome;
+        }
+
         if ((artifact.Kind == PreviewArtifactKind.InputNote && normalized is "2" or "c" or "copy") ||
-            (artifact.Kind == PreviewArtifactKind.JsonExport && normalized is "1" or "c" or "copy"))
+            (artifact.Kind == PreviewArtifactKind.JsonExport && normalized is "1" or "c" or "copy" or "json"))
         {
             var copyResult = _clipboardService.CopyText(content);
             if (copyResult.Succeeded)
@@ -6201,9 +6259,10 @@ public sealed class CliMenuRunner
     {
         var outputDir = sessionOptions.OutputDirectory ?? workspace.OutputDirectory;
         var showAlts = args.Any(a => a.Equals("--alternatives", StringComparison.OrdinalIgnoreCase) || a.Equals("--alts", StringComparison.OrdinalIgnoreCase));
+        var preferJson = args.Any(a => a.Equals("--json", StringComparison.OrdinalIgnoreCase) || a.Equals("--json-out", StringComparison.OrdinalIgnoreCase));
         var targetArg = args.FirstOrDefault(a => !a.StartsWith('-'));
 
-        if (string.IsNullOrWhiteSpace(targetArg) && _lastMarkdownDocuments.Count > 0)
+        if (string.IsNullOrWhiteSpace(targetArg) && !preferJson && _lastMarkdownDocuments.Count > 0)
         {
             MarkdownOutcomeRenderer.WriteOutcomeTable(
                 color,
@@ -6217,37 +6276,61 @@ public sealed class CliMenuRunner
         }
 
         var allArtifacts = CollectPreviewArtifacts(workspace, sessionOptions);
-        if (!string.IsNullOrWhiteSpace(targetArg))
+        if (!string.IsNullOrWhiteSpace(targetArg) || preferJson)
         {
             try
             {
-                var mdPath = ResolveSavedMarkdownTarget(targetArg, outputDir);
-                PreviewMarkdownFilePath(mdPath, color, includeAlternatives: showAlts || sessionOptions.ShowAlternatives);
+                var outcomePath = ResolveSavedOutcomeTarget(targetArg, outputDir, preferJson);
+                if (outcomePath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var jsonContent = File.ReadAllText(outcomePath);
+                    if (AiUserStoryWorkItemFlow.TryDeserializeTicketJson(jsonContent, out var ticket) &&
+                        !string.IsNullOrWhiteSpace(ticket?.FormattedMarkdown))
+                    {
+                        _lastMarkdownDocuments = [ticket.FormattedMarkdown];
+                        _lastSupplementalUserStory = null;
+                        _lastSupplementalDescription = null;
+                    }
+
+                    color.WriteLine();
+                    color.WriteEmphasizedSection(
+                        $"=== Preview (JSON): {Path.GetFileName(outcomePath)} ===",
+                        () => color.WriteMuted($"  Path: {outcomePath} ({WorkspacePathService.FormatOutcomePairStatus(outcomePath)})"));
+                    color.WriteLine(jsonContent);
+                    color.WriteHorizontalRule();
+                    color.WriteMuted("  Tip: Use '/preview --json', '/copy title', or open [3] Preview for interactive copy.");
+                    return;
+                }
+
+                PreviewMarkdownFilePath(outcomePath, color, includeAlternatives: showAlts || sessionOptions.ShowAlternatives);
                 color.WriteMuted("  Tip: Run '/copy simple', '/copy raw', '/copy md', '/copy clean', or '/copy <field>' to copy.");
                 return;
             }
             catch (FileNotFoundException)
             {
-                var matches = FilterPreviewArtifacts(allArtifacts, targetArg);
-                if (matches.Count > 0)
+                if (!string.IsNullOrWhiteSpace(targetArg))
                 {
-                    var match = matches[0];
-                    if (match.Kind == PreviewArtifactKind.MarkdownOutcome)
+                    var matches = FilterPreviewArtifacts(allArtifacts, targetArg);
+                    if (matches.Count > 0)
                     {
-                        PreviewMarkdownFilePath(match.FullPath, color, includeAlternatives: showAlts || sessionOptions.ShowAlternatives);
-                        color.WriteMuted("  Tip: Run '/copy simple', '/copy raw', '/copy md', '/copy clean', or '/copy <field>' to copy.");
-                        return;
-                    }
+                        var match = matches[0];
+                        if (match.Kind == PreviewArtifactKind.MarkdownOutcome)
+                        {
+                            PreviewMarkdownFilePath(match.FullPath, color, includeAlternatives: showAlts || sessionOptions.ShowAlternatives);
+                            color.WriteMuted("  Tip: Run '/copy simple', '/copy raw', '/copy md', '/copy clean', or '/copy <field>' to copy.");
+                            return;
+                        }
 
-                    if (match.Kind is PreviewArtifactKind.JsonExport or PreviewArtifactKind.InputNote)
-                    {
-                        color.WriteLine();
-                        color.WriteEmphasizedSection(
-                            $"=== Preview ({match.CategoryBadge.ToUpperInvariant()}): {match.DisplayName} ===",
-                            () => color.WriteMuted($"  Path: {match.FullPath}"));
-                        color.WriteLine(File.ReadAllText(match.FullPath));
-                        color.WriteHorizontalRule();
-                        return;
+                        if (match.Kind is PreviewArtifactKind.JsonExport or PreviewArtifactKind.InputNote)
+                        {
+                            color.WriteLine();
+                            color.WriteEmphasizedSection(
+                                $"=== Preview ({match.CategoryBadge.ToUpperInvariant()}): {match.DisplayName} ===",
+                                () => color.WriteMuted($"  Path: {match.FullPath}"));
+                            color.WriteLine(File.ReadAllText(match.FullPath));
+                            color.WriteHorizontalRule();
+                            return;
+                        }
                     }
                 }
 
@@ -6255,7 +6338,7 @@ public sealed class CliMenuRunner
             }
         }
 
-        var fallbackPath = ResolveSavedMarkdownTarget(null, outputDir);
+        var fallbackPath = ResolveSavedOutcomeTarget(null, outputDir);
         PreviewMarkdownFilePath(fallbackPath, color, includeAlternatives: showAlts || sessionOptions.ShowAlternatives);
         color.WriteMuted("  Tip: Run '/copy simple', '/copy raw', '/copy md', '/copy clean', or '/copy <field>' to copy.");
     }
@@ -6534,6 +6617,14 @@ public sealed class CliMenuRunner
     public static IReadOnlyList<string> GetSavedMarkdownFiles(string outputDirectory) =>
         GetSortedWorkspaceFiles(outputDirectory, "*.md");
 
+    public static IReadOnlyList<string> GetSavedJsonFiles(string outputDirectory) =>
+        GetSortedWorkspaceFiles(outputDirectory, "*.json");
+
+    public static IReadOnlyList<string> GetSavedOutcomeFiles(string outputDirectory, bool includeJson = true) =>
+        includeJson
+            ? GetSortedWorkspaceFiles(outputDirectory, "*.md", "*.json")
+            : GetSortedWorkspaceFiles(outputDirectory, "*.md");
+
     private static IReadOnlyList<string> GetSortedWorkspaceFiles(string directory, params string[] patterns)
     {
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
@@ -6544,18 +6635,59 @@ public sealed class CliMenuRunner
         return patterns
             .SelectMany(pattern => Directory.EnumerateFiles(directory, pattern))
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .OrderBy(path => WorkspacePathService.IsCanonicalPointerFile(path) ? 1 : 0)
+            .ThenByDescending(File.GetLastWriteTimeUtc)
             .ThenBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
 
-    public static string ResolveSavedMarkdownTarget(string? target, string outputDirectory)
+    public static string ResolveSavedOutcomeTarget(string? target, string outputDirectory, bool preferJson = false)
     {
-        var savedFiles = GetSavedMarkdownFiles(outputDirectory);
+        var requestsJson = preferJson ||
+            (!string.IsNullOrWhiteSpace(target) &&
+             target.Trim().TrimStart('@').EndsWith(".json", StringComparison.OrdinalIgnoreCase));
+
+        if (requestsJson)
+        {
+            return ResolveSavedTypedTarget(target, outputDirectory, ".json", GetSavedJsonFiles, "JSON");
+        }
+
+        try
+        {
+            return ResolveSavedMarkdownTarget(target, outputDirectory);
+        }
+        catch (FileNotFoundException) when (!string.IsNullOrWhiteSpace(target))
+        {
+            // Fall back to saved JSON files when user specifies a JSON basename or partial match without .json.
+            var jsonFiles = GetSavedJsonFiles(outputDirectory);
+            if (jsonFiles.Count > 0)
+            {
+                return ResolveSavedTypedTarget(target, outputDirectory, ".json", GetSavedJsonFiles, "JSON");
+            }
+
+            throw;
+        }
+    }
+
+    public static string ResolveSavedMarkdownTarget(string? target, string outputDirectory) =>
+        ResolveSavedTypedTarget(target, outputDirectory, ".md", GetSavedMarkdownFiles, "Markdown");
+
+    private static string ResolveSavedTypedTarget(
+        string? target,
+        string outputDirectory,
+        string extension,
+        Func<string, IReadOnlyList<string>> fileEnumerator,
+        string formatLabel)
+    {
+        var savedFiles = fileEnumerator(outputDirectory);
+        var canonicalFileName = string.Equals(extension, ".json", StringComparison.OrdinalIgnoreCase)
+            ? WorkspacePathService.CanonicalJsonFileName
+            : WorkspacePathService.CanonicalMarkdownFileName;
+
         if (string.IsNullOrWhiteSpace(target) ||
             target.Equals("latest", StringComparison.OrdinalIgnoreCase))
         {
-            var canonical = Path.Combine(outputDirectory, "jira-backlog-item.md");
+            var canonical = Path.Combine(outputDirectory, canonicalFileName);
             if (savedFiles.Count > 0)
             {
                 return savedFiles[0];
@@ -6567,7 +6699,7 @@ public sealed class CliMenuRunner
             }
 
             throw new FileNotFoundException(
-                $"No saved Markdown outcome files (.md) found in '{outputDirectory}'.",
+                $"No saved {formatLabel} outcome files ({extension}) found in '{outputDirectory}'.",
                 outputDirectory);
         }
 
@@ -6583,9 +6715,9 @@ public sealed class CliMenuRunner
             return candidate;
         }
 
-        if (!cleanTarget.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+        if (!cleanTarget.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
         {
-            var withExt = Path.Combine(outputDirectory, cleanTarget + ".md");
+            var withExt = Path.Combine(outputDirectory, cleanTarget + extension);
             if (File.Exists(withExt))
             {
                 return withExt;
@@ -6599,7 +6731,7 @@ public sealed class CliMenuRunner
             return partial;
         }
 
-        throw new FileNotFoundException($"Markdown outcome file '{target}' not found in '{outputDirectory}'.", cleanTarget);
+        throw new FileNotFoundException($"{formatLabel} outcome file '{target}' not found in '{outputDirectory}'.", cleanTarget);
     }
 
     private string ResolveInlineContextMentions(

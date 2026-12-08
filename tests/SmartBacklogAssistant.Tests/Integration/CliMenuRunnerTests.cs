@@ -1774,6 +1774,59 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Single(Directory.GetFiles(dirs.OutputDirectory, "*.md"));
     }
 
+    [Fact]
+    public void Run_PreviewMenuWithPairedJsonTicket_DisplaysPairedBadgesAndCopiesStructuredJiraFieldsFromJson()
+    {
+        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var dirs = workspaceService.Resolve(_tempWorkspaceRoot);
+        Directory.CreateDirectory(dirs.OutputDirectory);
+
+        var ticket = new JiraBacklogTicket(
+            BacklogType.Type01,
+            "complete",
+            "Rotate OAuth Signing Keys",
+            "**Objective:** Rotate signing keys cleanly.",
+            "As a security engineer, I want key rotation so sessions remain safe.",
+            [new GherkinScenario("Keys expire", "Rotation runs", "Clients trust new JWKS")],
+            """
+            # [Jira - complete (Type01)] Rotate OAuth Signing Keys
+
+            ## User Story
+            As a security engineer, I want key rotation so sessions remain safe.
+
+            ## Description
+            **Objective:** Rotate signing keys cleanly.
+            """);
+
+        File.WriteAllText(
+            Path.Combine(dirs.OutputDirectory, "2026-12-08_1000-rotate-oauth-keys-goal.md"),
+            ticket.FormattedMarkdown);
+        File.WriteAllText(
+            Path.Combine(dirs.OutputDirectory, "2026-12-08_1000-rotate-oauth-keys-goal.json"),
+            System.Text.Json.JsonSerializer.Serialize(ticket, AiUserStoryWorkItemFlow.TicketJsonOptions));
+
+        var clipboard = new FakeClipboardService();
+        var menu = CreateMenuRunner(workspaceService, clipboardService: clipboard);
+
+        // 3 (Preview) -> 2 (select .json item) -> 2 (Copy Individual Jira Fields) -> title -> 0 (Done/Back) -> 0 (Back to Main) -> 0 (Exit)
+        using var input = new StringReader("3\n2\n2\ntitle\n0\n0\n0\n");
+        using var output = new StringWriter();
+        var exitCode = menu.Run(
+            new WorkflowOptions(
+                InputFilePath: dirs.InputDirectory,
+                PromptFilePath: _promptFilePath,
+                WorkspaceRoot: _tempWorkspaceRoot,
+                GeminiLive: false),
+            input,
+            output);
+
+        Assert.Equal(0, exitCode);
+        var text = output.ToString();
+        Assert.Contains("paired [.md + .json]", text);
+        Assert.Contains("Copy Individual Jira Fields", text);
+        Assert.Contains("Rotate OAuth Signing Keys", clipboard.CopiedPayloads);
+    }
+
     private sealed class StubCopilotSdkGateway(
         bool runtimeAvailable,
         IReadOnlyList<CopilotModelDescriptor> models) : ICopilotSdkGateway

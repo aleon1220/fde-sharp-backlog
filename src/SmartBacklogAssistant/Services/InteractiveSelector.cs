@@ -135,7 +135,7 @@ public static class InteractiveSelector
             return [exact];
         }
 
-        return filePaths
+        var matches = filePaths
             .Select((path, index) => (
                 Path: path,
                 Index: index,
@@ -145,6 +145,26 @@ public static class InteractiveSelector
             .ThenBy(x => x.Index)
             .Select(x => x.Path)
             .ToArray();
+
+        if (matches.Length > 1 &&
+            !trimmed.Contains("json", StringComparison.OrdinalIgnoreCase))
+        {
+            var distinctStems = matches
+                .Select(m => Path.Combine(Path.GetDirectoryName(m) ?? string.Empty, Path.GetFileNameWithoutExtension(m)))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (distinctStems.Length == 1)
+            {
+                var preferredMd = matches.FirstOrDefault(m =>
+                    string.Equals(Path.GetExtension(m), ".md", StringComparison.OrdinalIgnoreCase));
+                if (preferredMd is not null)
+                {
+                    return [preferredMd];
+                }
+            }
+        }
+
+        return matches;
     }
 
     public static MarkdownOutcomeRenderer.SelectableOutputItem? SelectOutputItemInteractive(
@@ -176,7 +196,8 @@ public static class InteractiveSelector
         IReadOnlyList<string> filePaths,
         TextReader input,
         ConsoleColorWriter promptColor,
-        bool allowInteractiveKeys = true)
+        bool allowInteractiveKeys = true,
+        string? heading = null)
     {
         ArgumentNullException.ThrowIfNull(filePaths);
         ArgumentNullException.ThrowIfNull(input);
@@ -191,11 +212,20 @@ public static class InteractiveSelector
             filePaths,
             input,
             promptColor,
-            heading: "Select a saved Markdown file:",
+            heading: heading ?? "Select a saved Markdown file:",
             formatRow: path =>
             {
                 var info = new FileInfo(path);
-                return (string.Empty, info.Name, info.Exists ? $"{info.Length:N0} bytes" : string.Empty);
+                if (!info.Exists)
+                {
+                    return (string.Empty, info.Name, string.Empty);
+                }
+
+                var pairBadge = WorkspacePathService.FormatOutcomePairStatus(path);
+                var detail = string.IsNullOrWhiteSpace(pairBadge)
+                    ? $"{info.Length:N0} bytes"
+                    : $"{info.Length:N0} bytes · {pairBadge}";
+                return (string.Empty, info.Name, detail);
             },
             filterFunc: (candidates, query) => FilterFilePaths(candidates, query),
             allowInteractiveKeys: allowInteractiveKeys);

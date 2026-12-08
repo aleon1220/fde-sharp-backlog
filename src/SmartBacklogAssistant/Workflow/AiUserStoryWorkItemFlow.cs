@@ -45,7 +45,8 @@ public sealed record WorkflowOptions(
     string? PersistedOpenAiWireApi = null,
     string? PersistedXaiBaseUrl = null,
     bool StrictEgress = false,
-    bool AllowSensitive = false);
+    bool AllowSensitive = false,
+    bool? CanonicalLatestPointer = null);
 
 public sealed class AiUserStoryWorkItemFlow
 {
@@ -55,11 +56,32 @@ public sealed class AiUserStoryWorkItemFlow
         {{RAW_DATA}}
         """;
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    internal static readonly JsonSerializerOptions TicketJsonOptions = new()
     {
         WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
         Converters = { new JsonStringEnumConverter() }
     };
+
+    public static bool TryDeserializeTicketJson(string jsonContent, out JiraBacklogTicket? ticket)
+    {
+        ticket = null;
+        if (string.IsNullOrWhiteSpace(jsonContent))
+        {
+            return false;
+        }
+
+        try
+        {
+            ticket = JsonSerializer.Deserialize<JiraBacklogTicket>(jsonContent, TicketJsonOptions);
+            return ticket is not null &&
+                   (!string.IsNullOrWhiteSpace(ticket.Title) || !string.IsNullOrWhiteSpace(ticket.FormattedMarkdown));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 
     private readonly RawDataCollector _collector;
     private readonly PromptTemplateService _promptService;
@@ -207,7 +229,8 @@ public sealed class AiUserStoryWorkItemFlow
         string outputDirectory,
         bool jsonFileOut,
         TextWriter output,
-        string? cliTheme = null)
+        string? cliTheme = null,
+        bool canonicalLatestPointer = false)
     {
         ArgumentNullException.ThrowIfNull(tickets);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputDirectory);
@@ -218,7 +241,7 @@ public sealed class AiUserStoryWorkItemFlow
         var savedMdPaths = new List<string>(tickets.Count);
         foreach (var ticket in tickets)
         {
-            savedMdPaths.Add(SaveTicketArtifacts(ticket, outputDirectory, jsonFileOut, colorWriter, timestamp));
+            savedMdPaths.Add(SaveTicketArtifacts(ticket, outputDirectory, jsonFileOut, colorWriter, timestamp, canonicalLatestPointer));
         }
 
         return savedMdPaths;
@@ -1030,11 +1053,12 @@ public sealed class AiUserStoryWorkItemFlow
         else
         {
             var jsonFileOut = options.JsonFileOut ?? false;
+            var canonicalLatestPointer = options.CanonicalLatestPointer ?? false;
             var saveTimestamp = _timeProvider.GetLocalNow();
             var savedPaths = new List<string>(tickets.Count);
             foreach (var ticketToSave in tickets)
             {
-                var savedSlugPath = SaveTicketArtifacts(ticketToSave, options.OutputDirectory, jsonFileOut, colorWriter, saveTimestamp);
+                var savedSlugPath = SaveTicketArtifacts(ticketToSave, options.OutputDirectory, jsonFileOut, colorWriter, saveTimestamp, canonicalLatestPointer);
                 LogEvents.TicketArtifactsSaved(_logger, savedSlugPath, jsonFileOut);
                 savedPaths.Add(savedSlugPath);
             }
@@ -1405,7 +1429,8 @@ public sealed class AiUserStoryWorkItemFlow
         string outputDirectory,
         bool jsonFileOut,
         ConsoleColorWriter colorWriter,
-        DateTimeOffset? timestamp = null)
+        DateTimeOffset? timestamp = null,
+        bool canonicalLatestPointer = false)
     {
         Directory.CreateDirectory(outputDirectory);
 
@@ -1420,11 +1445,26 @@ public sealed class AiUserStoryWorkItemFlow
         colorWriter.WriteLine();
         colorWriter.WriteSuccess($"Saved Jira Markdown to: {mdPath}");
 
+        string? serializedJson = null;
         if (jsonFileOut)
         {
-            var serializedJson = JsonSerializer.Serialize(ticket, JsonOptions);
+            serializedJson = JsonSerializer.Serialize(ticket, TicketJsonOptions);
             File.WriteAllText(jsonPath, serializedJson);
             colorWriter.WriteSuccess($"Saved Jira JSON to    : {jsonPath}");
+        }
+
+        if (canonicalLatestPointer)
+        {
+            var canonicalMdPath = Path.Combine(outputDirectory, WorkspacePathService.CanonicalMarkdownFileName);
+            File.WriteAllText(canonicalMdPath, ticket.FormattedMarkdown);
+            colorWriter.WriteMuted($"  Updated canonical pointer: {canonicalMdPath}");
+
+            if (serializedJson is not null)
+            {
+                var canonicalJsonPath = Path.Combine(outputDirectory, WorkspacePathService.CanonicalJsonFileName);
+                File.WriteAllText(canonicalJsonPath, serializedJson);
+                colorWriter.WriteMuted($"  Updated canonical pointer: {canonicalJsonPath}");
+            }
         }
 
         return mdPath;
