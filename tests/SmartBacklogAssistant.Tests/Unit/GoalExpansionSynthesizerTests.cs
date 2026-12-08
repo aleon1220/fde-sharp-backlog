@@ -1,3 +1,4 @@
+using SmartBacklogAssistant.Domain;
 using SmartBacklogAssistant.Services;
 
 namespace SmartBacklogAssistant.Tests.Unit;
@@ -77,5 +78,48 @@ public sealed class GoalExpansionSynthesizerTests
         Assert.Contains(expectedStoryPhrase, expansion.UserStory);
         Assert.True(DescriptionFormatter.CountWords(expansion.DiscoverySummary) <= DescriptionFormatter.MaxDescriptionWords);
         Assert.Contains(expectedAltPrefix, expansion.Alternatives[0].Title);
+    }
+
+    private static string Words(int n) => string.Join(' ', Enumerable.Range(1, n).Select(i => $"detail{i}"));
+
+    [Theory]
+    [InlineData(OutcomeVerbosity.Balanced, 57)]
+    [InlineData(OutcomeVerbosity.Detailed, 95)]
+    public void ExpandOffline_WithLongDetails_KeepsWordsBeyondTwentyWithinBudget(OutcomeVerbosity verbosity, int cap)
+    {
+        var expansion = GoalExpansionSynthesizer.ExpandOffline("Harden login flow", Words(30), null, verbosity);
+
+        Assert.Contains("detail25", expansion.DiscoverySummary);
+        Assert.True(DescriptionFormatter.CountWords(expansion.DiscoverySummary) <= cap);
+        Assert.Contains("\n\n## Suggested Actions", expansion.DiscoverySummary);
+    }
+
+    [Fact]
+    public void ExpandOffline_WithMinimalisticVerbosity_StaysCompact()
+    {
+        var expansion = GoalExpansionSynthesizer.ExpandOffline("Harden login flow", Words(30), null, OutcomeVerbosity.Minimalistic);
+
+        Assert.True(DescriptionFormatter.CountWords(expansion.DiscoverySummary) <= 25);
+    }
+
+    [Fact]
+    public void ExpandOffline_WithBulletedDetails_UsesUserActionsAsChecklist()
+    {
+        var expansion = GoalExpansionSynthesizer.ExpandOffline(
+            "Harden login flow", "- Enforce PKCE S256\n* Rotate refresh tokens\n1. Log audit events");
+
+        Assert.Equal(["Enforce PKCE S256", "Rotate refresh tokens", "Log audit events"], expansion.KeyChecklist);
+        Assert.Contains("* Enforce PKCE S256", expansion.DiscoverySummary);
+        Assert.DoesNotContain("Isolate root cause", expansion.DiscoverySummary);
+    }
+
+    [Fact]
+    public void ExpandOffline_WithSemicolonSeparatedDetails_ExtractsActions()
+    {
+        var expansion = GoalExpansionSynthesizer.ExpandOffline(
+            "Harden login flow", "Enforce PKCE S256; rotate refresh tokens; log audit events");
+
+        Assert.Equal(3, expansion.KeyChecklist.Count);
+        Assert.Contains("rotate refresh tokens", expansion.KeyChecklist);
     }
 }

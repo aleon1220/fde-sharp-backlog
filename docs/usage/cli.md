@@ -19,7 +19,7 @@ dotnet run --project src/SmartBacklogAssistant -- status
 ## 1. Draft Backlog Items (`draft` / `add`)
 
 * **Format Selection (`-t, --type`):** Generate `Type01` (`01`, User Story + Given/When/Then), `Type02` (`02`, Schedule Item with Title + Description), or `both`.
-* **Goal Enrichment (`-d, --details`, `--search`):** Supply extra scope details with `-d`, enable live Google Search grounding with `--search`, or run deterministically with `--offline`.
+* **Goal Enrichment (`-d, --details`, `--search`):** Supply extra scope details with `-d`, enable live Google Search grounding with `--search`, or run deterministically with `--offline`. In offline mode, bullets, numbered lines, or `;`-separated clauses in `-d` become the Suggested Actions list, and the result respects the active verbosity budget (`--minimalistic` 25, default 57, `--detailed` 95 words).
 * **Safe Terminal Preview (`--preview` / `--dry-run`):** Render the unified outcome table in the terminal without writing files to `./out`.
 * **Pre-Egress Security Guard (`--strict-egress` / `--allow-sensitive`):** Live AI runs automatically scan inputs for embedded credentials; pass `--strict-egress` to fail closed before egress (if secrets or `SBA_MAX_INPUT_BYTES` truncation occur), or `--allow-sensitive` to override intentionally.
 

@@ -670,7 +670,7 @@ public sealed class AiUserStoryWorkItemFlow
             {
                 try
                 {
-                    capturedExpansion = _orchestrator.ParseGoalExpansionResponse(expansionGen.GeneratedContent, options.GoalTitle!);
+                    capturedExpansion = _orchestrator.ParseGoalExpansionResponse(expansionGen.GeneratedContent, options.GoalTitle!, options.Verbosity);
                     rawData = GoalExpansionSynthesizer.MergeExpansionIntoRawData(rawData, capturedExpansion, includeSyntheticGwt: false);
                     TerminalUx.WriteStepDone(
                         colorWriter,
@@ -682,13 +682,13 @@ public sealed class AiUserStoryWorkItemFlow
                 {
                     LogEvents.GoalExpansionJsonFallback(_logger, jsonEx);
                     colorWriter.WriteWarning("  [!] Goal expansion response was not valid JSON; using deterministic creative synthesis.");
-                    capturedExpansion = GoalExpansionSynthesizer.ExpandOffline(options.GoalTitle!, options.GoalContext, LastWebResearchFindings);
+                    capturedExpansion = GoalExpansionSynthesizer.ExpandOffline(options.GoalTitle!, options.GoalContext, LastWebResearchFindings, options.Verbosity);
                     rawData = GoalExpansionSynthesizer.MergeExpansionIntoRawData(rawData, capturedExpansion, includeSyntheticGwt: false);
                 }
             }
             else if (!expansionGen.UsedLiveProvider)
             {
-                capturedExpansion = GoalExpansionSynthesizer.ExpandOffline(options.GoalTitle!, options.GoalContext, LastWebResearchFindings);
+                capturedExpansion = GoalExpansionSynthesizer.ExpandOffline(options.GoalTitle!, options.GoalContext, LastWebResearchFindings, options.Verbosity);
                 rawData = GoalExpansionSynthesizer.MergeExpansionIntoRawData(rawData, capturedExpansion, includeSyntheticGwt: true);
                 TerminalUx.WriteStepDone(
                     colorWriter,
@@ -703,7 +703,7 @@ public sealed class AiUserStoryWorkItemFlow
                  (options.ExpandGoalContext ?? true))
         {
             var expandOfflineSw = System.Diagnostics.Stopwatch.StartNew();
-            capturedExpansion = GoalExpansionSynthesizer.ExpandOffline(options.GoalTitle!, options.GoalContext, LastWebResearchFindings);
+            capturedExpansion = GoalExpansionSynthesizer.ExpandOffline(options.GoalTitle!, options.GoalContext, LastWebResearchFindings, options.Verbosity);
             rawData = GoalExpansionSynthesizer.MergeExpansionIntoRawData(rawData, capturedExpansion, includeSyntheticGwt: true);
             expandOfflineSw.Stop();
             TerminalUx.WriteStepDone(
@@ -949,7 +949,7 @@ public sealed class AiUserStoryWorkItemFlow
             hasNoPreviousDraft &&
             (options.ExpandGoalContext ?? true))
         {
-            capturedExpansion = GoalExpansionSynthesizer.ExpandOffline(options.GoalTitle!, options.GoalContext, LastWebResearchFindings);
+            capturedExpansion = GoalExpansionSynthesizer.ExpandOffline(options.GoalTitle!, options.GoalContext, LastWebResearchFindings, options.Verbosity);
             rawData = GoalExpansionSynthesizer.MergeExpansionIntoRawData(rawData, capturedExpansion, includeSyntheticGwt: true);
         }
 

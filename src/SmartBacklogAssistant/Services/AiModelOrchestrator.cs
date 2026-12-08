@@ -86,7 +86,7 @@ public sealed class AiModelOrchestrator
         return outcome;
     }
 
-    public GoalExpansionResult ParseGoalExpansionResponse(string generatedContent, string fallbackGoalTitle)
+    public GoalExpansionResult ParseGoalExpansionResponse(string generatedContent, string fallbackGoalTitle, OutcomeVerbosity verbosity = OutcomeVerbosity.Balanced)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(generatedContent);
 
@@ -98,7 +98,7 @@ public sealed class AiModelOrchestrator
             root = root[0];
         }
 
-        var fallback = GoalExpansionSynthesizer.ExpandOffline(fallbackGoalTitle);
+        var fallback = GoalExpansionSynthesizer.ExpandOffline(fallbackGoalTitle, verbosity: verbosity);
         var enhancedTitle = ReadFlexibleText(root, "enhancedTitle", "EnhancedTitle", "title", "Title", "headline", "summary");
         if (string.IsNullOrWhiteSpace(enhancedTitle))
         {
@@ -133,7 +133,7 @@ public sealed class AiModelOrchestrator
                 : fallback.DiscoverySummary;
         }
 
-        discoverySummary = DescriptionFormatter.Normalize(discoverySummary);
+        discoverySummary = DescriptionFormatter.FormatWithVerbosity(discoverySummary, verbosity);
 
         var alternatives = ParseAlternativesFromJson(root)
             ?? GoalExpansionSynthesizer.BuildFallbackAlternatives(enhancedTitle, discoverySummary, userStory);

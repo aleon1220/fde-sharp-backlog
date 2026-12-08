@@ -236,6 +236,12 @@ The following backlog items have been structured in Jira-ready `Type01` (`comple
 ### [SBA-129] Standardize Issue Templates, PR Checklist, Domain Labels & Baseline Hygiene (`Type02` — `schedule` | Priority: P2 — Issue #51, Milestone #2 — Implemented)
 * **Key Delivered Behavior:** Added structured YAML intake forms under [`.github/ISSUE_TEMPLATE/`](../../.github/ISSUE_TEMPLATE/config.yml) (`type01-user-story.yml`, `type02-schedule-task.yml`, `bug-report.yml`, `uat-signoff.yml`) matching canonical repository labels (`priority:p0`–`p3`, `area:*`, `effort:*`) and [`.github/PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md) enforcing locked restore, zero-warning build, grouped tests, pure-ASCII `.ps1`, headless smoke verification, docs parity, and secret hygiene, verified by [`GitHubProjectSyncContractTests`](../../tests/SmartBacklogAssistant.Tests/Unit/GitHubProjectSyncContractTests.cs) and documented in [`github-project.md`](../operations/github-project.md).
 
+### [SBA-131] Offline Goal Expansion Respects Verbosity Budget & Structured Details (`Type01` — `complete` | Priority: P1 — [Issue #29](https://github.com/aleon1220/fde-sharp-backlog/issues/29), Milestone #2 — Implemented)
+
+* `GoalExpansionSynthesizer.ExpandOffline` accepts `OutcomeVerbosity` (`25` / `57` / `95` words) instead of a hardcoded 20-word `-d` cap.
+* Bullets, numbered lines, and semicolon/newline-separated clauses in `-d`/`--details` become the `## Suggested Actions` checklist.
+* Verified: 517/517 tests passing (incl. CLI end-to-end offline draft coverage).
+
 ### [SBA-130] Ingestion Size Guardrails, ANSI/Prompt-Injection Sanitization & Pre-Egress Secret Checks (`Type01` — `complete` | Priority: P0 — [Issue #45](https://github.com/aleon1220/fde-sharp-backlog/issues/45), Milestone #2 — Implemented)
 * **User Story:** As a Forward Deployed Engineer ingesting raw client transcripts, logs, and discovery specs, I want file-size guardrails, terminal escape sanitization, untrusted-data prompt delimiters, and pre-egress credential checks, so that untrusted discovery files cannot spoof terminal output, blow past context limits, inject prompt instructions, or leak client secrets to external AI APIs.
 * **Implemented Deliverables:**
