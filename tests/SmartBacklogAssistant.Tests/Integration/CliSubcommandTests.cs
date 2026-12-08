@@ -225,6 +225,30 @@ public sealed class CliSubcommandTests : IDisposable
         Assert.Empty(error.ToString());
     }
 
+
+    [Theory]
+    [InlineData("--minimalistic")]
+    [InlineData("--detailed")]
+    public void Execute_DraftOfflineWithStructuredDetails_UsesUserActionsAtEveryVerbosity(string verbosityFlag)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var details = string.Join(' ', Enumerable.Range(1, 30).Select(i => $"detail{i}")) +
+                      "\n- Enforce PKCE S256\n- Rotate refresh tokens";
+
+        var exitCode = Program.Execute(
+            ["-w", _tempRoot, "draft", "Harden login flow", "-t", "01", "-d", details, "--preview", "--offline", verbosityFlag, "-p", _promptFile],
+            new StringReader(string.Empty),
+            output,
+            error);
+
+        Assert.Equal(0, exitCode);
+        var text = output.ToString();
+        Assert.Contains("Enforce PKCE S256", text);
+        Assert.DoesNotContain("Isolate root cause", text);
+        Assert.Empty(error.ToString());
+    }
+
     [Fact]
     public void Execute_WithMissingInputOrMissingDraftGoal_EmitsActionableErrorAndHint()
     {

@@ -240,7 +240,7 @@ The following backlog items have been structured in Jira-ready `Type01` (`comple
 
 * `GoalExpansionSynthesizer.ExpandOffline` accepts `OutcomeVerbosity` (`25` / `57` / `95` words) instead of a hardcoded 20-word `-d` cap.
 * Bullets, numbered lines, and semicolon/newline-separated clauses in `-d`/`--details` become the `## Suggested Actions` checklist.
-* Verified: 515/515 tests passing.
+* Verified: 517/517 tests passing (incl. CLI end-to-end offline draft coverage).
 
 ### [SBA-130] Ingestion Size Guardrails, ANSI/Prompt-Injection Sanitization & Pre-Egress Secret Checks (`Type01` — `complete` | Priority: P0 — [Issue #45](https://github.com/aleon1220/fde-sharp-backlog/issues/45), Milestone #2 — Implemented)
 * **User Story:** As a Forward Deployed Engineer ingesting raw client transcripts, logs, and discovery specs, I want file-size guardrails, terminal escape sanitization, untrusted-data prompt delimiters, and pre-egress credential checks, so that untrusted discovery files cannot spoof terminal output, blow past context limits, inject prompt instructions, or leak client secrets to external AI APIs.
