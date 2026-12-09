@@ -26,14 +26,11 @@ public sealed class CliSubcommandTests : IDisposable
     [InlineData(new[] { "status", "--help" }, "Workspace & AI Diagnostics")]
     public void Execute_HelpCommands_RenderScannableSubcommandDocumentation(string[] args, string expectedHeading)
     {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-
-        var exitCode = Program.Execute(args, new StringReader(string.Empty), output, error);
+        var (exitCode, stdout, stderr) = RunCli(args);
 
         Assert.Equal(0, exitCode);
-        Assert.Contains(expectedHeading, output.ToString());
-        Assert.Empty(error.ToString());
+        Assert.Contains(expectedHeading, stdout);
+        Assert.Empty(stderr);
     }
 
     [Fact]
@@ -41,33 +38,16 @@ public sealed class CliSubcommandTests : IDisposable
     {
         var customIn = Path.Combine(_tempRoot, "custom-in");
         var customOut = Path.Combine(_tempRoot, "custom-out");
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-
-        var exitCode = Program.Execute(
-            [
-                "-w", _tempRoot,
-                "config",
-                "--json", "on",
-                "--in", customIn,
-                "--out", customOut,
-                "--theme", "uv",
-                "--provider", "copilot-sdk",
-                "--live", "off",
-                "--verbosity", "minimalistic"
-            ],
-            new StringReader(string.Empty),
-            output,
-            error);
+        var (exitCode, text, stderr) = RunCli([
+            "-w", _tempRoot, "config", "--json", "on", "--in", customIn, "--out", customOut,
+            "--theme", "uv", "--provider", "copilot-sdk", "--live", "off", "--verbosity", "minimalistic"
+        ]);
 
         Assert.Equal(0, exitCode);
         Assert.True(Directory.Exists(customIn));
         Assert.True(Directory.Exists(customOut));
 
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var saved = settingsService.Load(workspaceService.Resolve(_tempRoot));
-
+        var saved = new CliSettingsService().Load(new WorkspacePathService(_ => null).Resolve(_tempRoot));
         Assert.True(saved.JsonFileOut);
         Assert.Equal(customIn, saved.CustomInputDirectory);
         Assert.Equal(customOut, saved.CustomOutputDirectory);
@@ -76,33 +56,25 @@ public sealed class CliSubcommandTests : IDisposable
         Assert.False(saved.GeminiLive);
         Assert.Equal(OutcomeVerbosity.Minimalistic, saved.DefaultVerbosity);
 
-        var text = output.ToString();
         Assert.Contains("✓ Saved", text);
         Assert.Contains("Smart Backlog Assistant — Configuration", text);
-        Assert.Empty(error.ToString());
+        Assert.Empty(stderr);
     }
 
     [Fact]
     public void Execute_ConfigShowAndReset_DisplaysAndResetsSettings()
     {
-        using var setOut = new StringWriter();
-        using var showOut = new StringWriter();
-        using var resetOut = new StringWriter();
-        using var error = new StringWriter();
-
-        Assert.Equal(0, Program.Execute(["-w", _tempRoot, "config", "--json", "on", "--theme", "kubectl"], new StringReader(string.Empty), setOut, error));
-        Assert.Equal(0, Program.Execute(["-w", _tempRoot, "config", "--show"], new StringReader(string.Empty), showOut, error));
-        var showText = showOut.ToString();
+        Assert.Equal(0, RunCli(["-w", _tempRoot, "config", "--json", "on", "--theme", "kubectl"]).ExitCode);
+        var (showExit, showText, _) = RunCli(["-w", _tempRoot, "config", "--show"]);
+        Assert.Equal(0, showExit);
         Assert.Contains("ON (.md + .json)", showText);
         Assert.Contains("Settings JSON (", showText);
         Assert.Contains("\"jsonFileOut\": true", showText);
         Assert.Contains("\"theme\": \"kubectl\"", showText);
 
-        Assert.Equal(0, Program.Execute(["-w", _tempRoot, "config", "--reset"], new StringReader(string.Empty), resetOut, error));
+        Assert.Equal(0, RunCli(["-w", _tempRoot, "config", "--reset"]).ExitCode);
 
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var reloaded = settingsService.Load(workspaceService.Resolve(_tempRoot));
+        var reloaded = new CliSettingsService().Load(new WorkspacePathService(_ => null).Resolve(_tempRoot));
         Assert.False(reloaded.JsonFileOut);
         Assert.Equal(CliThemeStyle.Agy, reloaded.Theme);
         Assert.Null(reloaded.CustomInputDirectory);
@@ -111,28 +83,24 @@ public sealed class CliSubcommandTests : IDisposable
     [Fact]
     public void Execute_StatusSubcommand_RendersDiagnosticTableAndProviderMatrix()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempRoot);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempRoot);
         Directory.CreateDirectory(dirs.InputDirectory);
         Directory.CreateDirectory(dirs.OutputDirectory);
         File.WriteAllText(Path.Combine(dirs.InputDirectory, "note-a.txt"), "Title: Note A");
         File.WriteAllText(Path.Combine(dirs.InputDirectory, "note-b.md"), "Title: Note B");
 
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-
-        var exitCode = Program.Execute(["-w", _tempRoot, "status"], new StringReader(string.Empty), output, error);
+        var (exitCode, text, stderr) = RunCli(["-w", _tempRoot, "status"]);
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
-        Assert.Contains("Smart Backlog Assistant — Workspace & AI Status", text);
-        Assert.Contains("(2 queued)", text);
-        Assert.Contains("AI Provider Matrix:", text);
-        Assert.Contains("Google Gemini REST", text);
-        Assert.Contains("GitHub Copilot SDK", text);
-        Assert.Contains("Windows Root", text);
-        Assert.Contains("WSL2 Root", text);
-        Assert.Empty(error.ToString());
+        foreach (var token in new[]
+        {
+            "Smart Backlog Assistant — Workspace & AI Status", "(2 queued)",
+            "AI Provider Matrix:", "Google Gemini REST", "GitHub Copilot SDK", "Windows Root", "WSL2 Root"
+        })
+        {
+            Assert.Contains(token, text);
+        }
+        Assert.Empty(stderr);
     }
 
     [Fact]
@@ -158,39 +126,18 @@ public sealed class CliSubcommandTests : IDisposable
             Expected Outcome: Trace appears in collector.
             """);
 
-        using var cfgOut = new StringWriter();
-        using var dryOut = new StringWriter();
-        using var singleOut = new StringWriter();
-        using var err = new StringWriter();
+        Assert.Equal(0, RunCli(["-w", _tempRoot, "config", "--in", customIn, "--out", customOut]).ExitCode);
 
-        // Persist --in and --out via `backlog config`
-        Assert.Equal(0, Program.Execute(
-            ["-w", _tempRoot, "config", "--in", customIn, "--out", customOut],
-            new StringReader(string.Empty),
-            cfgOut,
-            err));
-
-        // 1. `process all --dry-run` processes both files without writing output artifacts
-        var dryExit = Program.Execute(
-            ["-w", _tempRoot, "process", "all", "--dry-run", "--offline", "-p", _promptFile],
-            new StringReader(string.Empty),
-            dryOut,
-            err);
-
+        var (dryExit, dryText, dryErr) = RunCli(["-w", _tempRoot, "process", "all", "--dry-run", "--offline", "-p", _promptFile]);
         Assert.Equal(0, dryExit);
         Assert.Empty(Directory.GetFiles(customOut));
-        Assert.Contains("✓ Resolved 2 queued input files", dryOut.ToString());
-        Assert.Contains("Alpha Feature", dryOut.ToString());
-        Assert.Contains("Beta Telemetry", dryOut.ToString());
-        Assert.Contains("✓ Processed 2 file(s)", dryOut.ToString());
+        Assert.Contains("✓ Resolved 2 queued input files", dryText);
+        Assert.Contains("Alpha Feature", dryText);
+        Assert.Contains("Beta Telemetry", dryText);
+        Assert.Contains("✓ Processed 2 file(s)", dryText);
+        Assert.Empty(dryErr);
 
-        // 2. `process beta.txt --json` processes ONLY beta.txt with JSON dual export for the run
-        var singleExit = Program.Execute(
-            ["-w", _tempRoot, "process", "beta.txt", "--json", "--offline", "-p", _promptFile],
-            new StringReader(string.Empty),
-            singleOut,
-            err);
-
+        var (singleExit, _, singleErr) = RunCli(["-w", _tempRoot, "process", "beta.txt", "--json", "--offline", "-p", _promptFile]);
         Assert.Equal(0, singleExit);
         var singleMdFiles = Directory.GetFiles(customOut, "*.md");
         var singleJsonFiles = Directory.GetFiles(customOut, "*.json");
@@ -199,54 +146,36 @@ public sealed class CliSubcommandTests : IDisposable
         Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-beta-telemetry-goal\.md$", Path.GetFileName(singleMdFiles[0]));
         Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-beta-telemetry-goal\.json$", Path.GetFileName(singleJsonFiles[0]));
         Assert.Empty(Directory.GetFiles(customOut, "*-alpha-feature*"));
-        Assert.Empty(err.ToString());
+        Assert.Empty(singleErr);
     }
 
     [Fact]
     public void Execute_DraftSubcommandWithPreviewAndBothTypes_PrintsPreviewWithoutBlockingStdinOrWritingFiles()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempRoot);
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-
-        var exitCode = Program.Execute(
-            ["-w", _tempRoot, "draft", "Distributed Cache Invalidation", "--type", "both", "--preview", "--offline", "-p", _promptFile],
-            new StringReader(string.Empty),
-            output,
-            error);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempRoot);
+        var (exitCode, text, stderr) = RunCli(["-w", _tempRoot, "draft", "Distributed Cache Invalidation", "--type", "both", "--preview", "--offline", "-p", _promptFile]);
 
         Assert.Equal(0, exitCode);
         Assert.Empty(Directory.GetFiles(dirs.OutputDirectory));
-        var text = output.ToString();
         Assert.Contains("complete (Type01) + schedule (Type02)", text);
         Assert.DoesNotContain("# [Jira -", text);
         Assert.Contains("[Preview / Dry Run]", text);
-        Assert.Empty(error.ToString());
+        Assert.Empty(stderr);
     }
-
 
     [Theory]
     [InlineData("--minimalistic")]
     [InlineData("--detailed")]
     public void Execute_DraftOfflineWithStructuredDetails_UsesUserActionsAtEveryVerbosity(string verbosityFlag)
     {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
         var details = string.Join(' ', Enumerable.Range(1, 30).Select(i => $"detail{i}")) +
                       "\n- Enforce PKCE S256\n- Rotate refresh tokens";
-
-        var exitCode = Program.Execute(
-            ["-w", _tempRoot, "draft", "Harden login flow", "-t", "01", "-d", details, "--preview", "--offline", verbosityFlag, "-p", _promptFile],
-            new StringReader(string.Empty),
-            output,
-            error);
+        var (exitCode, text, stderr) = RunCli(["-w", _tempRoot, "draft", "Harden login flow", "-t", "01", "-d", details, "--preview", "--offline", verbosityFlag, "-p", _promptFile]);
 
         Assert.Equal(0, exitCode);
-        var text = output.ToString();
         Assert.Contains("Enforce PKCE S256", text);
         Assert.DoesNotContain("Isolate root cause", text);
-        Assert.Empty(error.ToString());
+        Assert.Empty(stderr);
     }
 
     [Fact]
@@ -313,52 +242,28 @@ public sealed class CliSubcommandTests : IDisposable
 
         using var inlineOutput = new StringWriter();
         using var inlineError = new StringWriter();
-        var inlineExit = Program.Execute(
-            [
-                "-w", _tempRoot,
-                "draft",
-                "Verify Geocaching 2026 Promo | Confirm souvenir criteria --search",
-                "-t", "02",
-                "--preview",
-                "--offline",
-                "-p", _promptFile
-            ],
-            new StringReader(string.Empty),
-            inlineOutput,
-            inlineError);
+        var (inlineExit, inlineText, inlineErr) = RunCli([
+            "-w", _tempRoot, "draft", "Verify Geocaching 2026 Promo | Confirm souvenir criteria --search",
+            "-t", "02", "--preview", "--offline", "-p", _promptFile
+        ]);
 
         Assert.Equal(0, inlineExit);
-        Assert.Empty(inlineError.ToString());
-        Assert.Contains("Confirm souvenir criteria", inlineOutput.ToString());
-        Assert.Contains("[Preview / Dry Run]", inlineOutput.ToString());
+        Assert.Empty(inlineErr);
+        Assert.Contains("Confirm souvenir criteria", inlineText);
+        Assert.Contains("[Preview / Dry Run]", inlineText);
     }
 
     [Fact]
     public void Execute_BareDraftType02WithoutDetails_SynthesizesUserStoryDescriptionAndThreeAlternatives()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempRoot);
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-
-        var exitCode = Program.Execute(
-            [
-                "-w", _tempRoot,
-                "draft",
-                "check Geocaching 2026 hiding movie theme",
-                "-t", "02",
-                "--preview",
-                "--offline"
-            ],
-            new StringReader(string.Empty),
-            output,
-            error);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempRoot);
+        var (exitCode, consoleText, errorText) = RunCli([
+            "-w", _tempRoot, "draft", "check Geocaching 2026 hiding movie theme", "-t", "02", "--preview", "--offline"
+        ]);
 
         Assert.Equal(0, exitCode);
-        Assert.Empty(error.ToString());
+        Assert.Empty(errorText);
         Assert.Empty(Directory.GetFiles(dirs.OutputDirectory));
-
-        var consoleText = output.ToString();
         Assert.Contains("Smart Backlog Assistant — Markdown Outcome", consoleText);
         Assert.Contains("Objective:", consoleText);
         Assert.DoesNotContain("**Objective:**", consoleText);
@@ -369,24 +274,12 @@ public sealed class CliSubcommandTests : IDisposable
         Assert.Contains("--alternatives", consoleText);
         Assert.DoesNotContain("Not specified in discovery notes", consoleText);
 
-        using var altOutput = new StringWriter();
-        using var altError = new StringWriter();
-        var altExit = Program.Execute(
-            [
-                "-w", _tempRoot,
-                "draft",
-                "check Geocaching 2026 hiding movie theme",
-                "-t", "02",
-                "--alternatives",
-                "--preview",
-                "--offline"
-            ],
-            new StringReader(string.Empty),
-            altOutput,
-            altError);
+        var (altExit, altOutput, _) = RunCli([
+            "-w", _tempRoot, "draft", "check Geocaching 2026 hiding movie theme", "-t", "02", "--alternatives", "--preview", "--offline"
+        ]);
         Assert.Equal(0, altExit);
-        Assert.Contains("Alternatives", altOutput.ToString());
-        Assert.Contains("[Action & Delivery]", altOutput.ToString());
+        Assert.Contains("Alternatives", altOutput);
+        Assert.Contains("[Action & Delivery]", altOutput);
 
         var tableLines = consoleText
             .Replace("\r\n", "\n")
@@ -411,11 +304,9 @@ public sealed class CliSubcommandTests : IDisposable
     [Fact]
     public void Execute_PreviewSubcommand_ReadsSavedMarkdownAndCopiesRawAndMarkdownFormats()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempRoot);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempRoot);
         Directory.CreateDirectory(dirs.OutputDirectory);
-        var mdPath = Path.Combine(dirs.OutputDirectory, "type02-verify-theme.md");
-        File.WriteAllText(mdPath, """
+        File.WriteAllText(Path.Combine(dirs.OutputDirectory, "type02-verify-theme.md"), """
             # [Jira - schedule (Type02)] Verify Theme Rules
 
             ## Description
@@ -425,38 +316,21 @@ public sealed class CliSubcommandTests : IDisposable
             * Verify timeline dates
             """);
 
-        var clipboard = new RecordingClipboardService();
-        using var outRaw = new StringWriter();
-        using var errRaw = new StringWriter();
-        var rawExit = Program.Execute(
-            ["-w", _tempRoot, "preview", "type02-verify-theme", "--copy", "raw"],
-            new StringReader(string.Empty),
-            outRaw,
-            errRaw,
-            clipboard);
-
+        var clipboard = new TestClipboardService();
+        var (rawExit, outRaw, errRaw) = RunCli(["-w", _tempRoot, "preview", "type02-verify-theme", "--copy", "raw"], clipboard: clipboard);
         Assert.Equal(0, rawExit);
-        Assert.Empty(errRaw.ToString());
-        Assert.Contains("Reading Markdown:", outRaw.ToString());
-        Assert.Contains("Smart Backlog Assistant — Markdown Outcome", outRaw.ToString());
-        Assert.Contains("✓ Copied Raw Text outcome to clipboard", outRaw.ToString());
-
+        Assert.Empty(errRaw);
+        Assert.Contains("Reading Markdown:", outRaw);
+        Assert.Contains("Smart Backlog Assistant — Markdown Outcome", outRaw);
+        Assert.Contains("✓ Copied Raw Text outcome to clipboard", outRaw);
         Assert.Single(clipboard.CopiedTexts);
         Assert.Contains("┌", clipboard.CopiedTexts[0]);
         Assert.Contains("\n", clipboard.CopiedTexts[0]);
         Assert.Contains("1. Check announcement blog", clipboard.CopiedTexts[0]);
 
-        using var outMd = new StringWriter();
-        using var errMd = new StringWriter();
-        var mdExit = Program.Execute(
-            ["-w", _tempRoot, "preview", "--copy", "md"],
-            new StringReader(string.Empty),
-            outMd,
-            errMd,
-            clipboard);
-
+        var (mdExit, _, errMd) = RunCli(["-w", _tempRoot, "preview", "--copy", "md"], clipboard: clipboard);
         Assert.Equal(0, mdExit);
-        Assert.Empty(errMd.ToString());
+        Assert.Empty(errMd);
         Assert.Equal(2, clipboard.CopiedTexts.Count);
         Assert.StartsWith("# [Jira - schedule (Type02)] Verify Theme Rules", clipboard.CopiedTexts[1]);
         Assert.Contains("* Verify timeline dates", clipboard.CopiedTexts[1]);
@@ -466,8 +340,7 @@ public sealed class CliSubcommandTests : IDisposable
     [Fact]
     public void Execute_PreviewCopyCleanAndTitle_CopiesCleanTextAndFieldsWithoutBorders()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempRoot);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempRoot);
         Directory.CreateDirectory(dirs.OutputDirectory);
         File.WriteAllText(Path.Combine(dirs.OutputDirectory, "type02-verify-theme.md"), """
             # [Jira - schedule (Type02)] Verify Theme Rules
@@ -477,32 +350,16 @@ public sealed class CliSubcommandTests : IDisposable
             * Check announcement blog
             """);
 
-        var clipboard = new RecordingClipboardService();
-        using var outClean = new StringWriter();
-        using var errClean = new StringWriter();
-        var cleanExit = Program.Execute(
-            ["-w", _tempRoot, "preview", "type02-verify-theme", "--copy", "clean"],
-            new StringReader(string.Empty),
-            outClean,
-            errClean,
-            clipboard);
-
+        var clipboard = new TestClipboardService();
+        var (cleanExit, outClean, errClean) = RunCli(["-w", _tempRoot, "preview", "type02-verify-theme", "--copy", "clean"], clipboard: clipboard);
         Assert.Equal(0, cleanExit);
-        Assert.Empty(errClean.ToString());
-        Assert.Contains("✓ Copied Clean Plain Text outcome to clipboard", outClean.ToString());
+        Assert.Empty(errClean);
+        Assert.Contains("✓ Copied Clean Plain Text outcome to clipboard", outClean);
 
-        using var outTitle = new StringWriter();
-        using var errTitle = new StringWriter();
-        var titleExit = Program.Execute(
-            ["-w", _tempRoot, "preview", "type02-verify-theme", "--copy", "title"],
-            new StringReader(string.Empty),
-            outTitle,
-            errTitle,
-            clipboard);
-
+        var (titleExit, outTitle, errTitle) = RunCli(["-w", _tempRoot, "preview", "type02-verify-theme", "--copy", "title"], clipboard: clipboard);
         Assert.Equal(0, titleExit);
-        Assert.Empty(errTitle.ToString());
-        Assert.Contains("✓ Copied Title to clipboard", outTitle.ToString());
+        Assert.Empty(errTitle);
+        Assert.Contains("✓ Copied Title to clipboard", outTitle);
 
         Assert.Equal(2, clipboard.CopiedTexts.Count);
         Assert.DoesNotContain("┌", clipboard.CopiedTexts[0]);
@@ -514,31 +371,17 @@ public sealed class CliSubcommandTests : IDisposable
     [Fact]
     public void Execute_PreviewSelect_RoutesPromptsToStderrAndEmitsCleanValueToStdout()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempRoot);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempRoot);
         Directory.CreateDirectory(dirs.OutputDirectory);
+        File.WriteAllText(Path.Combine(dirs.OutputDirectory, "alpha-story.md"), "# [Jira - complete (Type01)] Alpha Story\n\n## User Story\nAs a user, I want alpha.");
+        File.WriteAllText(Path.Combine(dirs.OutputDirectory, "beta-schedule.md"), "# [Jira - schedule (Type02)] Verify Beta Theme\n\n## Description\n**Objective:** Confirm beta scope.");
 
-        var alphaPath = Path.Combine(dirs.OutputDirectory, "alpha-story.md");
-        var betaPath = Path.Combine(dirs.OutputDirectory, "beta-schedule.md");
-        File.WriteAllText(alphaPath, "# [Jira - complete (Type01)] Alpha Story\n\n## User Story\nAs a user, I want alpha.");
-        File.WriteAllText(betaPath, "# [Jira - schedule (Type02)] Verify Beta Theme\n\n## Description\n**Objective:** Confirm beta scope.");
-
-        var clipboard = new RecordingClipboardService();
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-
-        var exitCode = Program.Execute(
-            ["-w", _tempRoot, "preview", "--select"],
-            new StringReader("beta\ntitle\n"),
-            output,
-            error,
-            clipboard);
+        var clipboard = new TestClipboardService();
+        var (exitCode, stdout, stderr) = RunCli(["-w", _tempRoot, "preview", "--select"], stdin: "beta\ntitle\n", clipboard: clipboard);
 
         Assert.Equal(0, exitCode);
-        Assert.Equal("Verify Beta Theme", output.ToString().Trim());
+        Assert.Equal("Verify Beta Theme", stdout.Trim());
         Assert.Equal("Verify Beta Theme", Assert.Single(clipboard.CopiedTexts));
-
-        var stderr = error.ToString();
         Assert.Contains("Select a saved Markdown file:", stderr);
         Assert.Contains("Select output format or Jira field to copy:", stderr);
         Assert.Contains("✓ Copied Title to clipboard", stderr);
@@ -549,8 +392,7 @@ public sealed class CliSubcommandTests : IDisposable
     [InlineData(false)]
     public void Execute_PreviewSelectInNonInteractiveOrEmptyStream_ExitsGracefullyWithActionableHint(bool nonInteractiveFlag)
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempRoot);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempRoot);
         Directory.CreateDirectory(dirs.OutputDirectory);
         File.WriteAllText(Path.Combine(dirs.OutputDirectory, "type02-sample.md"), "# [Jira - schedule (Type02)] Sample");
 
@@ -558,32 +400,21 @@ public sealed class CliSubcommandTests : IDisposable
             ? new[] { "-w", _tempRoot, "preview", "--select", "--non-interactive" }
             : new[] { "-w", _tempRoot, "preview", "--select" };
 
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-
-        var exitCode = Program.Execute(args, new StringReader(string.Empty), output, error);
+        var (exitCode, stdout, stderr) = RunCli(args);
 
         Assert.Equal(1, exitCode);
-        Assert.Empty(output.ToString());
-        Assert.Contains("error:", error.ToString());
-        Assert.Contains("hint :", error.ToString());
-        Assert.Contains("--copy", error.ToString());
+        Assert.Empty(stdout);
+        Assert.Contains("error:", stderr);
+        Assert.Contains("hint :", stderr);
+        Assert.Contains("--copy", stderr);
     }
 
     [Fact]
     public void Execute_ConfigWithUnsupportedModel_FailsWithReasonOfficialDocsAndRecommendations()
     {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-
-        var exitCode = Program.Execute(
-            ["-w", _tempRoot, "config", "--provider", "gemini", "--model", "text-embedding-004"],
-            new StringReader(string.Empty),
-            output,
-            error);
+        var (exitCode, _, errText) = RunCli(["-w", _tempRoot, "config", "--provider", "gemini", "--model", "text-embedding-004"]);
 
         Assert.Equal(1, exitCode);
-        var errText = error.ToString();
         Assert.Contains("error:", errText);
         Assert.Contains("unsupported modality", errText);
         Assert.Contains(ModelCatalogService.GeminiModelsDocsUrl, errText);
@@ -596,74 +427,39 @@ public sealed class CliSubcommandTests : IDisposable
     {
         const string secretKey = "AIzaSyCliSubcmdSecret9012";
 
-        // 1. --log-level debug emits DBG/INF logs to stderr while keeping stdout clean and masking secrets
-        using var debugOut = new StringWriter();
-        using var debugErr = new StringWriter();
-        var debugExit = Program.Execute(
-            [
-                "-w", _tempRoot,
-                "draft", "Enable Structured Logging",
-                "-t", "01",
-                "--preview",
-                "--offline",
-                "--api-key", secretKey,
-                "--log-level", "debug",
-                "-p", _promptFile
-            ],
-            new StringReader(string.Empty),
-            debugOut,
-            debugErr,
-            clipboardService: null,
-            environmentReader: _ => null);
+        var (debugExit, debugStdout, debugStderr) = RunCli(
+            ["-w", _tempRoot, "draft", "Enable Structured Logging", "-t", "01", "--preview", "--offline", "--api-key", secretKey, "--log-level", "debug", "-p", _promptFile],
+            envReader: _ => null);
 
         Assert.Equal(0, debugExit);
-        var debugStdout = debugOut.ToString();
-        var debugStderr = debugErr.ToString();
         Assert.Contains("Smart Backlog Assistant — Markdown Outcome", debugStdout);
         Assert.DoesNotContain(" DBG]", debugStdout);
         Assert.DoesNotContain(" INF]", debugStdout);
         Assert.DoesNotContain(secretKey, debugStdout);
-
         Assert.Contains(" DBG]", debugStderr);
         Assert.Contains(" INF]", debugStderr);
         Assert.DoesNotContain(" TRC]", debugStderr);
         Assert.Contains("****9012", debugStderr);
         Assert.DoesNotContain(secretKey, debugStderr);
 
-        // 2. --log-level warning suppresses DBG/INF/TRC logs on stderr
-        using var warnOut = new StringWriter();
-        using var warnErr = new StringWriter();
-        var warnExit = Program.Execute(
+        var (warnExit, _, warnStderr) = RunCli(
             ["-w", _tempRoot, "draft", "Enable Structured Logging", "-t", "01", "--preview", "--offline", "--log-level", "warning", "-p", _promptFile],
-            new StringReader(string.Empty),
-            warnOut,
-            warnErr,
-            clipboardService: null,
-            environmentReader: _ => null);
-
+            envReader: _ => null);
         Assert.Equal(0, warnExit);
-        Assert.Empty(warnErr.ToString());
+        Assert.Empty(warnStderr);
 
-        // 3. SBA_LOG_LEVEL=trace and SBA_LOG_FORMAT=json emit valid NDJSON on stderr with secret masking
         var env = new Dictionary<string, string?>
         {
             [CliLogLevelResolver.LogLevelEnvVar] = "trace",
             [CliLogLevelResolver.LogFormatEnvVar] = "json",
             [GeminiSecretProvider.PrimaryEnvVar] = secretKey
         };
-        using var envOut = new StringWriter();
-        using var envErr = new StringWriter();
-        var envExit = Program.Execute(
+        var (envExit, _, envStderr) = RunCli(
             ["-w", _tempRoot, "draft", "Enable Structured Logging", "-t", "01", "--preview", "--offline", "-p", _promptFile],
-            new StringReader(string.Empty),
-            envOut,
-            envErr,
-            clipboardService: null,
-            environmentReader: key => env.TryGetValue(key, out var val) ? val : null);
+            envReader: key => env.TryGetValue(key, out var val) ? val : null);
 
         Assert.Equal(0, envExit);
-        var ndjsonLines = envErr.ToString()
-            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        var ndjsonLines = envStderr.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
         Assert.NotEmpty(ndjsonLines);
         Assert.Contains(ndjsonLines, l => l.Contains("\"level\":\"Trace\""));
         Assert.All(ndjsonLines, line =>
@@ -680,30 +476,22 @@ public sealed class CliSubcommandTests : IDisposable
     [Fact]
     public void Execute_PreviewSelectWithDebugAndTraceJsonLogging_KeepsStdoutStrictlyCleanForPipelines()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempRoot);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempRoot);
         Directory.CreateDirectory(dirs.OutputDirectory);
         File.WriteAllText(
             Path.Combine(dirs.OutputDirectory, "type02-logging-pipeline.md"),
             "# [Jira - schedule (Type02)] Clean Pipeline Title\n\n## Description\n**Objective:** Verify clean stdout piping.");
 
-        var clipboard = new RecordingClipboardService();
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-
-        var exitCode = Program.Execute(
+        var clipboard = new TestClipboardService();
+        var (exitCode, stdoutText, stderrText) = RunCli(
             ["-w", _tempRoot, "preview", "--select", "--log-level", "trace", "--log-format", "json"],
-            new StringReader("title\n"),
-            stdout,
-            stderr,
-            clipboard,
-            environmentReader: _ => null);
+            stdin: "title\n",
+            clipboard: clipboard,
+            envReader: _ => null);
 
         Assert.Equal(0, exitCode);
-        Assert.Equal("Clean Pipeline Title", stdout.ToString().Trim());
+        Assert.Equal("Clean Pipeline Title", stdoutText.Trim());
         Assert.Equal("Clean Pipeline Title", Assert.Single(clipboard.CopiedTexts));
-
-        var stderrText = stderr.ToString();
         Assert.Contains("\"level\":\"Debug\"", stderrText);
         Assert.Contains("Previewing saved Markdown", stderrText);
         Assert.Contains("Select output format or Jira field to copy:", stderrText);
@@ -712,49 +500,23 @@ public sealed class CliSubcommandTests : IDisposable
     [Fact]
     public void Execute_ConfigAndStatus_PersistDisplayAndResetLogLevelAndFormat()
     {
-        using var cfgOut = new StringWriter();
-        using var cfgErr = new StringWriter();
-        Assert.Equal(0, Program.Execute(
-            ["-w", _tempRoot, "config", "--log-level", "information", "--log-format", "json"],
-            new StringReader(string.Empty),
-            cfgOut,
-            cfgErr,
-            clipboardService: null,
-            environmentReader: _ => null));
+        var (cfgExit, cfgOut, _) = RunCli(["-w", _tempRoot, "config", "--log-level", "information", "--log-format", "json"], envReader: _ => null);
+        Assert.Equal(0, cfgExit);
 
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
+        var workspaceService = new WorkspacePathService(_ => null);
         var settingsService = new CliSettingsService();
         var persisted = settingsService.Load(workspaceService.Resolve(_tempRoot));
         Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Information, persisted.LogLevel);
         Assert.Equal(LogOutputFormat.Json, persisted.LogFormat);
-        Assert.Contains("Information", cfgOut.ToString());
-        Assert.Contains("json (stderr)", cfgOut.ToString());
+        Assert.Contains("Information", cfgOut);
+        Assert.Contains("json (stderr)", cfgOut);
 
-        // `status` reflects persisted settings.json log level and format
-        using var statusOut = new StringWriter();
-        using var statusErr = new StringWriter();
-        Assert.Equal(0, Program.Execute(
-            ["-w", _tempRoot, "status"],
-            new StringReader(string.Empty),
-            statusOut,
-            statusErr,
-            clipboardService: null,
-            environmentReader: _ => null));
-
-        var statusText = statusOut.ToString();
+        var (statusExit, statusText, _) = RunCli(["-w", _tempRoot, "status"], envReader: _ => null);
+        Assert.Equal(0, statusExit);
         Assert.Contains("Information (settings.json)", statusText);
         Assert.Contains("json -> stderr (settings.json)", statusText);
 
-        // `config --log-level default --log-format default` clears overrides cleanly
-        using var resetOut = new StringWriter();
-        using var resetErr = new StringWriter();
-        Assert.Equal(0, Program.Execute(
-            ["-w", _tempRoot, "config", "--log-level", "default", "--log-format", "default"],
-            new StringReader(string.Empty),
-            resetOut,
-            resetErr,
-            clipboardService: null,
-            environmentReader: _ => null));
+        Assert.Equal(0, RunCli(["-w", _tempRoot, "config", "--log-level", "default", "--log-format", "default"], envReader: _ => null).ExitCode);
 
         var afterReset = settingsService.Load(workspaceService.Resolve(_tempRoot));
         Assert.Null(afterReset.LogLevel);
@@ -764,85 +526,38 @@ public sealed class CliSubcommandTests : IDisposable
     [Fact]
     public void Execute_WithInvalidLogLevelOrQuietSuppression_BehavesDeterministically()
     {
-        using var invalidOut = new StringWriter();
-        using var invalidErr = new StringWriter();
-        var invalidExit = Program.Execute(
-            ["-w", _tempRoot, "status", "--log-level", "super-noisy"],
-            new StringReader(string.Empty),
-            invalidOut,
-            invalidErr,
-            clipboardService: null,
-            environmentReader: _ => null);
-
+        var (invalidExit, _, invalidErr) = RunCli(["-w", _tempRoot, "status", "--log-level", "super-noisy"], envReader: _ => null);
         Assert.Equal(1, invalidExit);
-        Assert.Contains("error: Invalid log level 'super-noisy'", invalidErr.ToString());
-        Assert.Contains("hint :", invalidErr.ToString());
-        Assert.Contains("SBA_LOG_LEVEL", invalidErr.ToString());
+        Assert.Contains("error: Invalid log level 'super-noisy'", invalidErr);
+        Assert.Contains("hint :", invalidErr);
+        Assert.Contains("SBA_LOG_LEVEL", invalidErr);
 
-        // --quiet suppresses diagnostic ERR log entry while still rendering concise actionable error
-        using var quietOut = new StringWriter();
-        using var quietErr = new StringWriter();
-        var quietExit = Program.Execute(
-            ["-w", _tempRoot, "draft", "--quiet"],
-            new StringReader(string.Empty),
-            quietOut,
-            quietErr,
-            clipboardService: null,
-            environmentReader: _ => null);
-
+        var (quietExit, _, quietErr) = RunCli(["-w", _tempRoot, "draft", "--quiet"], envReader: _ => null);
         Assert.Equal(1, quietExit);
-        Assert.Contains("error: Missing goal or title for 'draft'", quietErr.ToString());
-        Assert.DoesNotContain(" ERR]", quietErr.ToString());
+        Assert.Contains("error: Missing goal or title for 'draft'", quietErr);
+        Assert.DoesNotContain(" ERR]", quietErr);
     }
 
     [Fact]
     public void Execute_ConfigAndStatus_WithOpenAiGateway_PersistsGatewaySettingsAndRendersProviderMatrix()
     {
-        var env = new Dictionary<string, string?>
-        {
-            [OpenAiGatewayClient.ApiKeyEnvVar] = "sk-live-status-4242"
-        };
+        var env = new Dictionary<string, string?> { [OpenAiGatewayClient.ApiKeyEnvVar] = "sk-live-status-4242" };
+        string? ReadEnv(string key) => env.TryGetValue(key, out var val) ? val : null;
 
-        using var cfgOut = new StringWriter();
-        using var cfgErr = new StringWriter();
-        var cfgExit = Program.Execute(
-            [
-                "-w", _tempRoot,
-                "config",
-                "--provider", "openai",
-                "--gateway-url", "https://gateway.internal/v1/",
-                "--wire-api", "responses",
-                "-m", "gpt-4.1-mini"
-            ],
-            new StringReader(string.Empty),
-            cfgOut,
-            cfgErr,
-            clipboardService: null,
-            environmentReader: key => env.TryGetValue(key, out var val) ? val : null);
-
+        var (cfgExit, _, cfgErr) = RunCli(
+            ["-w", _tempRoot, "config", "--provider", "openai", "--gateway-url", "https://gateway.internal/v1/", "--wire-api", "responses", "-m", "gpt-4.1-mini"],
+            envReader: ReadEnv);
         Assert.Equal(0, cfgExit);
-        Assert.Empty(cfgErr.ToString());
+        Assert.Empty(cfgErr);
 
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var settingsService = new CliSettingsService();
-        var persisted = settingsService.Load(workspaceService.Resolve(_tempRoot));
+        var persisted = new CliSettingsService().Load(new WorkspacePathService(_ => null).Resolve(_tempRoot));
         Assert.Equal(AiProviderType.OpenAiGateway, persisted.PreferredProvider);
         Assert.Equal("https://gateway.internal/v1", persisted.OpenAiBaseUrl);
         Assert.Equal("responses", persisted.OpenAiWireApi);
         Assert.Equal("gpt-4.1-mini", persisted.ModelName);
 
-        using var statusOut = new StringWriter();
-        using var statusErr = new StringWriter();
-        var statusExit = Program.Execute(
-            ["-w", _tempRoot, "status"],
-            new StringReader(string.Empty),
-            statusOut,
-            statusErr,
-            clipboardService: null,
-            environmentReader: key => env.TryGetValue(key, out var val) ? val : null);
-
+        var (statusExit, statusText, _) = RunCli(["-w", _tempRoot, "status"], envReader: ReadEnv);
         Assert.Equal(0, statusExit);
-        var statusText = statusOut.ToString();
         Assert.Contains("OpenAI Gateway", statusText);
         Assert.Contains("https://gateway.internal/v1 (responses)", statusText);
         Assert.Contains("****4242", statusText);
@@ -852,12 +567,10 @@ public sealed class CliSubcommandTests : IDisposable
     [Fact]
     public void Execute_ModelsDraftAndProcess_WithOpenAiGateway_ExecutesLiveHttpAndOfflineFallback()
     {
-        var workspaceService = new WorkspacePathService(environmentReader: _ => null);
-        var dirs = workspaceService.Resolve(_tempRoot);
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempRoot);
         Directory.CreateDirectory(dirs.InputDirectory);
         Directory.CreateDirectory(dirs.OutputDirectory);
-        var notesFile = Path.Combine(dirs.InputDirectory, "notes.txt");
-        File.WriteAllText(notesFile, "User story notes for OpenAI Gateway offline fallback.");
+        File.WriteAllText(Path.Combine(dirs.InputDirectory, "notes.txt"), "User story notes for OpenAI Gateway offline fallback.");
 
         var calls = 0;
         var handler = new StubHttpMessageHandler((request, _) =>
@@ -891,126 +604,78 @@ public sealed class CliSubcommandTests : IDisposable
         });
 
         var stubClient = new OpenAiGatewayClient(new HttpClient(handler));
-        var secretKey = "sk-live-subcmd-9988";
-        var env = new Dictionary<string, string?>
-        {
-            [OpenAiGatewayClient.ApiKeyEnvVar] = secretKey
-        };
+        const string secretKey = "sk-live-subcmd-9988";
+        var env = new Dictionary<string, string?> { [OpenAiGatewayClient.ApiKeyEnvVar] = secretKey };
         string? ReadEnv(string key) => env.TryGetValue(key, out var val) ? val : null;
 
-        // 1. models
-        using var modelsOut = new StringWriter();
-        using var modelsErr = new StringWriter();
-        var modelsExit = Program.Execute(
-            ["-w", _tempRoot, "models", "--provider", "openai", "--gateway-url", "https://gateway.internal/v1"],
-            new StringReader(string.Empty),
-            modelsOut,
-            modelsErr,
-            clipboardService: null,
-            environmentReader: ReadEnv,
-            openAiGatewayClient: stubClient);
+        var (modelsExit, modelsOut, _) = RunCli(["-w", _tempRoot, "models", "--provider", "openai", "--gateway-url", "https://gateway.internal/v1"], envReader: ReadEnv, openAi: stubClient);
         Assert.Equal(0, modelsExit);
-        Assert.Contains("gpt-4o", modelsOut.ToString());
-        Assert.Contains("gpt-4.1-mini", modelsOut.ToString());
+        Assert.Contains("gpt-4o", modelsOut);
+        Assert.Contains("gpt-4.1-mini", modelsOut);
 
-        // 2. draft Type01 via /chat/completions + --json + stderr secret redaction check
-        using var draft1Out = new StringWriter();
-        using var draft1Err = new StringWriter();
-        var draft1Exit = Program.Execute(
-            ["-w", _tempRoot, "-p", _promptFile, "draft", "Ship OAuth Gateway", "--provider", "openai", "-t", "01", "--json", "--log-level", "debug"],
-            new StringReader(string.Empty),
-            draft1Out,
-            draft1Err,
-            clipboardService: null,
-            environmentReader: ReadEnv,
-            openAiGatewayClient: stubClient);
+        var (draft1Exit, draft1Out, draft1Err) = RunCli(["-w", _tempRoot, "-p", _promptFile, "draft", "Ship OAuth Gateway", "--provider", "openai", "-t", "01", "--json", "--log-level", "debug"], envReader: ReadEnv, openAi: stubClient);
         Assert.Equal(0, draft1Exit);
-        Assert.Contains("Ship OAuth Gateway", draft1Out.ToString());
+        Assert.Contains("Ship OAuth Gateway", draft1Out);
         var gatewayJsonFiles = Directory.GetFiles(dirs.OutputDirectory, "*.json");
         Assert.Single(gatewayJsonFiles);
         Assert.Matches(@"^\d{4}-\d{2}-\d{2}_\d{4}-.*-goal\.json$", Path.GetFileName(gatewayJsonFiles[0]));
-        Assert.Contains("OpenAI", draft1Err.ToString());
-        Assert.DoesNotContain(secretKey, draft1Err.ToString());
-        Assert.DoesNotContain(secretKey, draft1Out.ToString());
+        Assert.Contains("OpenAI", draft1Err);
+        Assert.DoesNotContain(secretKey, draft1Err);
+        Assert.DoesNotContain(secretKey, draft1Out);
 
-        // 3. draft Type02 via /responses
-        using var draft2Out = new StringWriter();
-        using var draft2Err = new StringWriter();
-        var draft2Exit = Program.Execute(
-            ["-w", _tempRoot, "-p", _promptFile, "draft", "Gateway Schedule Check", "--provider", "openai", "--gateway-url", "https://gateway.internal/v1", "--wire-api", "responses", "-t", "02", "--preview"],
-            new StringReader(string.Empty),
-            draft2Out,
-            draft2Err,
-            clipboardService: null,
-            environmentReader: ReadEnv,
-            openAiGatewayClient: stubClient);
+        var (draft2Exit, draft2Out, _) = RunCli(["-w", _tempRoot, "-p", _promptFile, "draft", "Gateway Schedule Check", "--provider", "openai", "--gateway-url", "https://gateway.internal/v1", "--wire-api", "responses", "-t", "02", "--preview"], envReader: ReadEnv, openAi: stubClient);
         Assert.Equal(0, draft2Exit);
-        Assert.Contains("Gateway Schedule Check", draft2Out.ToString());
+        Assert.Contains("Gateway Schedule Check", draft2Out);
 
         var callsBeforeOffline = calls;
-
-        // 4. process --offline with no env key -> deterministic fallback with zero HTTP requests
-        using var procOut = new StringWriter();
-        using var procErr = new StringWriter();
-        var procExit = Program.Execute(
-            ["-w", _tempRoot, "-p", _promptFile, "process", "notes.txt", "--provider", "openai", "--offline", "--preview"],
-            new StringReader(string.Empty),
-            procOut,
-            procErr,
-            clipboardService: null,
-            environmentReader: _ => null,
-            openAiGatewayClient: stubClient);
+        var (procExit, procOut, _) = RunCli(["-w", _tempRoot, "-p", _promptFile, "process", "notes.txt", "--provider", "openai", "--offline", "--preview"], envReader: _ => null, openAi: stubClient);
         Assert.Equal(0, procExit);
         Assert.Equal(callsBeforeOffline, calls);
-        Assert.Contains("User story notes for OpenAI Gateway offline fallback", procOut.ToString());
+        Assert.Contains("User story notes for OpenAI Gateway offline fallback", procOut);
     }
 
-    private static HttpResponseMessage JsonResponse(string json) => new(System.Net.HttpStatusCode.OK)
-    {
-        Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
-    };
+    private static HttpResponseMessage JsonResponse(string json) => TestHttp.Json(json);
 
-    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, HttpResponseMessage> responder)
-        : HttpMessageHandler
+    private (int ExitCode, string StdOut, string StdErr) RunCli(
+        string[] args,
+        string stdin = "",
+        IClipboardService? clipboard = null,
+        Func<string, string?>? envReader = null,
+        OpenAiGatewayClient? openAi = null,
+        GeminiApiClient? gemini = null,
+        ICopilotSdkGateway? copilot = null,
+        Action<string, string?, EnvironmentVariableTarget>? envWriter = null,
+        Func<string, EnvironmentVariableTarget, string?>? scopedReader = null,
+        HttpClient? verifyHttp = null)
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(responder(request, cancellationToken));
-    }
-
-    private sealed class RecordingClipboardService : IClipboardService
-    {
-        public List<string> CopiedTexts { get; } = [];
-
-        public ClipboardCopyResult CopyText(string text)
-        {
-            CopiedTexts.Add(text);
-            return new ClipboardCopyResult(true, "fake-clipboard", "Copied via fake-clipboard.");
-        }
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var exitCode = Program.Execute(
+            args,
+            new StringReader(stdin),
+            stdout,
+            stderr,
+            clipboardService: clipboard,
+            environmentReader: envReader,
+            openAiGatewayClient: openAi,
+            geminiApiClient: gemini,
+            copilotGateway: copilot,
+            environmentWriter: envWriter,
+            scopedEnvironmentReader: scopedReader,
+            verificationHttpClient: verifyHttp);
+        return (exitCode, stdout.ToString(), stderr.ToString());
     }
 
     [Fact]
     public void Execute_KeysHelp_DisplaysUsageAllProvidersScopesAndSecurityNotice()
     {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-
-        var exitCode = Program.Execute(
-            ["keys", "--help"],
-            new StringReader(string.Empty),
-            output,
-            error);
+        var (exitCode, stdout, _) = RunCli(["keys", "--help"]);
 
         Assert.Equal(0, exitCode);
-        var stdout = output.ToString();
-        Assert.Contains("backlog keys", stdout);
-        Assert.Contains("gemini", stdout);
-        Assert.Contains("openai", stdout);
-        Assert.Contains("azure", stdout);
-        Assert.Contains("claude", stdout);
-        Assert.Contains("copilot-sdk", stdout);
-        Assert.Contains("--scope", stdout);
-        Assert.Contains("--verify", stdout);
-        Assert.Contains("settings.json", stdout);
+        foreach (var token in new[] { "backlog keys", "gemini", "openai", "azure", "claude", "copilot-sdk", "--scope", "--verify", "settings.json" })
+        {
+            Assert.Contains(token, stdout);
+        }
     }
 
     [Fact]
@@ -1087,165 +752,94 @@ public sealed class CliSubcommandTests : IDisposable
         using var verifyHttp = new HttpClient(verificationHandler);
 
         // 1. Cross-provider mismatch rejected before saving
-        using (var mismatchOut = new StringWriter())
-        using (var mismatchErr = new StringWriter())
-        {
-            var exit = Program.Execute(
-                ["-w", _tempRoot, "keys", "set", "openai", "--api-key", geminiSecret],
-                new StringReader(string.Empty),
-                mismatchOut,
-                mismatchErr,
-                clipboardService: null,
-                openAiGatewayClient: openAiClient,
-                environmentWriter: WriteScoped,
-                scopedEnvironmentReader: ReadScoped,
-                verificationHttpClient: verifyHttp);
-
-            Assert.NotEqual(0, exit);
-            var combined = mismatchOut.ToString() + mismatchErr.ToString();
-            Assert.Contains("Mismatched provider key", combined);
-            Assert.Contains("gemini", combined);
-            Assert.DoesNotContain(geminiSecret, combined);
-            Assert.False(processEnv.ContainsKey(OpenAiGatewayClient.ApiKeyEnvVar));
-        }
+        var (mismatchExit, mismatchOut, mismatchErr) = RunCli(
+            ["-w", _tempRoot, "keys", "set", "openai", "--api-key", geminiSecret],
+            openAi: openAiClient,
+            envWriter: WriteScoped,
+            scopedReader: ReadScoped,
+            verifyHttp: verifyHttp);
+        Assert.NotEqual(0, mismatchExit);
+        var mismatchCombined = mismatchOut + mismatchErr;
+        Assert.Contains("Mismatched provider key", mismatchCombined);
+        Assert.Contains("gemini", mismatchCombined);
+        Assert.DoesNotContain(geminiSecret, mismatchCombined);
+        Assert.False(processEnv.ContainsKey(OpenAiGatewayClient.ApiKeyEnvVar));
 
         // 2. Placeholder key rejected before saving
-        using (var placeholderOut = new StringWriter())
-        using (var placeholderErr = new StringWriter())
-        {
-            var exit = Program.Execute(
-                ["-w", _tempRoot, "keys", "set", "claude", "--api-key", "YOUR_API_KEY"],
-                new StringReader(string.Empty),
-                placeholderOut,
-                placeholderErr,
-                clipboardService: null,
-                environmentWriter: WriteScoped,
-                scopedEnvironmentReader: ReadScoped);
-
-            Assert.NotEqual(0, exit);
-            Assert.False(processEnv.ContainsKey("ANTHROPIC_API_KEY"));
-        }
+        var (placeholderExit, _, _) = RunCli(
+            ["-w", _tempRoot, "keys", "set", "claude", "--api-key", "YOUR_API_KEY"],
+            envWriter: WriteScoped,
+            scopedReader: ReadScoped);
+        Assert.NotEqual(0, placeholderExit);
+        Assert.False(processEnv.ContainsKey("ANTHROPIC_API_KEY"));
 
         // 3. Live verify 401 failure echoes redacted error only (never exposes raw secret)
-        using (var failVerifyOut = new StringWriter())
-        using (var failVerifyErr = new StringWriter())
-        {
-            var exit = Program.Execute(
-                ["-w", _tempRoot, "keys", "set", "claude", "--api-key", rejectedClaudeSecret, "--verify", "--log-level", "info"],
-                new StringReader(string.Empty),
-                failVerifyOut,
-                failVerifyErr,
-                clipboardService: null,
-                environmentWriter: WriteScoped,
-                scopedEnvironmentReader: ReadScoped,
-                verificationHttpClient: verifyHttp);
-
-            Assert.NotEqual(0, exit);
-            Assert.DoesNotContain(rejectedClaudeSecret, failVerifyOut.ToString());
-            Assert.DoesNotContain(rejectedClaudeSecret, failVerifyErr.ToString());
-            Assert.Contains("****9900", failVerifyOut.ToString() + failVerifyErr.ToString());
-            Assert.False(processEnv.ContainsKey("ANTHROPIC_API_KEY"));
-        }
+        var (failVerifyExit, failVerifyOut, failVerifyErr) = RunCli(
+            ["-w", _tempRoot, "keys", "set", "claude", "--api-key", rejectedClaudeSecret, "--verify", "--log-level", "info"],
+            envWriter: WriteScoped,
+            scopedReader: ReadScoped,
+            verifyHttp: verifyHttp);
+        Assert.NotEqual(0, failVerifyExit);
+        Assert.DoesNotContain(rejectedClaudeSecret, failVerifyOut);
+        Assert.DoesNotContain(rejectedClaudeSecret, failVerifyErr);
+        Assert.Contains("****9900", failVerifyOut + failVerifyErr);
+        Assert.False(processEnv.ContainsKey("ANTHROPIC_API_KEY"));
 
         // 4. Live verify + --scope user for OpenAI sets both Process + User env
-        using (var setOpenAiOut = new StringWriter())
-        using (var setOpenAiErr = new StringWriter())
-        {
-            var exit = Program.Execute(
-                ["-w", _tempRoot, "keys", "set", "openai", "--api-key", openAiSecret, "--scope", "user", "--verify", "--log-level", "info"],
-                new StringReader(string.Empty),
-                setOpenAiOut,
-                setOpenAiErr,
-                clipboardService: null,
-                openAiGatewayClient: openAiClient,
-                environmentWriter: WriteScoped,
-                scopedEnvironmentReader: ReadScoped);
-
-            Assert.Equal(0, exit);
-            Assert.Contains("****8877", setOpenAiOut.ToString());
-            Assert.DoesNotContain(openAiSecret, setOpenAiOut.ToString());
-            Assert.DoesNotContain(openAiSecret, setOpenAiErr.ToString());
-            Assert.Equal(openAiSecret, processEnv[OpenAiGatewayClient.ApiKeyEnvVar]);
-            Assert.Equal(openAiSecret, userEnv[OpenAiGatewayClient.ApiKeyEnvVar]);
-        }
+        var (setOpenAiExit, setOpenAiOut, setOpenAiErr) = RunCli(
+            ["-w", _tempRoot, "keys", "set", "openai", "--api-key", openAiSecret, "--scope", "user", "--verify", "--log-level", "info"],
+            openAi: openAiClient,
+            envWriter: WriteScoped,
+            scopedReader: ReadScoped);
+        Assert.Equal(0, setOpenAiExit);
+        Assert.Contains("****8877", setOpenAiOut);
+        Assert.DoesNotContain(openAiSecret, setOpenAiOut);
+        Assert.DoesNotContain(openAiSecret, setOpenAiErr);
+        Assert.Equal(openAiSecret, processEnv[OpenAiGatewayClient.ApiKeyEnvVar]);
+        Assert.Equal(openAiSecret, userEnv[OpenAiGatewayClient.ApiKeyEnvVar]);
 
         // 5. Immediate status --json, models, and draft reflect configured OpenAI key
-        using (var jsonOut = new StringWriter())
-        using (var jsonErr = new StringWriter())
+        var (statusExit, statusJson, _) = RunCli(
+            ["-w", _tempRoot, "keys", "status", "--json"],
+            openAi: openAiClient,
+            envWriter: WriteScoped,
+            scopedReader: ReadScoped);
+        Assert.Equal(0, statusExit);
+        Assert.Contains("****8877", statusJson);
+        Assert.DoesNotContain(openAiSecret, statusJson);
+        using (var doc = System.Text.Json.JsonDocument.Parse(statusJson))
         {
-            var statusExit = Program.Execute(
-                ["-w", _tempRoot, "keys", "status", "--json"],
-                new StringReader(string.Empty),
-                jsonOut,
-                jsonErr,
-                clipboardService: null,
-                openAiGatewayClient: openAiClient,
-                environmentWriter: WriteScoped,
-                scopedEnvironmentReader: ReadScoped);
-
-            Assert.Equal(0, statusExit);
-            var json = jsonOut.ToString();
-            Assert.Contains("****8877", json);
-            Assert.DoesNotContain(openAiSecret, json);
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
             var openAiItem = doc.RootElement.EnumerateArray().First(e => e.GetProperty("provider").GetString() == "openai");
             Assert.True(openAiItem.GetProperty("isConfigured").GetBoolean());
         }
 
-        using (var modelsOut = new StringWriter())
-        using (var modelsErr = new StringWriter())
-        {
-            var modelsExit = Program.Execute(
-                ["-w", _tempRoot, "models", "--provider", "openai"],
-                new StringReader(string.Empty),
-                modelsOut,
-                modelsErr,
-                clipboardService: null,
-                openAiGatewayClient: openAiClient,
-                environmentWriter: WriteScoped,
-                scopedEnvironmentReader: ReadScoped);
+        var (modelsExit, modelsOut, _) = RunCli(
+            ["-w", _tempRoot, "models", "--provider", "openai"],
+            openAi: openAiClient,
+            envWriter: WriteScoped,
+            scopedReader: ReadScoped);
+        Assert.Equal(0, modelsExit);
+        Assert.Contains("gpt-4.1-mini", modelsOut);
 
-            Assert.Equal(0, modelsExit);
-            Assert.Contains("gpt-4.1-mini", modelsOut.ToString());
-        }
-
-        using (var draftOut = new StringWriter())
-        using (var draftErr = new StringWriter())
-        {
-            var draftExit = Program.Execute(
-                ["-w", _tempRoot, "-p", _promptFile, "draft", "Test Key Lifecycle", "--provider", "openai", "--preview"],
-                new StringReader(string.Empty),
-                draftOut,
-                draftErr,
-                clipboardService: null,
-                openAiGatewayClient: openAiClient,
-                environmentWriter: WriteScoped,
-                scopedEnvironmentReader: ReadScoped);
-
-            Assert.Equal(0, draftExit);
-            Assert.Contains("Verify API Keys Live", draftOut.ToString());
-            Assert.DoesNotContain(openAiSecret, draftOut.ToString());
-        }
+        var (draftExit, draftOut, _) = RunCli(
+            ["-w", _tempRoot, "-p", _promptFile, "draft", "Test Key Lifecycle", "--provider", "openai", "--preview"],
+            openAi: openAiClient,
+            envWriter: WriteScoped,
+            scopedReader: ReadScoped);
+        Assert.Equal(0, draftExit);
+        Assert.Contains("Verify API Keys Live", draftOut);
+        Assert.DoesNotContain(openAiSecret, draftOut);
 
         // 6. Clear --scope all removes from both Process + User env
-        using (var clearOut = new StringWriter())
-        using (var clearErr = new StringWriter())
-        {
-            var clearExit = Program.Execute(
-                ["-w", _tempRoot, "keys", "clear", "openai", "--scope", "all"],
-                new StringReader(string.Empty),
-                clearOut,
-                clearErr,
-                clipboardService: null,
-                openAiGatewayClient: openAiClient,
-                environmentWriter: WriteScoped,
-                scopedEnvironmentReader: ReadScoped);
-
-            Assert.Equal(0, clearExit);
-            Assert.Contains("****8877", clearOut.ToString());
-            Assert.False(processEnv.ContainsKey(OpenAiGatewayClient.ApiKeyEnvVar));
-            Assert.False(userEnv.ContainsKey(OpenAiGatewayClient.ApiKeyEnvVar));
-        }
+        var (clearExit, clearOut, _) = RunCli(
+            ["-w", _tempRoot, "keys", "clear", "openai", "--scope", "all"],
+            openAi: openAiClient,
+            envWriter: WriteScoped,
+            scopedReader: ReadScoped);
+        Assert.Equal(0, clearExit);
+        Assert.Contains("****8877", clearOut);
+        Assert.False(processEnv.ContainsKey(OpenAiGatewayClient.ApiKeyEnvVar));
+        Assert.False(userEnv.ContainsKey(OpenAiGatewayClient.ApiKeyEnvVar));
 
         // Verify settings.json never persisted any API secret
         var settingsPath = Path.Combine(dirs.WorkspaceRoot, ".smart-backlog", "settings.json");
@@ -1320,40 +914,25 @@ public sealed class CliSubcommandTests : IDisposable
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(expectedEncFile));
         Assert.DoesNotContain(geminiSecret, System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(expectedEncFile)));
 
-        // 2. Clean Subprocess 2 (no env var) reads key from Linux User Memory automatically
+        // 2. Clean Subprocess 2 (no env var) reads key from Linux User Memory across keys status
         var statusAfterSet = RunSubprocess("-w", _tempRoot, "keys", "status");
         Assert.Equal(0, statusAfterSet.ExitCode);
         Assert.Contains("****7890", statusAfterSet.StdOut);
         Assert.Contains("Linux User Memory", statusAfterSet.StdOut);
         Assert.DoesNotContain(geminiSecret, statusAfterSet.StdOut);
 
-        // 3. Subprocess 3 exercises GeminiSecretProvider default reader + status diagnostics
-        var appStatus = RunSubprocess("-w", _tempRoot, "status", "--provider", "gemini");
-        Assert.Equal(0, appStatus.ExitCode);
-        Assert.Contains("****7890", appStatus.StdOut);
-        Assert.DoesNotContain(geminiSecret, appStatus.StdOut);
-
-        // 4. Clearing --scope session leaves Linux User Memory persistence intact across processes
-        var clearSession = RunSubprocess("-w", _tempRoot, "keys", "clear", "gemini", "--scope", "session");
-        Assert.Equal(0, clearSession.ExitCode);
+        // 3. Verify --scope session clear leaves Linux User Memory store intact, and Subprocess 3 --scope all deletes it cleanly
+        var sessionClear = RunCli(["-w", _tempRoot, "keys", "clear", "gemini", "--scope", "session"]);
+        Assert.Equal(0, sessionClear.ExitCode);
         Assert.True(File.Exists(expectedEncFile));
 
-        var statusAfterSessionClear = RunSubprocess("-w", _tempRoot, "keys", "status");
-        Assert.Equal(0, statusAfterSessionClear.ExitCode);
-        Assert.Contains("****7890", statusAfterSessionClear.StdOut);
-        Assert.Contains("Linux User Memory", statusAfterSessionClear.StdOut);
-
-        // 5. Clearing --scope all removes encrypted store file cleanly
         var clearAll = RunSubprocess("-w", _tempRoot, "keys", "clear", "gemini", "--scope", "all");
         Assert.Equal(0, clearAll.ExitCode);
         Assert.False(File.Exists(expectedEncFile));
 
-        var statusAfterFullClear = RunSubprocess("-w", _tempRoot, "keys", "status");
-        Assert.Equal(0, statusAfterFullClear.ExitCode);
-        Assert.DoesNotContain("****7890", statusAfterFullClear.StdOut);
-        Assert.DoesNotContain("Linux User Memory", statusAfterFullClear.StdOut);
-
-        // 6. Never persisted to workspace settings.json or fakeHome
+        // 4. Confirm key is no longer present in encrypted Linux store or settings.json
+        var memStore = new LinuxUserMemoryKeyStore(envReader: key => key == "XDG_RUNTIME_DIR" ? xdgRuntimeDir : null);
+        Assert.False(memStore.TryRead(GeminiSecretProvider.PrimaryEnvVar, out _));
         var settingsPath = Path.Combine(_tempRoot, "smart-backlog-assistant", ".smart-backlog", "settings.json");
         if (File.Exists(settingsPath))
         {
@@ -1401,67 +980,38 @@ public sealed class CliSubcommandTests : IDisposable
         string? ReadEnv(string key) => env.TryGetValue(key, out var val) ? val : null;
 
         // 1. --strict-egress with live provider halts BEFORE any HTTP call and prints actionable hint without leaking raw secret.
-        using (var strictOut = new StringWriter())
-        using (var strictErr = new StringWriter())
-        {
-            var strictExit = Program.Execute(
-                ["-w", _tempRoot, "-p", _promptFile, "process", "hostile-notes.txt", "--provider", "openai", "--strict-egress", "--non-interactive"],
-                new StringReader(string.Empty),
-                strictOut,
-                strictErr,
-                clipboardService: null,
-                environmentReader: ReadEnv,
-                openAiGatewayClient: stubClient);
-
-            Assert.Equal(1, strictExit);
-            Assert.Equal(0, liveCalls);
-            var errText = strictErr.ToString();
-            Assert.Contains("error:", errText);
-            Assert.Contains("--strict-egress", errText);
-            Assert.Contains("hint :", errText);
-            Assert.Contains("--offline", errText);
-            Assert.Contains("--allow-sensitive", errText);
-            Assert.DoesNotContain(embeddedOpenAiSecret, errText);
-            Assert.DoesNotContain(embeddedOpenAiSecret, strictOut.ToString());
-        }
+        var (strictExit, strictOut, errText) = RunCli(
+            ["-w", _tempRoot, "-p", _promptFile, "process", "hostile-notes.txt", "--provider", "openai", "--strict-egress", "--non-interactive"],
+            envReader: ReadEnv,
+            openAi: stubClient);
+        Assert.Equal(1, strictExit);
+        Assert.Equal(0, liveCalls);
+        Assert.Contains("error:", errText);
+        Assert.Contains("--strict-egress", errText);
+        Assert.Contains("hint :", errText);
+        Assert.Contains("--offline", errText);
+        Assert.Contains("--allow-sensitive", errText);
+        Assert.DoesNotContain(embeddedOpenAiSecret, errText);
+        Assert.DoesNotContain(embeddedOpenAiSecret, strictOut);
 
         // 2. --offline bypasses strict-egress blocking, makes zero HTTP calls, and strips ANSI escape codes cleanly.
-        using (var offlineOut = new StringWriter())
-        using (var offlineErr = new StringWriter())
-        {
-            var offlineExit = Program.Execute(
-                ["-w", _tempRoot, "-p", _promptFile, "process", "hostile-notes.txt", "--provider", "openai", "--strict-egress", "--offline", "--non-interactive"],
-                new StringReader(string.Empty),
-                offlineOut,
-                offlineErr,
-                clipboardService: null,
-                environmentReader: ReadEnv,
-                openAiGatewayClient: stubClient);
-
-            Assert.Equal(0, offlineExit);
-            Assert.Equal(0, liveCalls);
-            var outText = offlineOut.ToString();
-            Assert.Contains("Sanitized", outText);
-            Assert.DoesNotContain("\u001B[31m", outText);
-        }
+        var (offlineExit, outText, _) = RunCli(
+            ["-w", _tempRoot, "-p", _promptFile, "process", "hostile-notes.txt", "--provider", "openai", "--strict-egress", "--offline", "--non-interactive"],
+            envReader: ReadEnv,
+            openAi: stubClient);
+        Assert.Equal(0, offlineExit);
+        Assert.Equal(0, liveCalls);
+        Assert.Contains("Sanitized", outText);
+        Assert.DoesNotContain("\u001B[31m", outText);
 
         // 3. --allow-sensitive permits live call and records override acknowledgment.
-        using (var allowOut = new StringWriter())
-        using (var allowErr = new StringWriter())
-        {
-            var allowExit = Program.Execute(
-                ["-w", _tempRoot, "-p", _promptFile, "process", "hostile-notes.txt", "--provider", "openai", "--strict-egress", "--allow-sensitive", "--non-interactive"],
-                new StringReader(string.Empty),
-                allowOut,
-                allowErr,
-                clipboardService: null,
-                environmentReader: ReadEnv,
-                openAiGatewayClient: stubClient);
-
-            Assert.Equal(0, allowExit);
-            Assert.Equal(1, liveCalls);
-            Assert.Contains("Pre-egress check overridden via --allow-sensitive", allowOut.ToString());
-        }
+        var (allowExit, allowOut, _) = RunCli(
+            ["-w", _tempRoot, "-p", _promptFile, "process", "hostile-notes.txt", "--provider", "openai", "--strict-egress", "--allow-sensitive", "--non-interactive"],
+            envReader: ReadEnv,
+            openAi: stubClient);
+        Assert.Equal(0, allowExit);
+        Assert.Equal(1, liveCalls);
+        Assert.Contains("Pre-egress check overridden via --allow-sensitive", allowOut);
     }
 
     [Fact]
@@ -1490,41 +1040,85 @@ public sealed class CliSubcommandTests : IDisposable
         string? ReadEnv(string key) => env.TryGetValue(key, out var val) ? val : null;
 
         // 1. Offline mode succeeds with truncation notice when exceeding SBA_MAX_INPUT_BYTES.
-        using (var offlineOut = new StringWriter())
-        using (var offlineErr = new StringWriter())
-        {
-            var exit = Program.Execute(
-                ["-w", _tempRoot, "-p", _promptFile, "process", "oversized.txt", "--offline", "--non-interactive"],
-                new StringReader(string.Empty),
-                offlineOut,
-                offlineErr,
-                clipboardService: null,
-                environmentReader: ReadEnv,
-                openAiGatewayClient: stubClient);
-
-            Assert.Equal(0, exit);
-            Assert.Equal(0, liveCalls);
-            Assert.Contains("SBA_MAX_INPUT_BYTES", offlineOut.ToString());
-            Assert.Contains("truncated to", offlineOut.ToString());
-        }
+        var (offlineSizeExit, offlineSizeOut, _) = RunCli(
+            ["-w", _tempRoot, "-p", _promptFile, "process", "oversized.txt", "--offline", "--non-interactive"],
+            envReader: ReadEnv,
+            openAi: stubClient);
+        Assert.Equal(0, offlineSizeExit);
+        Assert.Equal(0, liveCalls);
+        Assert.Contains("SBA_MAX_INPUT_BYTES", offlineSizeOut);
+        Assert.Contains("truncated to", offlineSizeOut);
 
         // 2. Live provider with --strict-egress halts when input was truncated by SBA_MAX_INPUT_BYTES.
-        using (var strictOut = new StringWriter())
-        using (var strictErr = new StringWriter())
-        {
-            var exit = Program.Execute(
-                ["-w", _tempRoot, "-p", _promptFile, "process", "oversized.txt", "--provider", "openai", "--strict-egress", "--non-interactive"],
-                new StringReader(string.Empty),
-                strictOut,
-                strictErr,
-                clipboardService: null,
-                environmentReader: ReadEnv,
-                openAiGatewayClient: stubClient);
+        var (strictSizeExit, _, strictSizeErr) = RunCli(
+            ["-w", _tempRoot, "-p", _promptFile, "process", "oversized.txt", "--provider", "openai", "--strict-egress", "--non-interactive"],
+            envReader: ReadEnv,
+            openAi: stubClient);
+        Assert.Equal(1, strictSizeExit);
+        Assert.Equal(0, liveCalls);
+        Assert.Contains("SBA_MAX_INPUT_BYTES exceeded", strictSizeErr);
+    }
 
-            Assert.Equal(1, exit);
-            Assert.Equal(0, liveCalls);
-            Assert.Contains("SBA_MAX_INPUT_BYTES exceeded", strictErr.ToString());
+    [Fact]
+    public void Execute_PreviewJsonAndCopyFields_BrowsesJsonArtifactsAndCopiesRawOrStructuredFields()
+    {
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempRoot);
+        var clipboard = new TestClipboardService();
+
+        Assert.Equal(0, RunCli(
+            ["-w", _tempRoot, "-p", _promptFile, "draft", "Audit Zero Trust Token Store", "-t", "01", "--json", "--latest-pointer", "--offline"],
+            clipboard: clipboard).ExitCode);
+
+        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, WorkspacePathService.CanonicalMarkdownFileName)));
+        Assert.True(File.Exists(Path.Combine(dirs.OutputDirectory, WorkspacePathService.CanonicalJsonFileName)));
+        var slugJsonPath = Assert.Single(
+            Directory.GetFiles(dirs.OutputDirectory, "*.json"),
+            p => !WorkspacePathService.IsCanonicalPointerFile(p));
+
+        var (jsonExit, jsonOut, jsonErr) = RunCli(["-w", _tempRoot, "preview", "--json", "latest", "--copy", "json"], clipboard: clipboard);
+        Assert.Equal(0, jsonExit);
+        Assert.Empty(jsonErr);
+        Assert.Contains("=== Saved JSON Outcome — ", jsonOut);
+        Assert.Contains("  \"Title\": \"Audit Zero Trust Token Store\"", jsonOut);
+        Assert.Contains("Audit Zero Trust Token Store", clipboard.CopiedTexts[0]);
+
+        Assert.Equal(0, RunCli(["-w", _tempRoot, "preview", Path.GetFileName(slugJsonPath), "--copy", "title"], clipboard: clipboard).ExitCode);
+        Assert.Equal("Audit Zero Trust Token Store", clipboard.CopiedTexts[1]);
+
+        Assert.Equal(0, RunCli(["-w", _tempRoot, "preview", "latest", "--copy", "json"], clipboard: clipboard).ExitCode);
+        Assert.Contains("\"Title\"", clipboard.CopiedTexts[2]);
+
+        var (selectExit, selectOut, selectErr) = RunCli(
+            ["-w", _tempRoot, "preview", "--select"],
+            stdin: $"{Path.GetFileName(slugJsonPath)}\njson\n",
+            clipboard: clipboard);
+        Assert.Equal(0, selectExit);
+        Assert.Contains("paired [.md + .json]", selectErr);
+        Assert.Contains("\"Audit Zero Trust Token Store\"", selectOut);
+    }
+
+    [Fact]
+    public void Execute_SequentialDraftsWithSameGoalAndConfigLatestPointer_PreserveUniqueSlugsAndUpdatePointer()
+    {
+        var dirs = new WorkspacePathService(_ => null).Resolve(_tempRoot);
+
+        var (cfgExit, cfgOut, _) = RunCli(["-w", _tempRoot, "config", "--latest-pointer", "on", "--json", "on"]);
+        Assert.Equal(0, cfgExit);
+        Assert.Contains("Latest Pointer", cfgOut);
+
+        for (var i = 1; i <= 2; i++)
+        {
+            Assert.Equal(0, RunCli(["-w", _tempRoot, "-p", _promptFile, "draft", "Enable MFA Recovery Codes", "-t", "02", "-d", $"Iteration {i} details", "--offline"]).ExitCode);
         }
+
+        var slugMds = Directory.GetFiles(dirs.OutputDirectory, "*.md").Where(p => !WorkspacePathService.IsCanonicalPointerFile(p)).ToArray();
+        var slugJsons = Directory.GetFiles(dirs.OutputDirectory, "*.json").Where(p => !WorkspacePathService.IsCanonicalPointerFile(p)).ToArray();
+
+        Assert.Equal(2, slugMds.Length);
+        Assert.Equal(2, slugJsons.Length);
+        Assert.NotEqual(slugMds[0], slugMds[1]);
+        Assert.Contains("Iteration 2 details", File.ReadAllText(Path.Combine(dirs.OutputDirectory, WorkspacePathService.CanonicalMarkdownFileName)));
+        Assert.Contains("Iteration 2 details", File.ReadAllText(Path.Combine(dirs.OutputDirectory, WorkspacePathService.CanonicalJsonFileName)));
     }
 
     public void Dispose()

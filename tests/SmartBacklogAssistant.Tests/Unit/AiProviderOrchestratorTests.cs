@@ -765,10 +765,4 @@ public sealed class AiProviderOrchestratorTests
         Assert.True(offlineEntry.IsReady);
         Assert.Equal("Offline", offlineEntry.Mode);
     }
-
-    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, HttpResponseMessage> responder) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(responder(request, cancellationToken));
-    }
 }

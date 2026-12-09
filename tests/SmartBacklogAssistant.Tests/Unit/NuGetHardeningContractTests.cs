@@ -11,8 +11,7 @@ namespace SmartBacklogAssistant.Tests.Unit;
 /// </summary>
 public sealed class NuGetHardeningContractTests
 {
-    private static readonly string RepositoryRoot =
-        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+    private static readonly string RepositoryRoot = TestPaths.RepositoryRoot;
 
     [Fact]
     public void NuGetConfig_IsolatesPackageSourcesAndPinsOfficialNuGetV3Feed()
@@ -90,17 +89,14 @@ public sealed class NuGetHardeningContractTests
         Assert.Contains("--locked-mode", containerfile);
         Assert.Contains("--no-restore", containerfile);
 
-        var bashScript = File.ReadAllText(Path.Combine(RepositoryRoot, "scripts", "restore-nuget.sh"));
-        Assert.Contains("NUGET_ENABLE_ENHANCED_HTTP_RETRY", bashScript);
-        Assert.Contains("NUGET_AUTH_TOKEN", bashScript);
-        Assert.Contains("NuGetPackageSourceCredentials_upstream_proxy", bashScript);
-        Assert.Contains("--locked-mode", bashScript);
-
-        var psScript = File.ReadAllText(Path.Combine(RepositoryRoot, "scripts", "restore-nuget.ps1"));
-        Assert.Contains("NUGET_ENABLE_ENHANCED_HTTP_RETRY", psScript);
-        Assert.Contains("NUGET_AUTH_TOKEN", psScript);
-        Assert.Contains("NuGetPackageSourceCredentials_upstream_proxy", psScript);
-        Assert.Contains("--locked-mode", psScript);
+        foreach (var scriptName in new[] { "restore-nuget.sh", "restore-nuget.ps1" })
+        {
+            var script = File.ReadAllText(Path.Combine(RepositoryRoot, "scripts", scriptName));
+            Assert.Contains("NUGET_ENABLE_ENHANCED_HTTP_RETRY", script);
+            Assert.Contains("NUGET_AUTH_TOKEN", script);
+            Assert.Contains("NuGetPackageSourceCredentials_upstream_proxy", script);
+            Assert.Contains("--locked-mode", script);
+        }
 
         var workflow = File.ReadAllText(Path.Combine(RepositoryRoot, ".github", "workflows", "preprod-nuget-uat.yml"));
         Assert.Contains("NUGET_ENABLE_ENHANCED_HTTP_RETRY: \"true\"", workflow);
@@ -128,26 +124,35 @@ public sealed class NuGetHardeningContractTests
         Assert.True(File.Exists(ciWorkflowPath), $"Expected CI workflow at '{ciWorkflowPath}'.");
         var ciWorkflow = File.ReadAllText(ciWorkflowPath);
 
-        Assert.Contains("ubuntu-latest", ciWorkflow);
-        Assert.Contains("windows-latest", ciWorkflow);
-        Assert.Contains("dotnet-version: \"10.0.x\"", ciWorkflow);
-        Assert.Contains("./scripts/restore-nuget.sh --locked-mode", ciWorkflow);
-        Assert.Contains("./scripts/restore-nuget.ps1 -LockedMode:$true", ciWorkflow);
-        Assert.Contains("-p:TreatWarningsAsErrors=true", ciWorkflow);
-        Assert.Contains("./scripts/test.sh -c Release --no-build", ciWorkflow);
-        Assert.Contains("./scripts/test.ps1 -Configuration Release -NoBuild", ciWorkflow);
-        Assert.Contains("./scripts/setup-dev-env.sh", ciWorkflow);
-        Assert.Contains("./scripts/setup-dev-env.ps1", ciWorkflow);
+        foreach (var token in new[]
+        {
+            "ubuntu-latest",
+            "windows-latest",
+            "dotnet-version: \"10.0.x\"",
+            "./scripts/restore-nuget.sh --locked-mode",
+            "./scripts/restore-nuget.ps1 -LockedMode:$true",
+            "-p:TreatWarningsAsErrors=true",
+            "./scripts/test.sh -c Release --no-build",
+            "./scripts/test.ps1 -Configuration Release -NoBuild",
+            "./scripts/setup-dev-env.sh",
+            "./scripts/setup-dev-env.ps1"
+        })
+        {
+            Assert.Contains(token, ciWorkflow);
+        }
+
+        foreach (var psPath in Directory.GetFiles(Path.Combine(RepositoryRoot, "scripts"), "*.ps1"))
+        {
+            var psBytes = File.ReadAllBytes(psPath);
+            Assert.False(psBytes.Length >= 3 && psBytes[0] == 0xEF && psBytes[1] == 0xBB && psBytes[2] == 0xBF,
+                $"Unexpected UTF-8 BOM in '{psPath}'.");
+            Assert.All(psBytes, b => Assert.True(b <= 0x7F, $"Non-ASCII byte 0x{b:X2} in '{psPath}' breaks Windows PowerShell 5.1."));
+            Assert.DoesNotMatch(@"\{[^}\r\n]*""[^""\r\n]*""[^}\r\n]*\}\)\""", File.ReadAllText(psPath));
+        }
 
         var bashBootstrapPath = Path.Combine(RepositoryRoot, "scripts", "setup-dev-env.sh");
-        var psBootstrapPath = Path.Combine(RepositoryRoot, "scripts", "setup-dev-env.ps1");
         Assert.True(File.Exists(bashBootstrapPath), $"Expected bash bootstrap script at '{bashBootstrapPath}'.");
-        Assert.True(File.Exists(psBootstrapPath), $"Expected PowerShell bootstrap script at '{psBootstrapPath}'.");
-
-        var psBytes = File.ReadAllBytes(psBootstrapPath);
-        Assert.False(psBytes.Length >= 3 && psBytes[0] == 0xEF && psBytes[1] == 0xBB && psBytes[2] == 0xBF,
-            $"Unexpected UTF-8 BOM in '{psBootstrapPath}'.");
-        Assert.All(psBytes, b => Assert.True(b <= 0x7F, $"Non-ASCII byte 0x{b:X2} in '{psBootstrapPath}' breaks Windows PowerShell 5.1."));
+        Assert.True(File.Exists(Path.Combine(RepositoryRoot, "scripts", "setup-dev-env.ps1")));
 
         var readme = File.ReadAllText(Path.Combine(RepositoryRoot, "README.md"));
         Assert.Contains("actions/workflows/ci.yml/badge.svg", readme);
@@ -180,8 +185,7 @@ public sealed class NuGetHardeningContractTests
         proc.WaitForExit();
 
         Assert.Equal(0, proc.ExitCode);
-        Assert.Contains(".NET SDK", stdout);
-        Assert.Contains("10.", stdout);
+        Assert.Matches(@"✅ \[OK\][^\n]*\.NET SDK[^\n]*[1-9]\d\.", stdout);
         Assert.Contains("****9876", stdout);
         Assert.Contains("\x1b[", stdout);
         Assert.Contains("✅", stdout);

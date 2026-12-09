@@ -10,8 +10,7 @@ namespace SmartBacklogAssistant.Tests.Unit;
 /// </summary>
 public sealed class ReleaseBinaryContractTests
 {
-    private static readonly string RepositoryRoot =
-        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+    private static readonly string RepositoryRoot = TestPaths.RepositoryRoot;
 
     [Fact]
     public void Csproj_EmbedsBuiltInPromptsAndEnablesSelfExtractNativeLibraries()

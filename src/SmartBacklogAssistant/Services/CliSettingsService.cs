@@ -105,36 +105,42 @@ public sealed class CliSettingsService
         ArgumentNullException.ThrowIfNull(color);
 
         var path = GetSettingsFilePath(baseWorkspace);
-        color.WriteLine();
-        color.WriteSubHeader($"Settings JSON ({path}):");
-
-        if (!File.Exists(path))
-        {
-            color.WriteMuted("  (settings.json not written to disk yet; showing effective defaults)");
-            color.WriteLine(FormatPrettyJson(currentSettings));
-            return;
-        }
-
+        var existsOnDisk = File.Exists(path);
         string prettyJson;
-        try
-        {
-            var rawJson = File.ReadAllText(path);
-            if (string.IsNullOrWhiteSpace(rawJson))
-            {
-                prettyJson = FormatPrettyJson(currentSettings);
-            }
-            else
-            {
-                using var doc = JsonDocument.Parse(rawJson);
-                prettyJson = JsonSerializer.Serialize(doc.RootElement, JsonOptions);
-            }
-        }
-        catch (Exception ex) when (ex is JsonException or IOException)
+        string status;
+        if (!existsOnDisk)
         {
             prettyJson = FormatPrettyJson(currentSettings);
+            status = "  Status: settings.json not written to disk yet; showing effective defaults";
+        }
+        else
+        {
+            try
+            {
+                var rawJson = File.ReadAllText(path);
+                if (string.IsNullOrWhiteSpace(rawJson))
+                {
+                    prettyJson = FormatPrettyJson(currentSettings);
+                }
+                else
+                {
+                    using var doc = JsonDocument.Parse(rawJson);
+                    prettyJson = JsonSerializer.Serialize(doc.RootElement, JsonOptions);
+                }
+
+                status = $"  Status: persisted on disk ({new FileInfo(path).Length:N0} bytes) · secrets are never stored in settings.json";
+            }
+            catch (Exception ex) when (ex is JsonException or IOException)
+            {
+                prettyJson = FormatPrettyJson(currentSettings);
+                status = "  Status: settings.json unreadable or invalid; showing effective settings";
+            }
         }
 
-        color.WriteLine(prettyJson);
+        color.WriteLine();
+        color.WriteEmphasizedSection($"=== Settings JSON ({path}) ===", () => color.WriteMuted(status));
+        color.WritePrettyJson(prettyJson);
+        color.WriteHorizontalRule();
     }
 }
 

@@ -36,7 +36,7 @@ backlog draft "Add Redis Distributed Cache" --type both --json --offline
 
 * **Batch or Targeted Processing:** Pass `all` (default) to process all `.txt`/`.md` files in `./in`, or specify a single filename / `@filename` context mention.
 * **Bounded Ingestion & Terminal Sanitization (`SBA_MAX_INPUT_BYTES`):** [`RawDataCollector`](../../src/SmartBacklogAssistant/Services/RawDataCollector.cs) caps reads at `256 KB` by default (configurable via `SBA_MAX_INPUT_BYTES`) and strips ANSI/VT escape sequences, C0/C1 controls, and Unicode bidirectional overrides before rendering or prompt assembly.
-* **Consistent Timestamped Artifacts:** Outputs written inside `./out` use standardized `yyyy-MM-dd_HHmm-<concise-name>-goal.md` filenames (covering the legacy `jira-backlog-item.md` and `type01-/type02-<slug>.md` names now documented in [archive.md](../archive.md)).
+* **Consistent Timestamped Artifacts:** Outputs written inside `./out` use standardized collision-safe `yyyy-MM-dd_HHmm-<concise-name>-goal.md` filenames; pass `--latest-pointer` (or `backlog config --latest-pointer on`) if you also want canonical `jira-backlog-item.md` (and `jira-backlog-item.json` when `--json` is active) updated to point to the latest generated outcome.
 * **Dual Export (`--json`):** Emit `.json` artifacts alongside `.md` files in `./out`.
 
 ```bash
@@ -55,15 +55,16 @@ backlog process all --provider openai --strict-egress --allow-sensitive
 
 ## 3. Preview, Interactive Selection & Linux Piping (`preview` / `view`)
 
-* **Unified Table Preview:** Read and render any saved `./out/*.md` outcome (`latest` or a filename, including standardized `yyyy-MM-dd_HHmm-*-goal.md` files) in the 2-column colored terminal table.
-* **Clipboard & Field Copy (`--copy`):** Copy `simple` (`Title / --- / Description`), `clean` (unbordered plain text), `raw` (bordered table), `md` (Markdown), or individual Jira fields (`title`, `story`, `desc`, `ac`, `alt1..alt3`) via `wl-copy`, `xclip`, `xsel`, or ANSI `OSC 52` (`SBA_OSC52=1`).
+* **Unified Table & JSON Preview:** Read and render any saved `./out/*.md` or `./out/*.json` outcome (`latest`, filename, or `--json`) with paired `[.md + .json]` status badges shown in interactive pickers.
+* **Clipboard & Field Copy (`--copy`):** Copy `simple` (`Title / --- / Description`), `clean` (unbordered plain text), `raw` (bordered table or JSON), `md` (Markdown), `json` (saved or paired `.json`), or individual Jira fields (`title`, `story`, `desc`, `ac`, `alt1..alt3`) via `wl-copy`, `xclip`, `xsel`, or ANSI `OSC 52` (`SBA_OSC52=1`).
 * **Clean `stdout` Piping (`--select`):** Interactive prompts route to `stderr` so `stdout` can be piped directly into Linux CLI tools (`jq`, `xargs`, `gh issue create`) with `2>/dev/null`.
 
 ```bash
-# Preview latest saved Markdown outcome and copy formats to clipboard
+# Preview latest saved Markdown or JSON outcome and copy formats to clipboard
 backlog preview latest
+backlog preview --json latest
+backlog preview latest --copy json
 backlog preview latest --copy simple
-backlog preview latest --copy clean
 backlog preview latest --copy title
 
 # Interactive fuzzy selector with clean stdout piping (prompts go to stderr)
@@ -73,12 +74,13 @@ TITLE="$(backlog preview latest --copy title 2>/dev/null)"
 
 ## 4. Workspace Configuration (`config`)
 
-* **Persisted Settings (`settings.json`):** Configure default JSON export, custom `./in` and `./out` directories, CLI theme (`agy`, `uv`, `kubectl`), active provider, verbosity (`min`, `bal`, `det`), and log level.
-* **Pretty-Print Inspection (`--show`):** Run `backlog config --show` (or `/config --show` in the REPL) to print both the workspace configuration summary table and pretty-printed `settings.json` (showing effective defaults when the file has not yet been written).
+* **Persisted Settings (`settings.json`):** Configure default JSON export, optional `jira-backlog-item.md` latest pointer (`--latest-pointer`), custom `./in` and `./out` directories, CLI theme (`agy`, `uv`, `kubectl`), active provider, verbosity (`min`, `bal`, `det`), and log level.
+* **Pretty-Print Inspection (`--show`):** Run `backlog config --show` (or `/config --show` in the REPL, or `[7] View settings.json` in Workspace & Settings) to print both the workspace configuration summary table and pretty-printed `settings.json` (showing effective defaults when the file has not yet been written).
+* **Colorized JSON View:** `settings.json` and every JSON preview (`[3] Preview`, `/preview --json`, `backlog preview --json`) render inside a framed section with a status/path line and syntax colors (keys follow the theme accent, strings/`true` green, `false` yellow, numbers magenta, `null` and punctuation gray). Redirected or `TERM=dumb` output stays plain, indented JSON with no ANSI codes.
 
 ```bash
 # Persist workspace settings in $SBA_WORKSPACE_ROOT/smart-backlog-assistant/settings.json
-backlog config --json on --in ./in --out ./out --theme uv --provider copilot-sdk --verbosity bal --log-level info --log-format text
+backlog config --json on --latest-pointer on --in ./in --out ./out --theme uv --provider copilot-sdk --verbosity bal --log-level info --log-format text
 backlog config --provider grok --model grok-4.7
 backlog config --provider openai --gateway-url https://openai.vocareum.com/v1 --wire-api chat -m gpt-4o
 backlog config --show

@@ -28,8 +28,8 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
   * **`[2]` / `p` Process Input Files:** Run `./in` batch processing, single-file review, or dry-run preview.
   * **`[3]` Dry Run / Scan Workspace:** Validate queued `./in` files without writing artifacts.
 * **`[3]` / `v` — Preview (`/preview`):**
-  * Browse active in-memory session drafts (`[session]`), saved Markdown outcomes (`./out/*.md`), JSON exports (`./out/*.json`), and raw input notes (`./in/*.txt`, `./in/*.md`).
-  * Filter items with live fuzzy search, copy to clipboard via native Linux utilities or ANSI **OSC 52**, or press `[E]` to open a saved item in the Assisted Orchestrator for refinement.
+  * Browse active in-memory session drafts (`[session]`), saved Markdown outcomes (`./out/*.md`), JSON exports (`./out/*.json`) with paired `[.md + .json]` / `[.md only]` / `[.json only]` status badges, and raw input notes (`./in/*.txt`, `./in/*.md`).
+  * Filter items with live fuzzy search, inspect JSON exports (with one-key raw JSON copy `[1]` or structured Jira field extraction `[2]`), copy via native Linux utilities or ANSI **OSC 52**, or press `[E]` to open a saved item in the Assisted Orchestrator for refinement.
 * **`[4]` / `s` — Workspace & Settings (`/settings`):**
   * Displays theme-colored highlight selection (`agy` Cyan, `uv` Green, `kubectl` DarkCyan), provider badges (`[Gemini]`, `[Grok]`, `[OpenAI]`, `[Copilot]`, `[Azure]`, `[Claude]`, `[Manual]`), and live status badges (`provider • model`, verbosity, JSON, theme, log level, configured key count).
   * **`[1]` AI Providers Management (`/providers`):** Consolidated control plane (replacing legacy split `[1]` Provider / `[2]` Live AI / `[K]` Key Manager entries archived in [archive.md](../archive.md)) housing:
@@ -62,8 +62,8 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
 
 ## `/slash` Commands & `@filename` Context Mentions
 
-* **Core Workflow Commands:** `/wizard` (`/orchestrator`, `/bao`), `/generate`, `/process [all|<file>] [--dry-run]`, `/draft "<goal>" [-t 01|02|both] [--details "..."] [--search] [--preview]`, `/preview [file]`, `/copy [simple|clean|raw|md|title|story|desc|ac|alt1]`.
-* **Configuration & Key Commands:** `/settings`, `/providers` (opens **AI Providers Management**), `/keys [status|set|validate|verify|clear|endpoint]`, `/status`, `/config [--show] [--json on|off] [--in <dir>] [--out <dir>] [--gateway-url <url>] [--wire-api <chat|responses>]`, `/provider [<name>]`, `/models`, `/verbosity <min|bal|det>`, `/log-level <level>`, `/log-format <text|json>`, `/verbose`, `/theme <agy|uv|kubectl>`, `/json [on|off]`, `/live [on|off]`.
+* **Core Workflow Commands:** `/wizard` (`/orchestrator`, `/bao`), `/generate`, `/process [all|<file>] [--dry-run]`, `/draft "<goal>" [-t 01|02|both] [--details "..."] [--search] [--preview]`, `/preview [--json] [file]`, `/copy [simple|clean|raw|md|title|story|desc|ac|alt1]`.
+* **Configuration & Key Commands:** `/settings`, `/providers` (opens **AI Providers Management**), `/keys [status|set|validate|verify|clear|endpoint]`, `/status`, `/config [--show] [--json on|off] [--latest-pointer on|off] [--in <dir>] [--out <dir>] [--gateway-url <url>] [--wire-api <chat|responses>]`, `/provider [<name>]`, `/models`, `/verbosity <min|bal|det>`, `/log-level <level>`, `/log-format <text|json>`, `/verbose`, `/theme <agy|uv|kubectl>`, `/json [on|off]`, `/live [on|off]`.
 * **Session & Context Mentions:** `/help`, `/clear`, `/exit`, plus `@` or `@?` to list context files and `@raw-notes.txt` to process or attach discovery notes directly.
 
 ```bash

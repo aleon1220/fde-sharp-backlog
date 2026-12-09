@@ -179,9 +179,9 @@ fi
 echo ""
 echo "${C_BOLD}${C_CYAN}--- Container & Terminal Tooling ---${C_RESET}"
 if command -v podman >/dev/null 2>&1; then
-  echo "${C_GREEN}✅ [OK]${C_RESET}   Podman        : $(podman --version 2>/dev/null || command -v podman)"
+  echo "${C_GREEN}✅ [OK]${C_RESET}   Podman        : $(command -v podman)"
 elif command -v docker >/dev/null 2>&1; then
-  echo "${C_GREEN}✅ [OK]${C_RESET}   Docker        : $(docker --version 2>/dev/null || command -v docker)"
+  echo "${C_GREEN}✅ [OK]${C_RESET}   Docker        : $(command -v docker)"
 else
   echo "${C_YELLOW}⚠️ [WARN]${C_RESET} Container CLI : ${C_RED}❌ neither podman nor docker found on PATH${C_RESET} ${C_DIM}(optional)${C_RESET}"
 fi

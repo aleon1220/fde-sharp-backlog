@@ -344,17 +344,4 @@ public sealed class OpenAiGatewayClientTests
         Assert.True(catalog.UnsupportedModelCapabilities.ContainsKey("text-embedding-3-large"));
         Assert.True(catalog.UnsupportedModelCapabilities.ContainsKey("whisper-1"));
     }
-
-    private sealed class StubHttpMessageHandler : HttpMessageHandler
-    {
-        private readonly Func<HttpRequestMessage, CancellationToken, HttpResponseMessage> _responder;
-
-        public StubHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, HttpResponseMessage> responder)
-        {
-            _responder = responder;
-        }
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(_responder(request, cancellationToken));
-    }
 }

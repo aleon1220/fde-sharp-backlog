@@ -192,6 +192,7 @@ public sealed class WorkspaceDiagnosticService
         var rows = new List<(string Section, string Setting, string Value, ConsoleColor ValueColor)>
         {
             ("Export", "JSON Export (--json)", settings.JsonFileOut ? "ON (.md + .json)" : "OFF (.md only)", settings.JsonFileOut ? ConsoleColor.Green : ConsoleColor.Yellow),
+            ("Export", "Latest Pointer", settings.CanonicalLatestPointer ? $"ON ({WorkspacePathService.CanonicalMarkdownFileName})" : "OFF (timestamped slugs only)", settings.CanonicalLatestPointer ? ConsoleColor.Green : ConsoleColor.DarkGray),
             ("Paths", "Input Dir (--in)", activeWorkspace.InputDirectory, ConsoleColor.Cyan),
             ("Paths", "Output Dir (--out)", activeWorkspace.OutputDirectory, ConsoleColor.Cyan),
             ("UI", "CLI Theme (--theme)", ConsoleColorWriter.FormatThemeDisplay(settings.Theme), ConsoleColor.Cyan),

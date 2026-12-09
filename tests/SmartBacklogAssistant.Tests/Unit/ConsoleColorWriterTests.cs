@@ -90,4 +90,33 @@ public sealed class ConsoleColorWriterTests
         Assert.Equal(46, ConsoleColorWriter.GetAnsiBackgroundCode(ConsoleColor.DarkCyan));
         Assert.Equal(102, ConsoleColorWriter.GetAnsiBackgroundCode(ConsoleColor.Green));
     }
+
+    [Fact]
+    public void WritePrettyJson_IndentsCompactJsonAndAssignsSyntaxColorsToKeysStringsBooleansNumbersAndNulls()
+    {
+        const string compact = """{"title":"Say \"hi\" — ok","done":true,"draft":false,"points":-3.5e2,"owner":null,"tags":[],"meta":{}}""";
+
+        var formatted = ConsoleColorWriter.FormatPrettyJson(compact);
+        Assert.Contains("\n  \"title\": \"Say \\\"hi\\\" — ok\",", formatted.Replace("\r\n", "\n"));
+        Assert.Contains("\"tags\": []", formatted);
+        Assert.Equal("{not json", ConsoleColorWriter.FormatPrettyJson("{not json  \n"));
+        Assert.Equal(string.Empty, ConsoleColorWriter.FormatPrettyJson("   "));
+
+        var tokens = ConsoleColorWriter.TokenizeJsonForColor(formatted, ConsoleColor.Blue);
+        Assert.Equal(formatted, string.Concat(tokens.Select(t => t.Text)));
+        ConsoleColor? ColorOf(string text) => tokens.First(t => t.Text == text).Color;
+        Assert.Equal(ConsoleColor.Blue, ColorOf("\"title\""));
+        Assert.Equal(ConsoleColor.Green, ColorOf("\"Say \\\"hi\\\" — ok\""));
+        Assert.Equal(ConsoleColor.Green, ColorOf("true"));
+        Assert.Equal(ConsoleColor.Yellow, ColorOf("false"));
+        Assert.Equal(ConsoleColor.Magenta, ColorOf("-3.5e2"));
+        Assert.Equal(ConsoleColor.DarkGray, ColorOf("null"));
+        Assert.Equal(ConsoleColor.DarkGray, ColorOf("{"));
+        Assert.All(tokens.Where(t => string.IsNullOrWhiteSpace(t.Text)), t => Assert.Null(t.Color));
+
+        using var writer = new StringWriter();
+        new ConsoleColorWriter(writer, enableColor: false).WritePrettyJson(compact);
+        Assert.Equal(formatted + Environment.NewLine, writer.ToString());
+        Assert.DoesNotContain('\u001b', writer.ToString());
+    }
 }

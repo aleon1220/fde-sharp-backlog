@@ -410,17 +410,7 @@ public sealed class ApiKeyManagementServiceTests
         Assert.Equal("https://foundry-east.services.ai.azure.com/openai/v1", store.Read(OpenAiGatewayClient.AzureEndpointEnvVar));
     }
 
-    private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
-    {
-        Content = new StringContent(json, Encoding.UTF8, "application/json")
-    };
-
-    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder)
-        : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(responder(request));
-    }
+    private static HttpResponseMessage JsonResponse(string json) => TestHttp.Json(json);
 
     private sealed class StubCopilotSdkGateway(
         bool runtimeAvailable,

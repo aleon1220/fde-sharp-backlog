@@ -28,6 +28,8 @@ public sealed partial class WorkspacePathService
     public const string InputFolderName = "in";
     public const string OutputFolderName = "out";
     public const string WorkspaceRootEnvVar = "SBA_WORKSPACE_ROOT";
+    public const string CanonicalMarkdownFileName = "jira-backlog-item.md";
+    public const string CanonicalJsonFileName = "jira-backlog-item.json";
 
     private readonly Func<string, string?> _environmentReader;
 
@@ -504,6 +506,41 @@ public sealed partial class WorkspacePathService
         return (
             Path.Combine(outputDirectory, $"{fallbackBase}.md"),
             Path.Combine(outputDirectory, $"{fallbackBase}.json"));
+    }
+
+    public static bool IsCanonicalPointerFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var fileName = Path.GetFileName(path);
+        return string.Equals(fileName, CanonicalMarkdownFileName, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(fileName, CanonicalJsonFileName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string FormatOutcomePairStatus(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return string.Empty;
+        }
+
+        var ext = Path.GetExtension(filePath);
+        if (string.Equals(ext, ".md", StringComparison.OrdinalIgnoreCase))
+        {
+            var siblingJson = Path.ChangeExtension(filePath, ".json");
+            return File.Exists(siblingJson) ? "paired [.md + .json]" : "[.md only]";
+        }
+
+        if (string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase))
+        {
+            var siblingMd = Path.ChangeExtension(filePath, ".md");
+            return File.Exists(siblingMd) ? "paired [.md + .json]" : "[.json only]";
+        }
+
+        return string.Empty;
     }
 
     private static string JoinPath(string basePath, string segment, char separator)

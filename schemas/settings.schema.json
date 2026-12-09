@@ -91,6 +91,11 @@
       "format": "uri",
       "default": null,
       "description": "Custom xAI Grok API base URL override persisted for the 'grok' provider (defaults to https://api.x.ai/v1 when null)."
+    },
+    "canonicalLatestPointer": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, also maintains canonical jira-backlog-item.md (and jira-backlog-item.json when --json is active) pointing to the latest generated outcome in ./out."
     }
   }
 }

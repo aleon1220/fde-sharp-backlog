@@ -29,7 +29,7 @@ backlog config --in default --out default
 ## Seeding & Inspecting Queue Files
 
 * **Supported Input Formats:** Place `.txt` or `.md` discovery notes inside `./in` (`$SBA_WORKSPACE_ROOT/smart-backlog-assistant/in`).
-* **Generated Artifacts:** Processed and drafted backlog items are written to `./out` using standardized timestamped filenames `yyyy-MM-dd_HHmm-<concise-name>-goal.md` (and optional `.json` when `--json on` is enabled, automatically disambiguating `--type both` without overwrites; this new naming covers the legacy `jira-backlog-item.md` and `type01-<slug>.md` / `type02-<slug>.md` formats archived in [archive.md](../archive.md)).
+* **Generated Artifacts:** Processed and drafted backlog items are written to `./out` using standardized collision-safe timestamped filenames `yyyy-MM-dd_HHmm-<concise-name>-goal.md` (and optional `.json` when `--json on` is enabled, automatically disambiguating `--type both` and identical slugs without overwrites; pass `--latest-pointer` or configure `backlog config --latest-pointer on` to also maintain canonical `jira-backlog-item.md` / `jira-backlog-item.json` pointers).
 
 ```bash
 # Seed a discovery note in ./in and verify queue count in status
@@ -51,7 +51,7 @@ backlog process linux-note.txt --dry-run --offline
 
 * **Excluded from Git (`.gitignore`):** Repository rules exclude `settings.json` and `**/smart-backlog-assistant/settings.json` from version control while keeping shared editor defaults (`!.vscode/settings.json`) tracked so local workspace paths, custom endpoints, and user preferences never leak into commits.
 * **Schema & Template Files:**
-  * [`schemas/settings.schema.json`](../../schemas/settings.schema.json) defines every persisted setting (`jsonFileOut`, `theme`, `modelName`, `geminiLive`, `customInputDirectory`, `customOutputDirectory`, `preferredProvider`, `defaultVerbosity`, `logLevel`, `logFormat`, `openAiBaseUrl`, `openAiWireApi`, `xaiBaseUrl`), allowed camelCase enum values, and defaults (`additionalProperties: false`).
+  * [`schemas/settings.schema.json`](../../schemas/settings.schema.json) defines every persisted setting (`jsonFileOut`, `theme`, `modelName`, `geminiLive`, `customInputDirectory`, `customOutputDirectory`, `preferredProvider`, `defaultVerbosity`, `logLevel`, `logFormat`, `openAiBaseUrl`, `openAiWireApi`, `xaiBaseUrl`, `canonicalLatestPointer`), allowed camelCase enum values, and defaults (`additionalProperties: false`).
   * [`schemas/settings.example.json`](../../schemas/settings.example.json) provides a secret-free template with `$schema` wiring ready for local setup and IDE validation.
 * **Setup Steps (Automatic or Manual):**
   * **Option A — Guided CLI / REPL Setup (Recommended):** Run `backlog config ...` (or `[4] Workspace & Settings` inside the interactive REPL) to generate `<workspace>/smart-backlog-assistant/settings.json` automatically with validated values.
