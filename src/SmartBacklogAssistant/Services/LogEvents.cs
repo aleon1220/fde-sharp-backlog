@@ -515,4 +515,19 @@ internal static partial class LogEvents
         string maskedKey,
         string endpoint,
         string reason);
+
+    [LoggerMessage(
+        EventId = 4019,
+        Level = LogLevel.Warning,
+        Message = "{Provider} HTTP {Method} {Endpoint} transient failure (status={StatusCode}, reason={Reason}); retry {Attempt}/{MaxRetries} in {DelayMs}ms")]
+    public static partial void AiHttpRetryScheduled(
+        ILogger logger,
+        string provider,
+        string method,
+        string endpoint,
+        int statusCode,
+        string reason,
+        int attempt,
+        int maxRetries,
+        long delayMs);
 }
