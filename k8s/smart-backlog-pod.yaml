@@ -24,6 +24,38 @@ spec:
         - "--non-interactive"
       env:
         - name: GEMINI_API_KEY
-          value: ""
-        - name: AI_API_KEY
-          value: ""
+          valueFrom:
+            secretKeyRef:
+              name: smart-backlog-secrets
+              key: GEMINI_API_KEY
+              optional: true
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: smart-backlog-secrets
+              key: OPENAI_API_KEY
+              optional: true
+        - name: XAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: smart-backlog-secrets
+              key: XAI_API_KEY
+              optional: true
+        - name: AZURE_OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: smart-backlog-secrets
+              key: AZURE_OPENAI_API_KEY
+              optional: true
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: smart-backlog-secrets
+              key: ANTHROPIC_API_KEY
+              optional: true
+        - name: COPILOT_GITHUB_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: smart-backlog-secrets
+              key: COPILOT_GITHUB_TOKEN
+              optional: true

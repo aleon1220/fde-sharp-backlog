@@ -1455,6 +1455,51 @@ public sealed class CliMenuRunnerTests : IDisposable
         Assert.Contains("Rotate OAuth Signing Keys", clipboard.CopiedPayloads);
     }
 
+    [Fact]
+    public void Run_SlashStatusVerify_ExecutesLiveVerificationInsideRepl()
+    {
+        const string geminiSecret = "AIzaSyReplStatusVerify5544";
+        var envStore = new SessionEnvironmentStore(
+            externalReader: key => key == GeminiSecretProvider.PrimaryEnvVar ? geminiSecret : null);
+
+        using var geminiHttp = new HttpClient(new StubHttpMessageHandler(_ =>
+            JsonResponse("""{"models":[{"name":"models/gemini-2.5-flash","baseModelId":"gemini-2.5-flash","displayName":"Gemini 2.5 Flash","supportedGenerationMethods":["generateContent"]}]}""")));
+        var geminiClient = new GeminiApiClient(geminiHttp);
+        var apiKeyService = new ApiKeyManagementService(envStore, geminiApiClient: geminiClient);
+        var secretProvider = new GeminiSecretProvider(
+            environmentReader: envStore.Read,
+            environmentWriter: envStore.WriteProcess);
+
+        var (exitCode, text, _, _, _) = RunMenu(
+            "/status --verify\n0\n",
+            environmentReader: envStore.Read,
+            geminiApiClient: geminiClient,
+            secretProvider: secretProvider,
+            apiKeyService: apiKeyService);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("Live Provider Verification (--verify):", text);
+        Assert.Contains("[✓] gemini", text);
+        Assert.Contains("****5544", text);
+        Assert.DoesNotContain(geminiSecret, text);
+    }
+
+    [Fact]
+    public void Run_SlashCommandError_RedactsRegisteredOpaqueSecretViaWriteActionableError()
+    {
+        const string opaqueSecret = "opaque-repl-secret-6677";
+        var redactor = new SecretRedactor();
+        redactor.RegisterSecret(opaqueSecret);
+
+        var (exitCode, text, _, _, _) = RunMenu(
+            $"/preview {opaqueSecret}.md\n0\n",
+            secretRedactor: redactor);
+
+        Assert.Equal(0, exitCode);
+        Assert.DoesNotContain(opaqueSecret, text);
+        Assert.Contains("****6677", text);
+    }
+
     private sealed class StubCopilotSdkGateway(
         bool runtimeAvailable,
         IReadOnlyList<CopilotModelDescriptor> models) : ICopilotSdkGateway

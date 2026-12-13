@@ -66,7 +66,8 @@ public static class Program
         ICopilotSdkGateway? copilotGateway = null,
         Action<string, string?, EnvironmentVariableTarget>? environmentWriter = null,
         Func<string, EnvironmentVariableTarget, string?>? scopedEnvironmentReader = null,
-        HttpClient? verificationHttpClient = null)
+        HttpClient? verificationHttpClient = null,
+        DotNetUserSecretsReader? userSecretsReader = null)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(input);
@@ -76,7 +77,8 @@ public static class Program
         var environmentStore = new SessionEnvironmentStore(
             externalReader: environmentReader,
             externalScopedWriter: environmentWriter,
-            externalScopedReader: scopedEnvironmentReader);
+            externalScopedReader: scopedEnvironmentReader,
+            userSecretsReader: userSecretsReader);
         Func<string, string?> effectiveEnvReader = environmentStore.Read;
 
         var secretRedactor = new SecretRedactor();
@@ -137,7 +139,8 @@ public static class Program
             var runtimeEnvService = new RuntimeEnvironmentService();
             var secretProvider = new GeminiSecretProvider(
                 environmentReader: effectiveEnvReader,
-                environmentWriter: environmentStore.WriteProcess);
+                environmentWriter: environmentStore.WriteProcess,
+                isUserSecretSource: environmentStore.IsFromUserSecrets);
             var effectiveGeminiClient = geminiApiClient ?? new GeminiApiClient(logger: loggerFactory.CreateLogger<GeminiApiClient>());
             var effectiveOpenAiGateway = openAiGatewayClient ?? new OpenAiGatewayClient(logger: loggerFactory.CreateLogger<OpenAiGatewayClient>());
             var modelOrchestrator = new AiModelOrchestrator(loggerFactory.CreateLogger<AiModelOrchestrator>());
@@ -146,7 +149,8 @@ public static class Program
                 copilotGateway: copilotGateway,
                 environmentReader: effectiveEnvReader,
                 loggerFactory: loggerFactory,
-                openAiGatewayClient: effectiveOpenAiGateway);
+                openAiGatewayClient: effectiveOpenAiGateway,
+                isUserSecretSource: environmentStore.IsFromUserSecrets);
             var apiKeyService = new ApiKeyManagementService(
                 environmentStore: environmentStore,
                 geminiApiClient: effectiveGeminiClient,
@@ -162,7 +166,8 @@ public static class Program
                 settingsService,
                 modelOrchestrator,
                 providerOrchestrator,
-                effectiveEnvReader);
+                effectiveEnvReader,
+                apiKeyService: apiKeyService);
 
             if (options.ShowVersion)
             {
@@ -229,7 +234,9 @@ public static class Program
                     modelOrchestrator,
                     output,
                     providerOrchestrator,
-                    effectiveEnvReader);
+                    effectiveEnvReader,
+                    apiKeyService,
+                    secretRedactor);
             }
 
             if (options.ListGeminiModels)
@@ -382,6 +389,7 @@ public static class Program
         var showDoctorStatus = HasFlag(args, "--doctor") ||
                                HasFlag(args, "--status") ||
                                subcommand == "doctor";
+        var verifyStatus = HasFlag(args, "--verify");
         var showVersion = HasFlag(args, "--version") ||
                           HasExactFlag(args, "-v") ||
                           subcommand == "version";
@@ -444,7 +452,8 @@ public static class Program
             OpenAiWireApi: openAiWireApi,
             StrictEgress: strictEgress,
             AllowSensitive: allowSensitive,
-            CanonicalLatestPointer: canonicalLatestPointer);
+            CanonicalLatestPointer: canonicalLatestPointer,
+            VerifyStatus: verifyStatus);
     }
 
     public static bool ShouldLaunchMenu(string[] args, WorkflowOptions options)
@@ -490,7 +499,9 @@ public static class Program
         AiModelOrchestrator orchestrator,
         TextWriter output,
         AiProviderOrchestrator? providerOrchestrator = null,
-        Func<string, string?>? environmentReader = null)
+        Func<string, string?>? environmentReader = null,
+        ApiKeyManagementService? apiKeyService = null,
+        SecretRedactor? secretRedactor = null)
     {
         var diagnosticService = new WorkspaceDiagnosticService(
             workspaceService,
@@ -499,9 +510,10 @@ public static class Program
             settingsService,
             orchestrator,
             providerOrchestrator,
-            environmentReader);
+            environmentReader,
+            apiKeyService: apiKeyService);
 
-        return diagnosticService.RenderStatusTable(options, output);
+        return diagnosticService.RenderStatusTable(options, output, secretRedactor: secretRedactor);
     }
 
     public static int RunPreviewCommand(
@@ -2009,12 +2021,14 @@ public static class Program
                 output.WriteLine();
                 output.WriteLine("Displays a diagnostic table of WSL2/Windows resolved paths, queued ./in file count,");
                 output.WriteLine("active log level/format, export mode (.md / .json), active AI model, Gemini, OpenAI, xAI Grok, and Copilot SDK readiness.");
+                output.WriteLine("Runs offline by default (flagging malformed/mismatched keys locally); pass '--verify' for live provider authentication probes.");
                 output.WriteLine();
                 output.WriteLine("OPTIONS:");
                 output.WriteLine("  -w, --workspace <path>  Inspect a custom workspace root");
                 output.WriteLine("  --provider <name>       Inspect readiness with a specific provider selected");
                 output.WriteLine("  --gateway-url <url>     Inspect readiness with a custom OpenAI/xAI Gateway base URL");
                 output.WriteLine("  --wire-api <chat|responses> Inspect readiness with a specific OpenAI/xAI wire API");
+                output.WriteLine("  --verify                Verify configured provider key(s) live against remote endpoints");
                 output.WriteLine("  --log-level <level>     Override effective log level for inspection");
                 output.WriteLine("  --theme <agy|uv|kubectl> Override table color palette");
                 return;
@@ -2056,7 +2070,7 @@ public static class Program
         output.WriteLine("  process [all | <file>]   Process queued ./in files or a specific file (alias: run)");
         output.WriteLine("  draft \"<Goal or Title>\"  Draft a Type01 User Story and/or Type02 Schedule Item (alias: add)");
         output.WriteLine("  preview [<file>|latest]  Preview a saved ./out/*.md or *.json file (alias: view)");
-        output.WriteLine("  status                   Show WSL2/Windows paths, queued files, & AI readiness table (alias: doctor)");
+        output.WriteLine("  status [--verify]        Show WSL2/Windows paths, queued files, & AI readiness table (alias: doctor)");
         output.WriteLine("  keys [status|set|verify|clear] Manage & validate AI provider API keys securely (masked, never in settings.json)");
         output.WriteLine("  config                   Configure persisted settings (--json, --in, --out, --provider, --gateway-url, --log-level, --theme)");
         output.WriteLine("  models                   List available models for the active AI provider");

@@ -37,6 +37,7 @@ public sealed class AiProviderOrchestrator
     private readonly ICopilotSdkGateway _copilotGateway;
     private readonly OpenAiGatewayClient _openAiGatewayClient;
     private readonly Func<string, string?> _environmentReader;
+    private readonly Func<string, bool>? _isUserSecretSource;
     private readonly ILogger<AiProviderOrchestrator> _logger;
 
     public AiProviderOrchestrator(
@@ -44,7 +45,8 @@ public sealed class AiProviderOrchestrator
         ICopilotSdkGateway? copilotGateway = null,
         Func<string, string?>? environmentReader = null,
         ILoggerFactory? loggerFactory = null,
-        OpenAiGatewayClient? openAiGatewayClient = null)
+        OpenAiGatewayClient? openAiGatewayClient = null,
+        Func<string, bool>? isUserSecretSource = null)
     {
         var effectiveFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _logger = effectiveFactory.CreateLogger<AiProviderOrchestrator>();
@@ -52,6 +54,7 @@ public sealed class AiProviderOrchestrator
         _copilotGateway = copilotGateway ?? new GitHubCopilotSdkGateway(environmentReader, loggerFactory: effectiveFactory);
         _openAiGatewayClient = openAiGatewayClient ?? new OpenAiGatewayClient(logger: effectiveFactory.CreateLogger<OpenAiGatewayClient>());
         _environmentReader = environmentReader ?? Environment.GetEnvironmentVariable;
+        _isUserSecretSource = isUserSecretSource;
     }
 
     public ICopilotSdkGateway CopilotGateway => _copilotGateway;
@@ -74,7 +77,8 @@ public sealed class AiProviderOrchestrator
             persistedBaseUrl,
             explicitWireApi,
             persistedWireApi,
-            preferAzureEnvironment);
+            preferAzureEnvironment,
+            _isUserSecretSource);
 
     public OpenAiGatewayConfiguration ResolveXaiGrokConfig(
         string? explicitApiKey = null,
@@ -88,7 +92,8 @@ public sealed class AiProviderOrchestrator
             explicitBaseUrl,
             persistedXaiBaseUrl,
             explicitWireApi,
-            persistedWireApi);
+            persistedWireApi,
+            _isUserSecretSource);
 
     public static string BuildStructuredJsonPrompt(string renderedPrompt, BacklogType backlogType)
     {

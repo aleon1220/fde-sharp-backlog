@@ -18,6 +18,7 @@ public sealed class WorkspaceDiagnosticService
     private readonly AiProviderOrchestrator _providerOrchestrator;
     private readonly Func<string, string?> _environmentReader;
     private readonly PromptTemplateService _promptService;
+    private readonly ApiKeyManagementService _apiKeyService;
 
     public WorkspaceDiagnosticService(
         WorkspacePathService? workspaceService = null,
@@ -27,7 +28,8 @@ public sealed class WorkspaceDiagnosticService
         AiModelOrchestrator? modelOrchestrator = null,
         AiProviderOrchestrator? providerOrchestrator = null,
         Func<string, string?>? environmentReader = null,
-        PromptTemplateService? promptService = null)
+        PromptTemplateService? promptService = null,
+        ApiKeyManagementService? apiKeyService = null)
     {
         _workspaceService = workspaceService ?? new WorkspacePathService();
         _runtimeEnvService = runtimeEnvService ?? new RuntimeEnvironmentService();
@@ -37,12 +39,26 @@ public sealed class WorkspaceDiagnosticService
         _providerOrchestrator = providerOrchestrator ?? new AiProviderOrchestrator();
         _environmentReader = environmentReader ?? Environment.GetEnvironmentVariable;
         _promptService = promptService ?? new PromptTemplateService();
+        if (apiKeyService is not null)
+        {
+            _apiKeyService = apiKeyService;
+        }
+        else
+        {
+            var fallbackStore = new SessionEnvironmentStore(
+                externalReader: _environmentReader == Environment.GetEnvironmentVariable ? null : _environmentReader);
+            _apiKeyService = new ApiKeyManagementService(
+                environmentStore: fallbackStore,
+                openAiGatewayClient: _providerOrchestrator.OpenAiGateway,
+                copilotGateway: _providerOrchestrator.CopilotGateway);
+        }
     }
 
     public int RenderStatusTable(
         WorkflowOptions options,
         TextWriter output,
-        CliSettings? settingsOverride = null)
+        CliSettings? settingsOverride = null,
+        SecretRedactor? secretRedactor = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(output);
@@ -74,6 +90,41 @@ public sealed class WorkspaceDiagnosticService
             persistedXaiBaseUrl: settings.XaiBaseUrl,
             explicitWireApi: activeProvider == AiProviderType.XaiGrok ? options.OpenAiWireApi : null,
             persistedWireApi: settings.OpenAiWireApi);
+
+        var offlineWarnings = new List<(AiProviderType Provider, ProviderKeyMetadata Metadata, ApiKeyFormatValidationResult Validation)>();
+        var warningsByProvider = new Dictionary<AiProviderType, ApiKeyFormatValidationResult>();
+        foreach (var managedProvider in ApiKeyManagementService.SupportedProviders)
+        {
+            var persistedUrl = managedProvider == AiProviderType.XaiGrok ? settings.XaiBaseUrl : settings.OpenAiBaseUrl;
+            var status = _apiKeyService.GetProviderStatus(
+                managedProvider,
+                options.OpenAiBaseUrl,
+                settings.OpenAiBaseUrl,
+                options.OpenAiWireApi,
+                settings.OpenAiWireApi,
+                settings.XaiBaseUrl);
+            var candidateKey = managedProvider == activeProvider && !string.IsNullOrWhiteSpace(options.ApiKey)
+                ? options.ApiKey.Trim()
+                : status.IsConfigured && !string.IsNullOrWhiteSpace(status.ActiveEnvVar)
+                    ? _apiKeyService.EnvironmentStore.Read(status.ActiveEnvVar)
+                    : null;
+            if (string.IsNullOrWhiteSpace(candidateKey))
+            {
+                continue;
+            }
+
+            var validation = _apiKeyService.ValidateKeyFormat(
+                managedProvider,
+                candidateKey,
+                options.OpenAiBaseUrl,
+                persistedUrl);
+            if (!validation.IsValid)
+            {
+                offlineWarnings.Add((managedProvider, status.Metadata, validation));
+                warningsByProvider[managedProvider] = validation;
+            }
+        }
+
         var inputFiles = _workspaceService.GetInputFiles(workspace.InputDirectory);
         var outputFiles = Directory.Exists(workspace.OutputDirectory)
             ? Directory.EnumerateFiles(workspace.OutputDirectory).Count()
@@ -92,19 +143,57 @@ public sealed class WorkspaceDiagnosticService
             ? $"{runtimeInfo.OsPlatform} (WSL2) | {runtimeInfo.FrameworkDescription}"
             : $"{runtimeInfo.OsPlatform} ({runtimeInfo.ProcessArchitecture}) | {runtimeInfo.FrameworkDescription}";
 
+        var hasGeminiWarning = warningsByProvider.ContainsKey(AiProviderType.GoogleGemini);
+        var geminiSummary = secret.IsConfigured
+            ? hasGeminiWarning
+                ? $"{secret.SourceDetail} [{secret.MaskedKey}] [!] format warning"
+                : $"{secret.SourceDetail} [{secret.MaskedKey}]"
+            : $"Not set ({secret.KeyPortalUrl})";
+        var geminiColor = hasGeminiWarning
+            ? ConsoleColor.Red
+            : secret.IsConfigured
+                ? ConsoleColor.Green
+                : ConsoleColor.Yellow;
+
+        var hasOpenAiWarning = warningsByProvider.ContainsKey(AiProviderType.OpenAiGateway);
         var openAiSummary = !openAiDiag.IsValidBaseUrl
             ? openAiDiag.ValidationError!
             : openAiDiag.HasApiKey
-                ? $"{openAiDiag.ApiKeySourceDetail} [{openAiDiag.MaskedApiKey}] @ {openAiDiag.BaseUrl} ({openAiDiag.WireApiCode})"
+                ? hasOpenAiWarning
+                    ? $"{openAiDiag.ApiKeySourceDetail} [{openAiDiag.MaskedApiKey}] [!] format warning"
+                    : $"{openAiDiag.ApiKeySourceDetail} [{openAiDiag.MaskedApiKey}] @ {openAiDiag.BaseUrl} ({openAiDiag.WireApiCode})"
                 : openAiDiag.IsCustomBaseUrl
                     ? $"Needs OPENAI_API_KEY @ {openAiDiag.BaseUrl} ({openAiDiag.WireApiCode})"
                     : $"Not set ({openAiDiag.BaseUrl} | {openAiDiag.WireApiCode})";
+        var openAiColor = !openAiDiag.IsValidBaseUrl || hasOpenAiWarning
+            ? ConsoleColor.Red
+            : openAiDiag.HasApiKey
+                ? ConsoleColor.Green
+                : ConsoleColor.Yellow;
 
+        var hasXaiWarning = warningsByProvider.ContainsKey(AiProviderType.XaiGrok);
         var xaiSummary = !xaiDiag.IsValidBaseUrl
             ? xaiDiag.ValidationError!
             : xaiDiag.HasApiKey
-                ? $"{xaiDiag.ApiKeySourceDetail} [{xaiDiag.MaskedApiKey}] @ {xaiDiag.BaseUrl} ({xaiDiag.WireApiCode})"
+                ? hasXaiWarning
+                    ? $"{xaiDiag.ApiKeySourceDetail} [{xaiDiag.MaskedApiKey}] [!] format warning"
+                    : $"{xaiDiag.ApiKeySourceDetail} [{xaiDiag.MaskedApiKey}] @ {xaiDiag.BaseUrl} ({xaiDiag.WireApiCode})"
                 : $"Not set ({xaiDiag.BaseUrl} | {ApiKeyManagementService.XaiApiKeysUrl})";
+        var xaiColor = !xaiDiag.IsValidBaseUrl || hasXaiWarning
+            ? ConsoleColor.Red
+            : xaiDiag.HasApiKey
+                ? ConsoleColor.Green
+                : ConsoleColor.Yellow;
+
+        var hasCopilotWarning = warningsByProvider.ContainsKey(AiProviderType.GitHubCopilot);
+        var copilotSummary = hasCopilotWarning
+            ? $"{copilotDiag.Summary} [!] token format warning"
+            : copilotDiag.Summary;
+        var copilotColor = hasCopilotWarning
+            ? ConsoleColor.Red
+            : copilotDiag.RuntimeAvailable
+                ? ConsoleColor.Green
+                : ConsoleColor.Yellow;
 
         var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
         var activeProviderBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
@@ -125,10 +214,10 @@ public sealed class WorkspaceDiagnosticService
             ("Prompts", "Template Source", promptStatusDisplay, promptReady ? ConsoleColor.Green : ConsoleColor.Yellow),
             ("AI", "Active Provider", $"{activeProviderBadge} ({RuntimeEnvironmentService.FormatProviderCode(activeProvider)} | {(effectiveLive ? "Live" : "Offline")})", ConsoleColor.Cyan),
             ("AI", "Active Model", runtimeInfo.EnabledAiModel, ConsoleColor.Green),
-            ("AI", "Gemini API Key", secret.IsConfigured ? $"{secret.SourceDetail} [{secret.MaskedKey}]" : $"Not set ({secret.KeyPortalUrl})", secret.IsConfigured ? ConsoleColor.Green : ConsoleColor.Yellow),
-            ("AI", "OpenAI Gateway", openAiSummary, !openAiDiag.IsValidBaseUrl ? ConsoleColor.Red : openAiDiag.HasApiKey ? ConsoleColor.Green : ConsoleColor.Yellow),
-            ("AI", "xAI Grok API", xaiSummary, !xaiDiag.IsValidBaseUrl ? ConsoleColor.Red : xaiDiag.HasApiKey ? ConsoleColor.Green : ConsoleColor.Yellow),
-            ("AI", "Copilot SDK", copilotDiag.Summary, copilotDiag.RuntimeAvailable ? ConsoleColor.Green : ConsoleColor.Yellow)
+            ("AI", "Gemini API Key", geminiSummary, geminiColor),
+            ("AI", "OpenAI Gateway", openAiSummary, openAiColor),
+            ("AI", "xAI Grok API", xaiSummary, xaiColor),
+            ("AI", "Copilot SDK", copilotSummary, copilotColor)
         };
 
         TerminalUx.WriteDiagnosticTable(
@@ -150,8 +239,9 @@ public sealed class WorkspaceDiagnosticService
             settings.XaiBaseUrl);
         foreach (var entry in matrix)
         {
-            var marker = entry.IsReady ? "[✓]" : "[!]";
-            var lineColor = entry.IsReady ? ConsoleColor.Green : ConsoleColor.Yellow;
+            var hasFormatWarn = warningsByProvider.ContainsKey(entry.Provider);
+            var marker = hasFormatWarn ? "[!]" : entry.IsReady ? "[✓]" : "[!]";
+            var lineColor = hasFormatWarn ? ConsoleColor.Red : entry.IsReady ? ConsoleColor.Green : ConsoleColor.Yellow;
             var activeTag = entry.Provider == activeProvider ? " (active)" : string.Empty;
             var badge = ProviderBadgeService.FormatCliBadge(entry.Provider, includeDisplayName: false, preferUnicode: preferUnicodeBadges);
             color.WriteColored($"  {marker} ", lineColor);
@@ -161,7 +251,108 @@ public sealed class WorkspaceDiagnosticService
             color.WriteLineColored(entry.Detail, ConsoleColor.DarkGray);
         }
 
-        return 0;
+        if (offlineWarnings.Count > 0)
+        {
+            color.WriteLine();
+            color.WriteSubHeader("Key Format Warnings (Offline):");
+            foreach (var (_, meta, validation) in offlineWarnings)
+            {
+                var rawErr = validation.ErrorMessage ?? "API key format validation failed.";
+                var safeErr = secretRedactor is not null ? secretRedactor.Redact(rawErr) : SecretRedactor.RedactPatterns(rawErr);
+                color.WriteError($"  [!] {meta.Code,-12} {safeErr}");
+                if (!string.IsNullOrWhiteSpace(validation.ActionableHint))
+                {
+                    var safeHint = secretRedactor is not null
+                        ? secretRedactor.Redact(validation.ActionableHint)
+                        : SecretRedactor.RedactPatterns(validation.ActionableHint);
+                    color.WriteMuted($"      hint: {safeHint}");
+                }
+            }
+        }
+
+        if (!options.VerifyStatus)
+        {
+            return 0;
+        }
+
+        color.WriteLine();
+        color.WriteSubHeader("Live Provider Verification (--verify):");
+
+        var targets = new List<AiProviderType>();
+        if (!string.IsNullOrWhiteSpace(options.ProviderInput))
+        {
+            if (activeProvider == AiProviderType.ManualPrompt)
+            {
+                color.WriteMuted("  [i] Manual Prompt mode ('manual') does not require remote authentication.");
+                return 0;
+            }
+
+            targets.Add(activeProvider);
+        }
+        else
+        {
+            foreach (var managedProvider in ApiKeyManagementService.SupportedProviders)
+            {
+                var status = _apiKeyService.GetProviderStatus(
+                    managedProvider,
+                    options.OpenAiBaseUrl,
+                    settings.OpenAiBaseUrl,
+                    options.OpenAiWireApi,
+                    settings.OpenAiWireApi,
+                    settings.XaiBaseUrl);
+                if (status.IsConfigured || (managedProvider == activeProvider && !string.IsNullOrWhiteSpace(options.ApiKey)))
+                {
+                    targets.Add(managedProvider);
+                }
+            }
+        }
+
+        if (targets.Count == 0)
+        {
+            color.WriteMuted("  [i] No configured AI provider keys to verify. Run 'backlog keys set <provider>' or pass '--provider <name> --api-key <key>'.");
+            return 0;
+        }
+
+        var failures = 0;
+        foreach (var targetProvider in targets)
+        {
+            var meta = ApiKeyManagementService.GetMetadata(targetProvider);
+            var persistedUrl = targetProvider == AiProviderType.XaiGrok ? settings.XaiBaseUrl : settings.OpenAiBaseUrl;
+            var explicitKey = targetProvider == activeProvider && !string.IsNullOrWhiteSpace(options.ApiKey)
+                ? options.ApiKey.Trim()
+                : null;
+
+            var liveResult = TerminalUx.RunWithSpinner(
+                $"Verifying {meta.DisplayName}...",
+                () => _apiKeyService.VerifyKeyLive(targetProvider, explicitKey, options.OpenAiBaseUrl, persistedUrl),
+                color);
+
+            if (liveResult.Succeeded)
+            {
+                var safeSummary = secretRedactor is not null
+                    ? secretRedactor.Redact(liveResult.Summary)
+                    : SecretRedactor.RedactPatterns(liveResult.Summary);
+                color.WriteSuccess($"  [✓] {meta.Code,-12} {safeSummary}");
+            }
+            else
+            {
+                failures++;
+                var rawErr = liveResult.ErrorMessage ?? liveResult.Summary;
+                var safeErr = secretRedactor is not null
+                    ? secretRedactor.Redact(rawErr)
+                    : SecretRedactor.RedactPatterns(rawErr);
+                color.WriteError($"  [!] {meta.Code,-12} {safeErr}");
+                if (!string.IsNullOrWhiteSpace(liveResult.ActionableHint))
+                {
+                    var safeHint = secretRedactor is not null
+                        ? secretRedactor.Redact(liveResult.ActionableHint)
+                        : SecretRedactor.RedactPatterns(liveResult.ActionableHint);
+                    color.WriteMuted($"      hint: {safeHint}");
+                }
+            }
+        }
+
+        return failures > 0 ? 1 : 0;
     }
 
     public void RenderConfigSummary(

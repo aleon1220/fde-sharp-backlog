@@ -42,6 +42,8 @@ export SBA_LOG_LEVEL="Warning"
 | `NUGET_FALLBACK_FEED_DIR` / `NUGET_FALLBACK_PACKAGES_DIR` | Local NuGet fallback feed or cache dir | Auto-detected by [`Directory.Build.props`](../../Directory.Build.props) and restore scripts only when directory exists on disk (also auto-uses `.nuget/fallback`) |
 | `NUGET_ENABLE_ENHANCED_HTTP_RETRY` | Transient NuGet HTTP retry toggle | Set to `true` (`NUGET_ENHANCED_MAX_NETWORK_TRY_COUNT=6`, `NUGET_RETRY_HTTP_429=true`, `NUGET_OBSERVE_RETRY_AFTER=true`) on pre-production runners |
 | `SBA_LINUX_KEY_STORE` | Linux User Memory key store toggle | Default enabled on Linux `tmpfs` RAM (`$XDG_RUNTIME_DIR` or `/dev/shm`) for `--scope user`; set `off`/`false`/`0`/`disabled` to stay session-only + show `export` hints |
+| `SBA_USER_SECRETS` | `.NET User Secrets` fallback toggle | Default enabled (`secrets.json` for `<UserSecretsId>smart-backlog-assistant-fde-sba-v1</UserSecretsId>`); set `off`/`false`/`0`/`disabled` to ignore local `secrets.json` |
+| `SBA_USER_SECRETS_ID` | Override `.NET User Secrets` ID | Defaults to `smart-backlog-assistant-fde-sba-v1` (must not contain path separators or `..`) |
 | `XDG_RUNTIME_DIR` | Linux owner-only `tmpfs` runtime dir | Checked first by [`LinuxUserMemoryKeyStore`](../../src/SmartBacklogAssistant/Services/LinuxUserMemoryKeyStore.cs) when non-symlink and `0700` owner-only; falls back to `/dev/shm/sba-user-keyring-<uid>` |
 | `PROJECT_TOKEN` / `GH_PROJECT_TOKEN` | GitHub Project V2 GraphQL auto-sync secret | `project`-scoped token used by [`.github/workflows/project-sync.yml`](../../.github/workflows/project-sync.yml) & [`scripts/setup-github-project.sh`](../../scripts/setup-github-project.sh); redacted in `stderr` logs |
 

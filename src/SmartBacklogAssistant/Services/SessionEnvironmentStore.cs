@@ -14,6 +14,7 @@ public sealed class SessionEnvironmentStore
     private readonly Func<string, EnvironmentVariableTarget, string?>? _externalScopedReader;
     private readonly bool _isWindows;
     private readonly LinuxUserMemoryKeyStore? _linuxUserStore;
+    private readonly DotNetUserSecretsReader? _userSecretsReader;
     private readonly Dictionary<string, string> _sessionOverrides = new(StringComparer.Ordinal);
     private readonly HashSet<string> _sessionCleared = new(StringComparer.Ordinal);
 
@@ -22,7 +23,8 @@ public sealed class SessionEnvironmentStore
         Action<string, string?, EnvironmentVariableTarget>? externalScopedWriter = null,
         Func<string, EnvironmentVariableTarget, string?>? externalScopedReader = null,
         bool? isWindowsOverride = null,
-        LinuxUserMemoryKeyStore? linuxUserStore = null)
+        LinuxUserMemoryKeyStore? linuxUserStore = null,
+        DotNetUserSecretsReader? userSecretsReader = null)
     {
         _externalReader = externalReader;
         _externalScopedWriter = externalScopedWriter;
@@ -31,6 +33,10 @@ public sealed class SessionEnvironmentStore
         _linuxUserStore = linuxUserStore ??
             (!_isWindows && _externalReader is null && _externalScopedWriter is null
                 ? LinuxUserMemoryKeyStore.Shared
+                : null);
+        _userSecretsReader = userSecretsReader ??
+            (_externalReader is null && _externalScopedWriter is null && _externalScopedReader is null
+                ? DotNetUserSecretsReader.Shared
                 : null);
     }
 
@@ -46,7 +52,8 @@ public sealed class SessionEnvironmentStore
 
     /// <summary>
     /// Reads the effective runtime value of an environment variable, honoring active session
-    /// overrides and explicit session clears ahead of OS or injected environment sources.
+    /// overrides and explicit session clears ahead of OS or injected environment sources,
+    /// and falling back to <see cref="DotNetUserSecretsReader"/> when enabled.
     /// </summary>
     public string? Read(string variableName)
     {
@@ -65,6 +72,53 @@ public sealed class SessionEnvironmentStore
             }
         }
 
+        var envValue = ReadFromEnvironmentOnly(variableName);
+        if (!string.IsNullOrWhiteSpace(envValue))
+        {
+            return envValue;
+        }
+
+        if (_userSecretsReader is not null &&
+            _userSecretsReader.TryRead(variableName, out var userSecretValue) &&
+            !string.IsNullOrWhiteSpace(userSecretValue))
+        {
+            return userSecretValue;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when the effective value of <paramref name="variableName"/>
+    /// resolves from <c>.NET User Secrets</c> rather than session overrides or OS environment variables.
+    /// </summary>
+    public bool IsFromUserSecrets(string variableName)
+    {
+        if (string.IsNullOrWhiteSpace(variableName))
+        {
+            return false;
+        }
+
+        lock (_lock)
+        {
+            if (_sessionCleared.Contains(variableName) || _sessionOverrides.ContainsKey(variableName))
+            {
+                return false;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(ReadFromEnvironmentOnly(variableName)))
+        {
+            return false;
+        }
+
+        return _userSecretsReader is not null &&
+               _userSecretsReader.TryRead(variableName, out var userSecretValue) &&
+               !string.IsNullOrWhiteSpace(userSecretValue);
+    }
+
+    private string? ReadFromEnvironmentOnly(string variableName)
+    {
         if (_externalReader is not null)
         {
             var ext = _externalReader(variableName);
@@ -346,6 +400,11 @@ public sealed class SessionEnvironmentStore
         if (hasMachine)
         {
             return ("OS Machine Env", false, false);
+        }
+
+        if (IsFromUserSecrets(variableName))
+        {
+            return (".NET User Secrets", false, false);
         }
 
         return ("Not set", false, false);

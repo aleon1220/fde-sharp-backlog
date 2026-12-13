@@ -30,12 +30,18 @@ ls -la "$HOME/workspace/smart-backlog-assistant/out"
 
 ## Podman Kubernetes Pod Deployment
 
-* Replay the declarative Kubernetes pod manifest ([`k8s/smart-backlog-pod.yaml`](../../k8s/smart-backlog-pod.yaml)) locally with `podman kube play`:
+* Replay the declarative Kubernetes pod manifest ([`k8s/smart-backlog-pod.yaml`](../../k8s/smart-backlog-pod.yaml)) with optional `secretKeyRef` injection from `smart-backlog-secrets`:
 
 ```bash
+# Optional: create the Kubernetes Secret consumed via valueFrom.secretKeyRef (never commit plaintext secrets)
+kubectl create secret generic smart-backlog-secrets \
+  --from-literal=GEMINI_API_KEY="<your-key>" \
+  --from-literal=OPENAI_API_KEY="<your-key>"
+
+# Apply to Kubernetes or replay locally with Podman
 podman kube play k8s/smart-backlog-pod.yaml
 podman logs smart-backlog-assistant-assistant
 podman kube down k8s/smart-backlog-pod.yaml
 ```
 
-See also: [build-from-source.md](../getting-started/build-from-source.md) · [workspace.md](../configuration/workspace.md) · [releases.md](releases.md) · [Containerfile](../../Containerfile) · [k8s/smart-backlog-pod.yaml](../../k8s/smart-backlog-pod.yaml)
+See also: [build-from-source.md](../getting-started/build-from-source.md) · [workspace.md](../configuration/workspace.md) · [logging-and-secrets.md](../configuration/logging-and-secrets.md) · [releases.md](releases.md) · [Containerfile](../../Containerfile) · [k8s/smart-backlog-pod.yaml](../../k8s/smart-backlog-pod.yaml)

@@ -119,6 +119,21 @@ public sealed partial class SecretRedactor
         result = BearerHeaderRegex().Replace(
             result,
             static match => match.Groups[1].Value + GeminiSecretProvider.MaskKey(match.Groups[2].Value));
+        result = StandaloneBearerRegex().Replace(
+            result,
+            static match =>
+            {
+                var token = match.Groups[2].Value;
+                if (IsAllAsciiLetters(token) && token.Length < 16)
+                {
+                    return match.Value;
+                }
+
+                return match.Groups[1].Value + GeminiSecretProvider.MaskKey(token);
+            });
+        result = BasicAuthHeaderRegex().Replace(
+            result,
+            static match => match.Groups[1].Value + GeminiSecretProvider.MaskKey(match.Groups[2].Value));
         result = SensitiveHeaderOrFieldRegex().Replace(
             result,
             static match => match.Groups[1].Value + GeminiSecretProvider.MaskKey(match.Groups[2].Value));
@@ -127,6 +142,45 @@ public sealed partial class SecretRedactor
             static match => match.Groups[1].Value + GeminiSecretProvider.MaskKey(match.Groups[2].Value));
 
         return result;
+    }
+
+    private static bool IsAllAsciiLetters(string value)
+    {
+        foreach (var ch in value)
+        {
+            if (!char.IsAsciiLetter(ch))
+            {
+                return false;
+            }
+        }
+
+        return value.Length > 0;
+    }
+
+    /// <summary>
+    /// Masks exact occurrences of <paramref name="rawSecret"/> (if non-trivial) and then applies
+    /// registered runtime secret and regex pattern redaction.
+    /// </summary>
+    public static string RedactWithSecret(string? text, string? rawSecret, SecretRedactor? redactor = null)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        var result = text;
+        if (!string.IsNullOrWhiteSpace(rawSecret))
+        {
+            var trimmed = rawSecret.Trim();
+            if (trimmed.Length >= 4 && result.Contains(trimmed, StringComparison.Ordinal))
+            {
+                result = result.Replace(trimmed, GeminiSecretProvider.MaskKey(trimmed), StringComparison.Ordinal);
+            }
+        }
+
+        return redactor is not null
+            ? redactor.Redact(result)
+            : RedactPatterns(result);
     }
 
     // Google AI / Gemini API keys (AIza...)
@@ -149,8 +203,16 @@ public sealed partial class SecretRedactor
     [GeneratedRegex(@"(?i)(Authorization\s*[:=]\s*Bearer\s+)([^\s""',;]+)", RegexOptions.CultureInvariant)]
     private static partial Regex BearerHeaderRegex();
 
-    // Header or key=value pairs for API keys, access tokens, and NuGet feed passwords (skip already-masked **** tokens)
-    [GeneratedRegex(@"(?i)((?:x-goog-api-key|x-api-key|api[-_]?key|access[-_]?token|ClearTextPassword|Password)\s*[:=]\s*[""']?)(?!\*{4})([^\s""',;&}]+)", RegexOptions.CultureInvariant)]
+    // Standalone Bearer <token> (minimum 8 chars; short all-letter prose words filtered in callback; skips **** masks)
+    [GeneratedRegex(@"(?i)\b(Bearer\s+)(?!\*{4})([^\s""',;]{8,})", RegexOptions.CultureInvariant)]
+    private static partial Regex StandaloneBearerRegex();
+
+    // Authorization: Basic <credentials>
+    [GeneratedRegex(@"(?i)(Authorization\s*[:=]\s*Basic\s+)(?!\*{4})([^\s""',;]+)", RegexOptions.CultureInvariant)]
+    private static partial Regex BasicAuthHeaderRegex();
+
+    // Header or key=value pairs for API keys, access tokens, Azure/client secrets, and NuGet feed passwords (skip already-masked **** tokens)
+    [GeneratedRegex(@"(?i)((?:x-goog-api-key|x-api-key|ocp-apim-subscription-key|x-functions-key|api[-_]?key|access[-_]?token|client[-_]?secret|refresh[-_]?token|private[-_]?key|ClearTextPassword|Password)\s*[:=]\s*[""']?)(?!\*{4})([^\s""',;&}]+)", RegexOptions.CultureInvariant)]
     private static partial Regex SensitiveHeaderOrFieldRegex();
 
     // Sensitive query string parameters (?key=..., &api_key=..., &token=...)

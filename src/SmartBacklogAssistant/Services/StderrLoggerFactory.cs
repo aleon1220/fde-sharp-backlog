@@ -191,11 +191,17 @@ public sealed class StderrLoggerFactory : ILoggerFactory, ILoggerProvider, ISupp
             : $" {scopeSuffix} {redactedMessage}";
 
         string? exceptionLine = null;
+        string? innerExceptionLine = null;
         string? stackTrace = null;
         if (exception is not null)
         {
             var redactedExMessage = _secretRedactor.Redact(exception.Message);
             exceptionLine = $"  Exception ({exception.GetType().Name}): {redactedExMessage}";
+            if (exception.InnerException is { } inner)
+            {
+                innerExceptionLine = $"  InnerException ({inner.GetType().Name}): {_secretRedactor.Redact(inner.Message)}";
+            }
+
             if (MinimumLevel <= LogLevel.Debug && !string.IsNullOrWhiteSpace(exception.StackTrace))
             {
                 stackTrace = _secretRedactor.Redact(exception.StackTrace);
@@ -214,6 +220,12 @@ public sealed class StderrLoggerFactory : ILoggerFactory, ILoggerProvider, ISupp
                     _stderrWriter.WriteLine();
                 }
 
+                if (innerExceptionLine is not null)
+                {
+                    WriteColoredSegment(innerExceptionLine, ConsoleColor.Red);
+                    _stderrWriter.WriteLine();
+                }
+
                 if (stackTrace is not null)
                 {
                     WriteColoredSegment(stackTrace, ConsoleColor.DarkGray);
@@ -227,6 +239,11 @@ public sealed class StderrLoggerFactory : ILoggerFactory, ILoggerProvider, ISupp
                 if (exceptionLine is not null)
                 {
                     _stderrWriter.WriteLine(exceptionLine);
+                }
+
+                if (innerExceptionLine is not null)
+                {
+                    _stderrWriter.WriteLine(innerExceptionLine);
                 }
 
                 if (stackTrace is not null)
@@ -321,6 +338,14 @@ public sealed class StderrLoggerFactory : ILoggerFactory, ILoggerProvider, ISupp
                 writer.WriteStartObject("exception");
                 writer.WriteString("type", exception.GetType().FullName ?? exception.GetType().Name);
                 writer.WriteString("message", _secretRedactor.Redact(exception.Message));
+                if (exception.InnerException is { } inner)
+                {
+                    writer.WriteStartObject("innerException");
+                    writer.WriteString("type", inner.GetType().FullName ?? inner.GetType().Name);
+                    writer.WriteString("message", _secretRedactor.Redact(inner.Message));
+                    writer.WriteEndObject();
+                }
+
                 if (MinimumLevel <= LogLevel.Debug && !string.IsNullOrWhiteSpace(exception.StackTrace))
                 {
                     writer.WriteString("stackTrace", _secretRedactor.Redact(exception.StackTrace));

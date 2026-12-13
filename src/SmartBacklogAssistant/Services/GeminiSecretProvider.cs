@@ -25,21 +25,28 @@ public sealed class GeminiSecretProvider
     private readonly Action<string, string> _environmentWriter;
     private readonly Func<ConsoleKeyInfo>? _keyReader;
     private readonly Func<bool>? _isInteractive;
+    private readonly DotNetUserSecretsReader? _userSecretsReader;
+    private readonly Func<string, bool>? _isUserSecretSource;
 
     public GeminiSecretProvider(
         Func<string, string?>? environmentReader = null,
         Action<string, string>? environmentWriter = null,
         Func<ConsoleKeyInfo>? keyReader = null,
-        Func<bool>? isInteractive = null)
+        Func<bool>? isInteractive = null,
+        DotNetUserSecretsReader? userSecretsReader = null,
+        Func<string, bool>? isUserSecretSource = null)
     {
         _environmentReader = environmentReader ?? DefaultEnvironmentReader;
         _environmentWriter = environmentWriter ?? DefaultEnvironmentWriter;
         _keyReader = keyReader;
         _isInteractive = isInteractive;
+        _userSecretsReader = userSecretsReader ?? (environmentReader is null ? DotNetUserSecretsReader.Shared : null);
+        _isUserSecretSource = isUserSecretSource;
     }
 
     /// <summary>
-    /// Resolves the Gemini API key from CLI argument first, then OS environment variables.
+    /// Resolves the Gemini API key from CLI argument first, then OS environment variables,
+    /// and finally <c>.NET User Secrets</c>.
     /// </summary>
     public GeminiSecretResolution Resolve(string? cliApiKey = null)
     {
@@ -62,14 +69,36 @@ public sealed class GeminiSecretProvider
             if (!string.IsNullOrWhiteSpace(value))
             {
                 var trimmedEnvKey = value.Trim();
-                _environmentWriter(PrimaryEnvVar, trimmedEnvKey);
+                var isUserSecret = _isUserSecretSource?.Invoke(envVar) == true;
+                if (!isUserSecret)
+                {
+                    _environmentWriter(PrimaryEnvVar, trimmedEnvKey);
+                }
 
                 return new GeminiSecretResolution(
                     ApiKey: trimmedEnvKey,
                     MaskedKey: MaskKey(trimmedEnvKey),
-                    Source: SecretSource.EnvironmentVariable,
-                    SourceDetail: $"OS Environment Variable ({envVar})",
+                    Source: isUserSecret ? SecretSource.UserSecrets : SecretSource.EnvironmentVariable,
+                    SourceDetail: isUserSecret ? $".NET User Secrets ({envVar})" : $"OS Environment Variable ({envVar})",
                     KeyPortalUrl: GeminiApiKeysUrl);
+            }
+        }
+
+        if (_userSecretsReader is not null)
+        {
+            foreach (var envVar in SupportedEnvVars)
+            {
+                if (_userSecretsReader.TryRead(envVar, out var secretValue) &&
+                    !string.IsNullOrWhiteSpace(secretValue))
+                {
+                    var trimmedSecretKey = secretValue.Trim();
+                    return new GeminiSecretResolution(
+                        ApiKey: trimmedSecretKey,
+                        MaskedKey: MaskKey(trimmedSecretKey),
+                        Source: SecretSource.UserSecrets,
+                        SourceDetail: $".NET User Secrets ({envVar})",
+                        KeyPortalUrl: GeminiApiKeysUrl);
+                }
             }
         }
 
@@ -77,7 +106,7 @@ public sealed class GeminiSecretProvider
             ApiKey: null,
             MaskedKey: "none",
             Source: SecretSource.None,
-            SourceDetail: "Not registered in OS or CLI",
+            SourceDetail: "Not registered in OS, User Secrets, or CLI",
             KeyPortalUrl: GeminiApiKeysUrl);
     }
 

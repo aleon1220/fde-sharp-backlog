@@ -175,8 +175,11 @@ public static class TerminalUx
         var hint = ResolveActionableHint(root);
         if (!string.IsNullOrWhiteSpace(hint))
         {
+            var safeHint = redactor is not null
+                ? redactor.Redact(hint)
+                : SecretRedactor.RedactPatterns(hint);
             errorWriter.WriteColored("hint : ", ConsoleColor.Yellow);
-            errorWriter.WriteLine(hint);
+            errorWriter.WriteLine(safeHint);
         }
     }
 

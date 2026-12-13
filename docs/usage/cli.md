@@ -109,10 +109,14 @@ backlog keys clear openai --scope all
 ## 6. Diagnostic `stderr` Logging, Provider Badges & Pre-Flight Status (`status` / `doctor`)
 
 * **`stderr` Isolation & Provider Badges:** All logs write to `stderr` (`--log-level <trace..none>`, `--log-format <text|json>`) with automatic secret redaction, while `stdout` diagnostic tables and `AI Provider Matrix:` rows display each provider's ANSI-colored icon or ASCII-fallback badge alongside bundled SVGs under `assets/badges/`.
+* **Offline Diagnostics vs. Live Probes (`--verify`):** `backlog status` (and `doctor`) stays 100% offline by default while running `<1ms` key-format and cross-provider mismatch checks; pass `--verify` to probe configured providers live.
 
 ```bash
-# Inspect workspace paths, bundled prompts, provider badges, and 7-provider AI readiness matrix
+# Inspect workspace paths, bundled prompts, provider badges, and 7-provider AI readiness matrix (offline)
 backlog status
+
+# Run opt-in live authentication checks across configured AI providers (or a single --provider)
+backlog status --verify
 
 # Capture structured NDJSON debug telemetry to a file while keeping terminal stdout clean
 backlog draft "Audit OAuth2 Flows" --preview --offline --log-level debug --log-format json 2> sba-debug.jsonl
