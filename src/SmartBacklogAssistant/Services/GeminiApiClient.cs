@@ -31,11 +31,16 @@ public sealed class GeminiApiClient
     private const string ApiRoot = "https://generativelanguage.googleapis.com/v1beta/";
     private readonly HttpClient _httpClient;
     private readonly ILogger<GeminiApiClient> _logger;
+    private readonly AiHttpResiliencePolicy _resiliencePolicy;
 
-    public GeminiApiClient(HttpClient? httpClient = null, ILogger<GeminiApiClient>? logger = null)
+    public GeminiApiClient(
+        HttpClient? httpClient = null,
+        ILogger<GeminiApiClient>? logger = null,
+        AiHttpResiliencePolicy? resiliencePolicy = null)
     {
         _httpClient = httpClient ?? new HttpClient();
         _logger = logger ?? NullLogger<GeminiApiClient>.Instance;
+        _resiliencePolicy = resiliencePolicy ?? AiHttpResiliencePolicy.Default;
     }
 
     public IReadOnlyList<GeminiModel> ListGenerateContentModels(string apiKey) =>
@@ -57,8 +62,8 @@ public sealed class GeminiApiClient
                 path += $"&pageToken={Uri.EscapeDataString(pageToken)}";
             }
 
-            using var request = CreateRequest(HttpMethod.Get, path, apiKey);
-            var response = Send(request);
+            var pathSnapshot = path;
+            var response = Send(() => CreateRequest(HttpMethod.Get, pathSnapshot, apiKey));
             using var document = JsonDocument.Parse(response);
             var root = document.RootElement;
 
@@ -125,13 +130,13 @@ public sealed class GeminiApiClient
             generationConfig = new { responseMimeType = "application/json" }
         });
 
-        using var request = CreateRequest(
-            HttpMethod.Post,
-            $"models/{Uri.EscapeDataString(normalizedModelId)}:generateContent",
-            apiKey);
-        request.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
-
-        var response = Send(request);
+        var path = $"models/{Uri.EscapeDataString(normalizedModelId)}:generateContent";
+        var response = Send(() =>
+        {
+            var request = CreateRequest(HttpMethod.Post, path, apiKey);
+            request.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
+            return request;
+        });
         using var document = JsonDocument.Parse(response);
         var text = ExtractCandidateText(document.RootElement);
         if (!string.IsNullOrWhiteSpace(text))
@@ -170,44 +175,41 @@ public sealed class GeminiApiClient
             }
         });
 
-        using var request = CreateRequest(
-            HttpMethod.Post,
-            $"models/{Uri.EscapeDataString(normalizedModelId)}:generateContent",
-            apiKey);
-        request.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
+        var path = $"models/{Uri.EscapeDataString(normalizedModelId)}:generateContent";
+        var snapshot = SendSnapshot(
+            () =>
+            {
+                var request = CreateRequest(HttpMethod.Post, path, apiKey);
+                request.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
+                return request;
+            },
+            out var method,
+            out var endpointPath);
 
-        var endpointPath = request.RequestUri?.AbsolutePath ?? "generateContent";
-        LogEvents.GeminiHttpRequest(_logger, request.Method.Method, endpointPath);
-        var sw = Stopwatch.StartNew();
-        using var response = _httpClient.SendAsync(request).GetAwaiter().GetResult();
-        var responseBody = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-        sw.Stop();
-        LogEvents.GeminiHttpResponse(_logger, request.Method.Method, endpointPath, (int)response.StatusCode, responseBody.Length, sw.ElapsedMilliseconds);
-
-        if (!response.IsSuccessStatusCode)
+        if (!snapshot.IsSuccessStatusCode)
         {
-            if ((int)response.StatusCode is 401 or 403)
+            var diagnostics = ParseErrorDiagnostics(snapshot);
+            if (diagnostics.IsCredentialError)
             {
                 LogEvents.GeminiHttpError(
                     _logger,
-                    request.Method.Method,
+                    method,
                     endpointPath,
-                    (int)response.StatusCode,
-                    response.ReasonPhrase ?? string.Empty,
-                    TrimPreview(responseBody));
-                throw new InvalidOperationException(
-                    $"Gemini API request failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {responseBody}");
+                    snapshot.StatusCodeValue,
+                    snapshot.ReasonPhrase,
+                    TrimPreview(snapshot.Body));
+                throw new InvalidOperationException(diagnostics.FormattedMessage);
             }
 
-            LogEvents.GeminiGroundingWarning(_logger, (int)response.StatusCode, response.ReasonPhrase ?? string.Empty);
+            LogEvents.GeminiGroundingWarning(_logger, snapshot.StatusCodeValue, snapshot.ReasonPhrase);
             return new GeminiWebGroundingResult(
                 Summary: string.Empty,
                 Sources: [],
                 Succeeded: false,
-                Warning: $"HTTP {(int)response.StatusCode} ({response.ReasonPhrase})");
+                Warning: $"HTTP {snapshot.StatusCodeValue} ({snapshot.ReasonPhrase})");
         }
 
-        using var document = JsonDocument.Parse(responseBody);
+        using var document = JsonDocument.Parse(snapshot.Body);
         var summary = ExtractCandidateText(document.RootElement) ?? string.Empty;
         var sources = ExtractGroundingSources(document.RootElement);
 
@@ -330,29 +332,166 @@ public sealed class GeminiApiClient
         return request;
     }
 
-    private string Send(HttpRequestMessage request)
+    private string Send(Func<HttpRequestMessage> requestFactory)
     {
-        var endpointPath = request.RequestUri?.AbsolutePath ?? "gemini";
-        LogEvents.GeminiHttpRequest(_logger, request.Method.Method, endpointPath);
-        var sw = Stopwatch.StartNew();
-        using var response = _httpClient.SendAsync(request).GetAwaiter().GetResult();
-        var responseBody = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-        sw.Stop();
-        LogEvents.GeminiHttpResponse(_logger, request.Method.Method, endpointPath, (int)response.StatusCode, responseBody.Length, sw.ElapsedMilliseconds);
-        if (!response.IsSuccessStatusCode)
+        var snapshot = SendSnapshot(requestFactory, out var method, out var endpointPath);
+        if (!snapshot.IsSuccessStatusCode)
         {
+            var diagnostics = ParseErrorDiagnostics(snapshot);
             LogEvents.GeminiHttpError(
                 _logger,
-                request.Method.Method,
+                method,
                 endpointPath,
-                (int)response.StatusCode,
-                response.ReasonPhrase ?? string.Empty,
-                TrimPreview(responseBody));
-            throw new InvalidOperationException(
-                $"Gemini API request failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {responseBody}");
+                snapshot.StatusCodeValue,
+                snapshot.ReasonPhrase,
+                TrimPreview(snapshot.Body));
+            throw new InvalidOperationException(diagnostics.FormattedMessage);
         }
 
-        return responseBody;
+        return snapshot.Body;
+    }
+
+    private AiHttpResponseSnapshot SendSnapshot(
+        Func<HttpRequestMessage> requestFactory,
+        out string method,
+        out string endpointPath)
+    {
+        var lastMethod = "GET";
+        var lastEndpoint = "gemini";
+        var snapshot = _resiliencePolicy.SendWithRetry(
+            _httpClient,
+            requestFactory,
+            providerLabel: "Gemini",
+            _logger,
+            onAttemptStart: (attemptMethod, attemptEndpoint) =>
+            {
+                lastMethod = attemptMethod;
+                lastEndpoint = attemptEndpoint;
+                LogEvents.GeminiHttpRequest(_logger, attemptMethod, attemptEndpoint);
+            },
+            onAttemptResponse: (attemptMethod, attemptEndpoint, statusCode, responseLength, elapsedMs) =>
+                LogEvents.GeminiHttpResponse(_logger, attemptMethod, attemptEndpoint, statusCode, responseLength, elapsedMs));
+
+        method = lastMethod;
+        endpointPath = lastEndpoint;
+        return snapshot;
+    }
+
+    internal sealed record GeminiErrorDiagnostics(
+        int StatusCode,
+        string ReasonPhrase,
+        bool IsCredentialError,
+        string? ErrorStatus,
+        string? ErrorReason,
+        string DetailMessage,
+        string FormattedMessage);
+
+    internal static GeminiErrorDiagnostics ParseErrorDiagnostics(AiHttpResponseSnapshot snapshot)
+    {
+        string? errorStatus = null;
+        string? errorReason = null;
+        string? errorMessage = null;
+
+        if (!string.IsNullOrWhiteSpace(snapshot.Body))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(snapshot.Body);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("error", out var errorElement))
+                {
+                    if (errorElement.ValueKind == JsonValueKind.Object)
+                    {
+                        errorStatus = GetString(errorElement, "status");
+                        errorMessage = GetString(errorElement, "message");
+                        if (errorElement.TryGetProperty("details", out var details) &&
+                            details.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var detailItem in details.EnumerateArray())
+                            {
+                                var reason = GetString(detailItem, "reason");
+                                if (!string.IsNullOrWhiteSpace(reason))
+                                {
+                                    errorReason = reason;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    else if (errorElement.ValueKind == JsonValueKind.String)
+                    {
+                        errorMessage = errorElement.GetString();
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(errorStatus))
+        {
+            errorStatus = null;
+        }
+
+        if (string.IsNullOrWhiteSpace(errorReason))
+        {
+            errorReason = null;
+        }
+
+        var detail = !string.IsNullOrWhiteSpace(errorMessage)
+            ? errorMessage!
+            : !string.IsNullOrWhiteSpace(snapshot.Body)
+                ? TrimPreview(snapshot.Body, 400)
+                : snapshot.ReasonPhrase;
+
+        var isCredentialError =
+            snapshot.StatusCodeValue is 401 or 403 ||
+            (!string.IsNullOrWhiteSpace(errorReason) &&
+             errorReason.StartsWith("API_KEY_", StringComparison.OrdinalIgnoreCase)) ||
+            (snapshot.StatusCodeValue == 400 &&
+             (snapshot.Body.Contains("API_KEY_INVALID", StringComparison.OrdinalIgnoreCase) ||
+              detail.Contains("API key not valid", StringComparison.OrdinalIgnoreCase)));
+
+        var codeTag = !string.IsNullOrWhiteSpace(errorReason) ? errorReason : errorStatus;
+        var sb = new StringBuilder();
+        sb.Append($"Gemini API request failed with HTTP {snapshot.StatusCodeValue} ({snapshot.ReasonPhrase})");
+        if (!string.IsNullOrWhiteSpace(codeTag))
+        {
+            sb.Append($" [{codeTag}]");
+        }
+
+        if (!string.IsNullOrWhiteSpace(detail))
+        {
+            sb.Append($": {detail}");
+        }
+
+        if (snapshot.StatusCodeValue == 429 && snapshot.RetryAfter is { } retryAfter && retryAfter > TimeSpan.Zero)
+        {
+            sb.Append($" (Retry-After: {(int)Math.Ceiling(retryAfter.TotalSeconds)}s)");
+        }
+
+        if (isCredentialError)
+        {
+            sb.Append($" hint: Verify GEMINI_API_KEY at {GeminiSecretProvider.GeminiApiKeysUrl} (or run 'backlog keys set gemini' / 'backlog keys verify gemini').");
+        }
+        else if (snapshot.StatusCodeValue == 429 && AiHttpResiliencePolicy.IsPermanentQuotaOrBillingError(snapshot.Body))
+        {
+            sb.Append($" hint: Gemini quota or billing limit reached ({GeminiSecretProvider.GeminiApiKeysUrl}); check project quota or switch models/providers ('-m' / '--provider').");
+        }
+        else if (snapshot.StatusCodeValue == 429)
+        {
+            sb.Append(" hint: Gemini rate limit persisted; wait briefly, switch models with '-m <model>', or pass '--offline'.");
+        }
+
+        return new GeminiErrorDiagnostics(
+            StatusCode: snapshot.StatusCodeValue,
+            ReasonPhrase: snapshot.ReasonPhrase,
+            IsCredentialError: isCredentialError,
+            ErrorStatus: errorStatus,
+            ErrorReason: errorReason,
+            DetailMessage: detail,
+            FormattedMessage: sb.ToString());
     }
 
     private static string TrimPreview(string text, int maxLength = 240)

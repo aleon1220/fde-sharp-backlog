@@ -159,6 +159,165 @@ public sealed class GeminiApiClientTests
             new GeminiApiClient(unauthorizedClient).GatherWebGrounding("bad-key", "gemini-2.5-flash", "topic"));
     }
 
+    [Fact]
+    public void SendWithRetry_OnTransient503And429WithRetryAfter_RetriesAndRecreatesPostPayload()
+    {
+        var attempts = 0;
+        var delays = new List<TimeSpan>();
+        var requestBodies = new List<string>();
+        using var httpClient = CreateHttpClient(request =>
+        {
+            attempts++;
+            requestBodies.Add(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            if (attempts == 1)
+            {
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    ReasonPhrase = "Service Unavailable",
+                    Content = new StringContent("""{"error":{"status":"UNAVAILABLE","message":"Try again"}}""", Encoding.UTF8, "application/json")
+                };
+            }
+
+            if (attempts == 2)
+            {
+                var rateLimited = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                {
+                    ReasonPhrase = "Too Many Requests",
+                    Content = new StringContent("""{"error":{"status":"RESOURCE_EXHAUSTED","message":"Rate limit exceeded"}}""", Encoding.UTF8, "application/json")
+                };
+                rateLimited.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(2));
+                return rateLimited;
+            }
+
+            return JsonResponse("""
+                {
+                  "candidates": [
+                    { "content": { "parts": [{ "text": "{\"title\":\"Recovered After Retry\"}" }] } }
+                  ]
+                }
+                """);
+        });
+
+        var policy = new AiHttpResiliencePolicy(sleep: delays.Add, nextJitterSample: () => 0.5);
+        var client = new GeminiApiClient(httpClient, resiliencePolicy: policy);
+
+        var result = client.GenerateContent("test-key", "gemini-2.5-flash", "Draft resilient story");
+
+        Assert.Contains("Recovered After Retry", result);
+        Assert.Equal(3, attempts);
+        Assert.Equal([TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(2)], delays);
+        Assert.All(requestBodies, body => Assert.Contains("Draft resilient story", body));
+    }
+
+    [Fact]
+    public void SendWithRetry_OnPermanentQuota429OrExcessiveRetryAfter_FailsFastWithoutSleeping()
+    {
+        var quotaAttempts = 0;
+        var quotaDelays = new List<TimeSpan>();
+        using var quotaClient = CreateHttpClient(_ =>
+        {
+            quotaAttempts++;
+            return new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                ReasonPhrase = "Too Many Requests",
+                Content = new StringContent(
+                    """{"error":{"status":"RESOURCE_EXHAUSTED","message":"You exceeded your current quota, limit: 0"}}""",
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        });
+
+        var quotaEx = Assert.Throws<InvalidOperationException>(() =>
+            new GeminiApiClient(
+                quotaClient,
+                resiliencePolicy: new AiHttpResiliencePolicy(sleep: quotaDelays.Add))
+                .GenerateContent("test-key", "gemini-2.5-flash", "Draft story"));
+
+        Assert.Equal(1, quotaAttempts);
+        Assert.Empty(quotaDelays);
+        Assert.Contains("HTTP 429", quotaEx.Message);
+        Assert.Contains("hint:", quotaEx.Message);
+        Assert.Contains(GeminiSecretProvider.GeminiApiKeysUrl, quotaEx.Message);
+
+        var retryAfterAttempts = 0;
+        var retryAfterDelays = new List<TimeSpan>();
+        using var retryAfterClient = CreateHttpClient(_ =>
+        {
+            retryAfterAttempts++;
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                ReasonPhrase = "Too Many Requests",
+                Content = new StringContent(
+                    """{"error":{"status":"RESOURCE_EXHAUSTED","message":"Too many requests"}}""",
+                    Encoding.UTF8,
+                    "application/json")
+            };
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(120));
+            return response;
+        });
+
+        var retryAfterEx = Assert.Throws<InvalidOperationException>(() =>
+            new GeminiApiClient(
+                retryAfterClient,
+                resiliencePolicy: new AiHttpResiliencePolicy(sleep: retryAfterDelays.Add))
+                .GenerateContent("test-key", "gemini-2.5-flash", "Draft story"));
+
+        Assert.Equal(1, retryAfterAttempts);
+        Assert.Empty(retryAfterDelays);
+        Assert.Contains("Retry-After: 120s", retryAfterEx.Message);
+    }
+
+    [Fact]
+    public void InvalidApiKey_400ApiKeyInvalid_FailsImmediatelyWithAiStudioHintInCatalogGenerateAndGrounding()
+    {
+        const string rpcInvalidKeyPayload = """
+            {
+              "error": {
+                "code": 400,
+                "message": "API key not valid. Please pass a valid API key.",
+                "status": "INVALID_ARGUMENT",
+                "details": [
+                  {
+                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                    "reason": "API_KEY_INVALID",
+                    "domain": "googleapis.com"
+                  }
+                ]
+              }
+            }
+            """;
+
+        var attempts = 0;
+        var delays = new List<TimeSpan>();
+        using var httpClient = CreateHttpClient(_ =>
+        {
+            attempts++;
+            return new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                ReasonPhrase = "Bad Request",
+                Content = new StringContent(rpcInvalidKeyPayload, Encoding.UTF8, "application/json")
+            };
+        });
+
+        var client = new GeminiApiClient(
+            httpClient,
+            resiliencePolicy: new AiHttpResiliencePolicy(sleep: delays.Add));
+
+        var catalogEx = Assert.Throws<InvalidOperationException>(() => client.ListGenerateContentModels("bad-key"));
+        var generateEx = Assert.Throws<InvalidOperationException>(() => client.GenerateContent("bad-key", "gemini-2.5-flash", "prompt"));
+        var groundingEx = Assert.Throws<InvalidOperationException>(() => client.GatherWebGrounding("bad-key", "gemini-2.5-flash", "topic"));
+
+        Assert.Equal(3, attempts);
+        Assert.Empty(delays);
+        foreach (var ex in new[] { catalogEx, generateEx, groundingEx })
+        {
+            Assert.Contains("HTTP 400", ex.Message);
+            Assert.Contains("API_KEY_INVALID", ex.Message);
+            Assert.Contains("hint:", ex.Message);
+            Assert.Contains(GeminiSecretProvider.GeminiApiKeysUrl, ex.Message);
+        }
+    }
+
     private static HttpClient CreateHttpClient(Func<HttpRequestMessage, HttpResponseMessage> responseFactory) =>
         new(new StubHttpMessageHandler(responseFactory));
 
