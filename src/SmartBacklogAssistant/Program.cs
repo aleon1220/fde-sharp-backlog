@@ -1728,6 +1728,16 @@ public static class Program
                 return 0;
             }
 
+            if (openAiConfig.HasApiKey)
+            {
+                AiProviderOrchestrator.ValidateRuntimeKeyPreflight(
+                    AiProviderType.OpenAiGateway,
+                    openAiConfig.ApiKey!,
+                    environmentStore.Read,
+                    explicitBaseUrl: options.OpenAiBaseUrl,
+                    persistedBaseUrl: settings.OpenAiBaseUrl);
+            }
+
             var oaSw = Stopwatch.StartNew();
             var openAiModels = TerminalUx.RunWithSpinner(
                 $"Discovering OpenAI Gateway models ({openAiConfig.BaseUrl})...",
@@ -1766,6 +1776,16 @@ public static class Program
                 return 0;
             }
 
+            if (xaiConfig.HasApiKey)
+            {
+                AiProviderOrchestrator.ValidateRuntimeKeyPreflight(
+                    AiProviderType.XaiGrok,
+                    xaiConfig.ApiKey!,
+                    environmentStore.Read,
+                    explicitBaseUrl: options.OpenAiBaseUrl,
+                    persistedBaseUrl: settings.XaiBaseUrl);
+            }
+
             var xaiSw = Stopwatch.StartNew();
             var xaiModels = TerminalUx.RunWithSpinner(
                 $"Discovering xAI Grok models ({xaiConfig.BaseUrl})...",
@@ -1795,6 +1815,13 @@ public static class Program
 
             if (options.GeminiLive != false && azureConfig.IsConfiguredForLive && azureConfig.IsCustomBaseUrl)
             {
+                AiProviderOrchestrator.ValidateRuntimeKeyPreflight(
+                    AiProviderType.AzureOpenAi,
+                    azureConfig.ApiKey!,
+                    environmentStore.Read,
+                    explicitBaseUrl: options.OpenAiBaseUrl,
+                    persistedBaseUrl: settings.OpenAiBaseUrl);
+
                 var azSw = Stopwatch.StartNew();
                 var azureModels = TerminalUx.RunWithSpinner(
                     $"Discovering Azure OpenAI models ({azureConfig.BaseUrl})...",
@@ -1830,6 +1857,12 @@ public static class Program
 
             if (options.GeminiLive != false && !string.IsNullOrWhiteSpace(anthropicKey))
             {
+                AiProviderOrchestrator.ValidateRuntimeKeyPreflight(
+                    AiProviderType.AnthropicClaude,
+                    anthropicKey,
+                    environmentStore.Read,
+                    explicitBaseUrl: options.OpenAiBaseUrl);
+
                 var claudeSw = Stopwatch.StartNew();
                 var claudeModels = TerminalUx.RunWithSpinner(
                     "Discovering Anthropic Claude models...",
@@ -1869,6 +1902,10 @@ public static class Program
 
         var gemSw = Stopwatch.StartNew();
         var secret = secretProvider.ResolveOrPrompt(options.ApiKey, input, output, options.NonInteractive);
+        AiProviderOrchestrator.ValidateRuntimeKeyPreflight(
+            AiProviderType.GoogleGemini,
+            secret.ApiKey!,
+            environmentStore.Read);
         var models = TerminalUx.RunWithSpinner(
             "Discovering compatible Gemini models...",
             () => geminiApiClient.ListGenerateContentModels(secret.ApiKey!),

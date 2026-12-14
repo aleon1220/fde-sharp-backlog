@@ -765,4 +765,130 @@ public sealed class AiProviderOrchestratorTests
         Assert.True(offlineEntry.IsReady);
         Assert.Equal("Offline", offlineEntry.Mode);
     }
+
+    [Fact]
+    public void GenerateDraft_HttpProviders_RejectMismatchedAndMalformedKeysOfflineWithoutHttpCalls()
+    {
+        var httpCalls = 0;
+        using var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            httpCalls++;
+            return TestHttp.Json("{}");
+        });
+        using var httpClient = new HttpClient(handler);
+        using var geminiHttp = new HttpClient(handler);
+
+        var env = new Dictionary<string, string?>
+        {
+            ["AZURE_OPENAI_ENDPOINT"] = "https://corp.openai.azure.com",
+            ["AZURE_OPENAI_API_KEY"] = "ghp_WrongGitHubToken7777"
+        };
+        var fakeCopilotAbsent = new FakeCopilotSdkGateway(
+            diagnostics: new CopilotRuntimeDiagnostics(false, "unavailable", null, false, false, "Copilot CLI absent"));
+
+        var orchestrator = new AiProviderOrchestrator(
+            geminiApiClient: new GeminiApiClient(geminiHttp),
+            copilotGateway: fakeCopilotAbsent,
+            environmentReader: key => env.TryGetValue(key, out var val) ? val : null,
+            openAiGatewayClient: new OpenAiGatewayClient(httpClient));
+
+        var openAiEx = Assert.Throws<ApiKeyValidationException>(() =>
+            orchestrator.GenerateDraft(new MultiProviderGenerationRequest(
+                Provider: AiProviderType.OpenAiGateway,
+                RenderedPrompt: "Draft",
+                BacklogType: BacklogType.Type01,
+                ApiKey: "AIzaSyWrongGemini9999",
+                LiveEnabled: true)));
+        Assert.Contains("****9999", openAiEx.Message);
+        Assert.Contains("Mismatched provider key", openAiEx.Message);
+        Assert.Contains(ApiKeyManagementService.OpenAiApiKeysUrl, openAiEx.ActionableHint ?? string.Empty);
+
+        var geminiEx = Assert.Throws<ApiKeyValidationException>(() =>
+            orchestrator.GenerateDraft(new MultiProviderGenerationRequest(
+                Provider: AiProviderType.GoogleGemini,
+                RenderedPrompt: "Draft",
+                BacklogType: BacklogType.Type01,
+                ApiKey: "sk-proj-WrongOpenAi8888",
+                LiveEnabled: true)));
+        Assert.Contains("****8888", geminiEx.Message);
+        Assert.Contains("Mismatched provider key", geminiEx.Message);
+        Assert.Contains(GeminiSecretProvider.GeminiApiKeysUrl, geminiEx.ActionableHint ?? string.Empty);
+
+        var azureEx = Assert.Throws<ApiKeyValidationException>(() =>
+            orchestrator.GenerateDraft(new MultiProviderGenerationRequest(
+                Provider: AiProviderType.AzureOpenAi,
+                RenderedPrompt: "Draft",
+                BacklogType: BacklogType.Type02,
+                LiveEnabled: true)));
+        Assert.Contains("****7777", azureEx.Message);
+        Assert.Contains("Mismatched provider key", azureEx.Message);
+
+        var grokCustomUrlMismatch = Assert.Throws<ApiKeyValidationException>(() =>
+            orchestrator.GenerateDraft(new MultiProviderGenerationRequest(
+                Provider: AiProviderType.XaiGrok,
+                RenderedPrompt: "Draft",
+                BacklogType: BacklogType.Type02,
+                ApiKey: "sk-ant-WrongClaude6666",
+                GatewayBaseUrl: "https://xai-proxy.corp.internal/v1",
+                LiveEnabled: true)));
+        Assert.Contains("****6666", grokCustomUrlMismatch.Message);
+        Assert.Contains("Mismatched provider key", grokCustomUrlMismatch.Message);
+
+        Assert.Equal(0, httpCalls);
+    }
+
+    [Fact]
+    public void GenerateDraft_CustomGatewayProxyTokensAndKeylessCopilot_PassPreflight()
+    {
+        var requests = new List<string>();
+        using var handler = new StubHttpMessageHandler((request, _) =>
+        {
+            requests.Add(request.RequestUri!.AbsoluteUri);
+            var isResponses = request.RequestUri.AbsolutePath.EndsWith("/responses", StringComparison.Ordinal);
+            var json = isResponses
+                ? """{"output_text":"{\"title\":\"Proxy Grok\",\"description\":\"Custom gateway ok\"}"}"""
+                : """{"choices":[{"message":{"content":"{\"title\":\"Proxy OpenAI\",\"description\":\"Custom gateway ok\",\"userStory\":\"As a user, I want proxy keys working.\",\"scenarios\":[{\"given\":\"Custom URL\",\"when\":\"Draft runs\",\"then\":\"Succeeds\"}]}"}}]}""";
+            return TestHttp.Json(json);
+        });
+        using var httpClient = new HttpClient(handler);
+
+        var fakeCopilot = new FakeCopilotSdkGateway(
+            diagnostics: new CopilotRuntimeDiagnostics(true, "stdio-path", "/usr/local/bin/copilot", false, false, "Copilot CLI Ready"),
+            responseFactory: _ => """{"title":"Keyless Copilot","description":"Copilot session ok"}""");
+
+        var orchestrator = new AiProviderOrchestrator(
+            copilotGateway: fakeCopilot,
+            environmentReader: _ => null,
+            openAiGatewayClient: new OpenAiGatewayClient(httpClient));
+
+        var openAiProxyResult = orchestrator.GenerateDraft(new MultiProviderGenerationRequest(
+            Provider: AiProviderType.OpenAiGateway,
+            RenderedPrompt: "Draft JSON story",
+            BacklogType: BacklogType.Type01,
+            ApiKey: "voc-proxy-token-5544",
+            GatewayBaseUrl: "https://openai.vocareum.com/v1",
+            LiveEnabled: true));
+        Assert.True(openAiProxyResult.UsedLiveProvider);
+        Assert.Contains("Proxy OpenAI", openAiProxyResult.GeneratedContent);
+
+        var xaiProxyResult = orchestrator.GenerateDraft(new MultiProviderGenerationRequest(
+            Provider: AiProviderType.XaiGrok,
+            RenderedPrompt: "Draft JSON schedule",
+            BacklogType: BacklogType.Type02,
+            ApiKey: "gw-custom-xai-proxy-3322",
+            GatewayBaseUrl: "https://xai-proxy.corp.internal/v1",
+            LiveEnabled: true));
+        Assert.True(xaiProxyResult.UsedLiveProvider);
+        Assert.Contains("Proxy Grok", xaiProxyResult.GeneratedContent);
+
+        var copilotResult = orchestrator.GenerateDraft(new MultiProviderGenerationRequest(
+            Provider: AiProviderType.GitHubCopilot,
+            RenderedPrompt: "Draft JSON schedule",
+            BacklogType: BacklogType.Type02,
+            ApiKey: null,
+            LiveEnabled: true));
+        Assert.True(copilotResult.UsedLiveProvider);
+        Assert.Contains("Keyless Copilot", copilotResult.GeneratedContent);
+        Assert.Equal(2, requests.Count);
+    }
 }

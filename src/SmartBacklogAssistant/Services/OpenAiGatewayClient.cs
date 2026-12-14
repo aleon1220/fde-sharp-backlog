@@ -99,11 +99,16 @@ public sealed class OpenAiGatewayClient
 
     private readonly HttpClient _httpClient;
     private readonly ILogger<OpenAiGatewayClient> _logger;
+    private readonly AiHttpResiliencePolicy _resiliencePolicy;
 
-    public OpenAiGatewayClient(HttpClient? httpClient = null, ILogger<OpenAiGatewayClient>? logger = null)
+    public OpenAiGatewayClient(
+        HttpClient? httpClient = null,
+        ILogger<OpenAiGatewayClient>? logger = null,
+        AiHttpResiliencePolicy? resiliencePolicy = null)
     {
         _httpClient = httpClient ?? new HttpClient();
         _logger = logger ?? NullLogger<OpenAiGatewayClient>.Instance;
+        _resiliencePolicy = resiliencePolicy ?? AiHttpResiliencePolicy.Default;
     }
 
     public static OpenAiGatewayConfiguration ResolveConfiguration(
@@ -701,10 +706,20 @@ public sealed class OpenAiGatewayClient
 
         var payload = BuildRequestJson(request, wireApi, enforceJson);
 
-        using var httpRequest = CreateRequest(HttpMethod.Post, endpointUri, apiKey, useAzureHeader);
-        httpRequest.Content = new StringContent(payload, Encoding.UTF8, "application/json");
-
-        var responseBody = Send(httpRequest, FormatWireApiCode(wireApi), request.ModelId.Trim(), cancellationToken, isXai, providerLabel, apiKey);
+        var responseBody = Send(
+            () =>
+            {
+                var requestMessage = CreateRequest(HttpMethod.Post, endpointUri, apiKey, useAzureHeader);
+                requestMessage.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                return requestMessage;
+            },
+            endpointUri,
+            FormatWireApiCode(wireApi),
+            request.ModelId.Trim(),
+            cancellationToken,
+            isXai,
+            providerLabel,
+            apiKey);
         using var document = JsonDocument.Parse(responseBody);
         ThrowIfApiErrorObject(document.RootElement, providerLabel, apiKey);
 
@@ -763,8 +778,15 @@ public sealed class OpenAiGatewayClient
         var endpointUri = BuildModelsEndpointUri(config.BaseUrl, config.AzureApiVersion);
         var effectiveLabel = ResolveProviderDisplayName(config.ProviderDisplayName, endpointUri);
         var isXai = string.Equals(effectiveLabel, "xAI Grok API", StringComparison.Ordinal);
-        using var request = CreateRequest(HttpMethod.Get, endpointUri, config.ApiKey!, config.UseAzureApiKeyHeader);
-        var responseBody = Send(request, "models", "catalog", cancellationToken, isXai, effectiveLabel, config.ApiKey);
+        var responseBody = Send(
+            () => CreateRequest(HttpMethod.Get, endpointUri, config.ApiKey!, config.UseAzureApiKeyHeader),
+            endpointUri,
+            "models",
+            "catalog",
+            cancellationToken,
+            isXai,
+            effectiveLabel,
+            config.ApiKey);
 
         using var document = JsonDocument.Parse(responseBody);
         ThrowIfApiErrorObject(document.RootElement, effectiveLabel, config.ApiKey);
@@ -873,7 +895,8 @@ public sealed class OpenAiGatewayClient
     }
 
     private string Send(
-        HttpRequestMessage request,
+        Func<HttpRequestMessage> requestFactory,
+        Uri endpointUri,
         string wireApiLabel,
         string modelId,
         CancellationToken cancellationToken,
@@ -881,79 +904,97 @@ public sealed class OpenAiGatewayClient
         string providerDisplayName = "OpenAI Gateway",
         string? apiKey = null)
     {
-        var effectiveIsXai = isXai || IsXaiHostOrName(providerDisplayName, request.RequestUri?.AbsoluteUri);
+        var effectiveIsXai = isXai || IsXaiHostOrName(providerDisplayName, endpointUri.AbsoluteUri);
         var effectiveLabel = effectiveIsXai
             ? "xAI Grok API"
             : string.Equals(providerDisplayName, "OpenAI Gateway", StringComparison.Ordinal)
                 ? "OpenAI Gateway API"
                 : providerDisplayName;
-        var sanitizedEndpoint = request.RequestUri?.GetLeftPart(UriPartial.Path) ?? (effectiveIsXai ? "xai-grok" : "openai-gateway");
+        var sanitizedEndpoint = endpointUri.GetLeftPart(UriPartial.Path);
+        var lastMethod = "GET";
 
-        if (effectiveIsXai)
-        {
-            LogEvents.XaiHttpRequest(_logger, request.Method.Method, sanitizedEndpoint, wireApiLabel, modelId);
-        }
-        else
-        {
-            LogEvents.OpenAiHttpRequest(_logger, request.Method.Method, sanitizedEndpoint, wireApiLabel, modelId);
-        }
+        var snapshot = _resiliencePolicy.SendWithRetry(
+            _httpClient,
+            requestFactory,
+            effectiveLabel,
+            _logger,
+            onAttemptStart: (attemptMethod, _) =>
+            {
+                lastMethod = attemptMethod;
+                if (effectiveIsXai)
+                {
+                    LogEvents.XaiHttpRequest(_logger, attemptMethod, sanitizedEndpoint, wireApiLabel, modelId);
+                }
+                else
+                {
+                    LogEvents.OpenAiHttpRequest(_logger, attemptMethod, sanitizedEndpoint, wireApiLabel, modelId);
+                }
+            },
+            onAttemptResponse: (attemptMethod, _, statusCode, responseLength, elapsedMs) =>
+            {
+                if (effectiveIsXai)
+                {
+                    LogEvents.XaiHttpResponse(_logger, attemptMethod, sanitizedEndpoint, statusCode, responseLength, elapsedMs);
+                }
+                else
+                {
+                    LogEvents.OpenAiHttpResponse(_logger, attemptMethod, sanitizedEndpoint, statusCode, responseLength, elapsedMs);
+                }
+            },
+            cancellationToken: cancellationToken);
 
-        var sw = Stopwatch.StartNew();
-        using var response = _httpClient.SendAsync(request, cancellationToken).GetAwaiter().GetResult();
-        var responseBody = response.Content.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult();
-        sw.Stop();
+        if (!snapshot.IsSuccessStatusCode)
+        {
+            var rawErrorMessage = TryExtractErrorDetail(snapshot.Body, out var errorCode) ?? snapshot.Body;
+            if (string.IsNullOrWhiteSpace(rawErrorMessage))
+            {
+                rawErrorMessage = snapshot.ReasonPhrase;
+            }
 
-        if (effectiveIsXai)
-        {
-            LogEvents.XaiHttpResponse(
-                _logger,
-                request.Method.Method,
-                sanitizedEndpoint,
-                (int)response.StatusCode,
-                responseBody.Length,
-                sw.ElapsedMilliseconds);
-        }
-        else
-        {
-            LogEvents.OpenAiHttpResponse(
-                _logger,
-                request.Method.Method,
-                sanitizedEndpoint,
-                (int)response.StatusCode,
-                responseBody.Length,
-                sw.ElapsedMilliseconds);
-        }
-
-        if (!response.IsSuccessStatusCode)
-        {
-            var rawErrorMessage = TryExtractErrorMessage(responseBody) ?? responseBody;
             var errorMessage = SecretRedactor.RedactWithSecret(rawErrorMessage, apiKey);
             if (effectiveIsXai)
             {
                 LogEvents.XaiHttpError(
                     _logger,
-                    request.Method.Method,
+                    lastMethod,
                     sanitizedEndpoint,
-                    (int)response.StatusCode,
-                    response.ReasonPhrase ?? string.Empty,
+                    snapshot.StatusCodeValue,
+                    snapshot.ReasonPhrase,
                     TrimPreview(errorMessage));
             }
             else
             {
                 LogEvents.OpenAiHttpError(
                     _logger,
-                    request.Method.Method,
+                    lastMethod,
                     sanitizedEndpoint,
-                    (int)response.StatusCode,
-                    response.ReasonPhrase ?? string.Empty,
+                    snapshot.StatusCodeValue,
+                    snapshot.ReasonPhrase,
                     TrimPreview(errorMessage));
             }
 
-            throw new InvalidOperationException(
-                $"{effectiveLabel} request failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {errorMessage}");
+            var sb = new StringBuilder();
+            sb.Append($"{effectiveLabel} request failed with HTTP {snapshot.StatusCodeValue} ({snapshot.ReasonPhrase})");
+            if (!string.IsNullOrWhiteSpace(errorCode) &&
+                !errorMessage.Contains(errorCode, StringComparison.OrdinalIgnoreCase))
+            {
+                sb.Append($" [{errorCode}]");
+            }
+
+            if (!string.IsNullOrWhiteSpace(errorMessage))
+            {
+                sb.Append($": {errorMessage}");
+            }
+
+            if (snapshot.StatusCodeValue == 429 && snapshot.RetryAfter is { } retryAfter && retryAfter > TimeSpan.Zero)
+            {
+                sb.Append($" (Retry-After: {(int)Math.Ceiling(retryAfter.TotalSeconds)}s)");
+            }
+
+            throw new InvalidOperationException(sb.ToString());
         }
 
-        return responseBody;
+        return snapshot.Body;
     }
 
     internal static string? ExtractChatCompletionsText(JsonElement root)
@@ -1114,8 +1155,9 @@ public sealed class OpenAiGatewayClient
         throw new InvalidOperationException($"{prefix} error: {safeMessage}");
     }
 
-    private static string? TryExtractErrorMessage(string responseBody)
+    private static string? TryExtractErrorDetail(string responseBody, out string? errorCode)
     {
+        errorCode = null;
         if (string.IsNullOrWhiteSpace(responseBody))
         {
             return null;
@@ -1128,6 +1170,14 @@ public sealed class OpenAiGatewayClient
             {
                 if (err.ValueKind == JsonValueKind.Object)
                 {
+                    var code = GetString(err, "code");
+                    var type = GetString(err, "type");
+                    errorCode = !string.IsNullOrWhiteSpace(code)
+                        ? code
+                        : !string.IsNullOrWhiteSpace(type)
+                            ? type
+                            : null;
+
                     var msg = GetString(err, "message");
                     if (!string.IsNullOrWhiteSpace(msg))
                     {

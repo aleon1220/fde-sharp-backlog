@@ -28,7 +28,8 @@ public sealed class AiHttpResiliencePolicy
 
     public static AiHttpResiliencePolicy Default { get; } = new();
 
-    private readonly Action<TimeSpan> _sleep;
+    private readonly Action<TimeSpan>? _customSleep;
+    private readonly Func<TimeSpan, CancellationToken, Task>? _delayAsync;
     private readonly Func<double> _nextJitterSample;
     private readonly Func<DateTimeOffset> _utcNow;
 
@@ -38,7 +39,8 @@ public sealed class AiHttpResiliencePolicy
         TimeSpan? maxRetryDelay = null,
         Action<TimeSpan>? sleep = null,
         Func<double>? nextJitterSample = null,
-        Func<DateTimeOffset>? utcNow = null)
+        Func<DateTimeOffset>? utcNow = null,
+        Func<TimeSpan, CancellationToken, Task>? delayAsync = null)
     {
         if (maxRetries < 0)
         {
@@ -48,13 +50,8 @@ public sealed class AiHttpResiliencePolicy
         MaxRetries = maxRetries;
         BaseDelay = baseDelay ?? DefaultBaseDelay;
         MaxRetryDelay = maxRetryDelay ?? DefaultMaxRetryDelay;
-        _sleep = sleep ?? (delay =>
-        {
-            if (delay > TimeSpan.Zero)
-            {
-                Thread.Sleep(delay);
-            }
-        });
+        _customSleep = sleep;
+        _delayAsync = delayAsync;
         _nextJitterSample = nextJitterSample ?? (() => Random.Shared.NextDouble());
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
     }
@@ -74,7 +71,11 @@ public sealed class AiHttpResiliencePolicy
 
         return responseBody.Contains("insufficient_quota", StringComparison.OrdinalIgnoreCase)
                || responseBody.Contains("billing_hard_limit_reached", StringComparison.OrdinalIgnoreCase)
+               || responseBody.Contains("hard_limit_reached", StringComparison.OrdinalIgnoreCase)
                || responseBody.Contains("check your plan and billing details", StringComparison.OrdinalIgnoreCase)
+               || responseBody.Contains("credit balance is too low", StringComparison.OrdinalIgnoreCase)
+               || responseBody.Contains("account_deactivated", StringComparison.OrdinalIgnoreCase)
+               || responseBody.Contains("quota_limit_zero", StringComparison.OrdinalIgnoreCase)
                || responseBody.Contains("limit: 0", StringComparison.OrdinalIgnoreCase)
                || responseBody.Contains("\"limit\":0", StringComparison.OrdinalIgnoreCase)
                || responseBody.Contains("\"limit\": 0", StringComparison.OrdinalIgnoreCase);
@@ -83,7 +84,7 @@ public sealed class AiHttpResiliencePolicy
     public static bool IsTransientStatusCode(HttpStatusCode statusCode, string? responseBody)
     {
         var code = (int)statusCode;
-        if (code is 408 or 500 or 502 or 503 or 504)
+        if (code is 408 or 500 or 502 or 503 or 504 or 529)
         {
             return true;
         }
@@ -180,7 +181,7 @@ public sealed class AiHttpResiliencePolicy
                         attempt + 1,
                         MaxRetries,
                         (long)delay.TotalMilliseconds);
-                    _sleep(delay);
+                    SleepSync(delay, cancellationToken);
                     continue;
                 }
 
@@ -204,8 +205,134 @@ public sealed class AiHttpResiliencePolicy
                     attempt + 1,
                     MaxRetries,
                     (long)delay.TotalMilliseconds);
-                _sleep(delay);
+                SleepSync(delay, cancellationToken);
             }
         }
+    }
+
+    public async Task<AiHttpResponseSnapshot> SendWithRetryAsync(
+        HttpClient httpClient,
+        Func<HttpRequestMessage> requestFactory,
+        string providerLabel,
+        ILogger logger,
+        Action<string, string>? onAttemptStart = null,
+        Action<string, string, int, int, long>? onAttemptResponse = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(httpClient);
+        ArgumentNullException.ThrowIfNull(requestFactory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerLabel);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        for (var attempt = 0; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            using var request = requestFactory();
+            var method = request.Method.Method;
+            var endpoint = request.RequestUri?.AbsolutePath ?? providerLabel;
+            onAttemptStart?.Invoke(method, endpoint);
+
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                sw.Stop();
+
+                var retryAfter = TryGetRetryAfterDelay(response.Headers, _utcNow());
+                onAttemptResponse?.Invoke(method, endpoint, (int)response.StatusCode, body.Length, sw.ElapsedMilliseconds);
+
+                if (!response.IsSuccessStatusCode &&
+                    attempt < MaxRetries &&
+                    IsTransientStatusCode(response.StatusCode, body) &&
+                    (retryAfter is null || retryAfter.Value <= MaxRetryDelay))
+                {
+                    var delay = ComputeDelay(attempt + 1, retryAfter);
+                    LogEvents.AiHttpRetryScheduled(
+                        logger,
+                        providerLabel,
+                        method,
+                        endpoint,
+                        (int)response.StatusCode,
+                        response.ReasonPhrase ?? string.Empty,
+                        attempt + 1,
+                        MaxRetries,
+                        (long)delay.TotalMilliseconds);
+                    await DelayAsync(delay, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                return new AiHttpResponseSnapshot(
+                    response.StatusCode,
+                    response.ReasonPhrase ?? string.Empty,
+                    body,
+                    retryAfter);
+            }
+            catch (HttpRequestException ex) when (!cancellationToken.IsCancellationRequested && attempt < MaxRetries)
+            {
+                sw.Stop();
+                var delay = ComputeDelay(attempt + 1, retryAfter: null);
+                LogEvents.AiHttpRetryScheduled(
+                    logger,
+                    providerLabel,
+                    method,
+                    endpoint,
+                    0,
+                    ex.GetType().Name,
+                    attempt + 1,
+                    MaxRetries,
+                    (long)delay.TotalMilliseconds);
+                await DelayAsync(delay, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private void SleepSync(TimeSpan delay, CancellationToken cancellationToken)
+    {
+        if (_customSleep is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _customSleep(delay);
+            return;
+        }
+
+        if (delay > TimeSpan.Zero)
+        {
+            if (cancellationToken.CanBeCanceled)
+            {
+                if (cancellationToken.WaitHandle.WaitOne(delay))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+            else
+            {
+                Thread.Sleep(delay);
+            }
+        }
+    }
+
+    private Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
+    {
+        if (_delayAsync is not null)
+        {
+            return _delayAsync(delay, cancellationToken);
+        }
+
+        if (_customSleep is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _customSleep(delay);
+            return Task.CompletedTask;
+        }
+
+        if (delay <= TimeSpan.Zero)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+
+        return Task.Delay(delay, cancellationToken);
     }
 }

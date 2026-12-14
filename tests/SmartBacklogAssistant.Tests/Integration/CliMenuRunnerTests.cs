@@ -195,7 +195,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         var (exitCode, text, dirs, _, _) = RunMenu(
             "2\n1\n1\nImplement account recovery\n\nn\n\na\n0\n0\n",
             geminiLive: null,
-            apiKey: "test-key-not-a-real-credential",
+            apiKey: "AIzaSyMenuGoalTest1234",
             geminiApiClient: new GeminiApiClient(httpClient));
 
         Assert.Equal(0, exitCode);
@@ -371,7 +371,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         var options = new WorkflowOptions(
             InputFilePath: dirs.InputDirectory,
             PromptFilePath: _promptFilePath,
-            ApiKey: "test-key-inline-search",
+            ApiKey: "AIzaSyInlineSearchTest1234",
             WorkspaceRoot: _tempWorkspaceRoot);
 
         var exitCode = menu.Run(options, input, output);
@@ -475,7 +475,7 @@ public sealed class CliMenuRunnerTests : IDisposable
         var options = new WorkflowOptions(
             InputFilePath: dirs.InputDirectory,
             PromptFilePath: _promptFilePath,
-            ApiKey: "test-key-guided-wizard",
+            ApiKey: "AIzaSyGuidedWizardTest1234",
             WorkspaceRoot: _tempWorkspaceRoot);
 
         var exitCode = menu.Run(options, input, output);

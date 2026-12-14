@@ -580,6 +580,10 @@ public sealed class AiUserStoryWorkItemFlow
         var modelName = options.ModelName;
         if (provider == AiProviderType.GoogleGemini && options.GeminiLive == true)
         {
+            AiProviderOrchestrator.ValidateRuntimeKeyPreflight(
+                AiProviderType.GoogleGemini,
+                apiKey!,
+                _providerOrchestrator.EnvironmentReader);
             LogEvents.WorkflowProcessStage(_logger, "Calling Gemini API to list models supporting generateContent...");
 
             var availableModels = TerminalUx.RunWithSpinner(

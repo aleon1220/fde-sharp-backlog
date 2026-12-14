@@ -167,6 +167,7 @@ public sealed partial class ApiKeyManagementService
     private readonly HttpClient _verificationHttpClient;
     private readonly SecretRedactor? _secretRedactor;
     private readonly ILogger<ApiKeyManagementService> _logger;
+    private readonly AiHttpResiliencePolicy _resiliencePolicy;
 
     public ApiKeyManagementService(
         SessionEnvironmentStore? environmentStore = null,
@@ -175,7 +176,8 @@ public sealed partial class ApiKeyManagementService
         ICopilotSdkGateway? copilotGateway = null,
         HttpClient? verificationHttpClient = null,
         SecretRedactor? secretRedactor = null,
-        ILoggerFactory? loggerFactory = null)
+        ILoggerFactory? loggerFactory = null,
+        AiHttpResiliencePolicy? resiliencePolicy = null)
     {
         var effectiveFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _environmentStore = environmentStore ?? new SessionEnvironmentStore();
@@ -185,6 +187,7 @@ public sealed partial class ApiKeyManagementService
         _verificationHttpClient = verificationHttpClient ?? new HttpClient();
         _secretRedactor = secretRedactor;
         _logger = effectiveFactory.CreateLogger<ApiKeyManagementService>();
+        _resiliencePolicy = resiliencePolicy ?? AiHttpResiliencePolicy.Default;
     }
 
     public static IReadOnlyList<AiProviderType> SupportedProviders => KeyManagedProviders;
@@ -433,8 +436,28 @@ public sealed partial class ApiKeyManagementService
         AiProviderType provider,
         string? rawKey,
         string? explicitOpenAiBaseUrl = null,
-        string? persistedOpenAiBaseUrl = null)
+        string? persistedOpenAiBaseUrl = null) =>
+        ValidateKeyFormat(
+            provider,
+            rawKey,
+            _environmentStore.Read,
+            explicitOpenAiBaseUrl,
+            persistedOpenAiBaseUrl,
+            _secretRedactor,
+            _logger);
+
+    public static ApiKeyFormatValidationResult ValidateKeyFormat(
+        AiProviderType provider,
+        string? rawKey,
+        Func<string, string?>? environmentReader,
+        string? explicitOpenAiBaseUrl = null,
+        string? persistedOpenAiBaseUrl = null,
+        SecretRedactor? secretRedactor = null,
+        ILogger? logger = null)
     {
+        var effectiveLogger = logger ?? NullLogger.Instance;
+        var readEnv = environmentReader ?? Environment.GetEnvironmentVariable;
+
         if (provider == AiProviderType.ManualPrompt)
         {
             return new ApiKeyFormatValidationResult(
@@ -453,7 +476,7 @@ public sealed partial class ApiKeyManagementService
 
         if (string.IsNullOrWhiteSpace(rawKey))
         {
-            LogEvents.ApiKeyValidated(_logger, metadata.Code, "none", false);
+            LogEvents.ApiKeyValidated(effectiveLogger, metadata.Code, "none", false);
             return new ApiKeyFormatValidationResult(
                 IsValid: false,
                 Provider: provider,
@@ -467,7 +490,7 @@ public sealed partial class ApiKeyManagementService
         }
 
         var trimmed = rawKey.Trim();
-        _secretRedactor?.RegisterSecret(trimmed);
+        secretRedactor?.RegisterSecret(trimmed);
         var maskedKey = GeminiSecretProvider.MaskKey(trimmed);
 
         // Reject raw control chars, newlines, tabs, or embedded whitespace inside key
@@ -476,7 +499,7 @@ public sealed partial class ApiKeyManagementService
             if (trimmed.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ||
                 trimmed.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
             {
-                LogEvents.ApiKeyValidated(_logger, metadata.Code, maskedKey, false);
+                LogEvents.ApiKeyValidated(effectiveLogger, metadata.Code, maskedKey, false);
                 return InvalidFormat(
                     provider,
                     maskedKey,
@@ -485,7 +508,7 @@ public sealed partial class ApiKeyManagementService
                     hint: $"Paste only the raw secret token. {metadata.ExpectedFormatHint}");
             }
 
-            LogEvents.ApiKeyValidated(_logger, metadata.Code, maskedKey, false);
+            LogEvents.ApiKeyValidated(effectiveLogger, metadata.Code, maskedKey, false);
             return InvalidFormat(
                 provider,
                 maskedKey,
@@ -500,7 +523,7 @@ public sealed partial class ApiKeyManagementService
             trimmed.StartsWith("x-api-key:", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("x-goog-api-key:", StringComparison.OrdinalIgnoreCase))
         {
-            LogEvents.ApiKeyValidated(_logger, metadata.Code, maskedKey, false);
+            LogEvents.ApiKeyValidated(effectiveLogger, metadata.Code, maskedKey, false);
             return InvalidFormat(
                 provider,
                 maskedKey,
@@ -519,7 +542,7 @@ public sealed partial class ApiKeyManagementService
             trimmed.Contains('[') ||
             trimmed.Contains(']'))
         {
-            LogEvents.ApiKeyValidated(_logger, metadata.Code, maskedKey, false);
+            LogEvents.ApiKeyValidated(effectiveLogger, metadata.Code, maskedKey, false);
             return InvalidFormat(
                 provider,
                 maskedKey,
@@ -533,7 +556,7 @@ public sealed partial class ApiKeyManagementService
             trimmed.Contains("...", StringComparison.Ordinal) ||
             trimmed.Contains('…'))
         {
-            LogEvents.ApiKeyValidated(_logger, metadata.Code, maskedKey, false);
+            LogEvents.ApiKeyValidated(effectiveLogger, metadata.Code, maskedKey, false);
             return InvalidFormat(
                 provider,
                 maskedKey,
@@ -545,7 +568,7 @@ public sealed partial class ApiKeyManagementService
         // Reject placeholder / dummy tokens
         if (IsPlaceholderSecret(trimmed))
         {
-            LogEvents.ApiKeyValidated(_logger, metadata.Code, maskedKey, false);
+            LogEvents.ApiKeyValidated(effectiveLogger, metadata.Code, maskedKey, false);
             return InvalidFormat(
                 provider,
                 maskedKey,
@@ -559,7 +582,7 @@ public sealed partial class ApiKeyManagementService
         if (detectedPrefixProvider is { } mismatched && mismatched != provider)
         {
             var mismatchedMeta = GetMetadata(mismatched);
-            LogEvents.ApiKeyValidated(_logger, metadata.Code, maskedKey, false);
+            LogEvents.ApiKeyValidated(effectiveLogger, metadata.Code, maskedKey, false);
             return new ApiKeyFormatValidationResult(
                 IsValid: false,
                 Provider: provider,
@@ -571,7 +594,7 @@ public sealed partial class ApiKeyManagementService
                 ErrorMessage:
                     $"Mismatched provider key [{maskedKey}]: key format matches {mismatchedMeta.DisplayName} ({mismatchedMeta.Code}), not {metadata.DisplayName} ({metadata.Code}).",
                 ActionableHint:
-                    $"Switch to '{mismatchedMeta.Code}' to save this key, or provide a {metadata.DisplayName} key ({metadata.ExpectedFormatHint}).");
+                    $"Switch to '{mismatchedMeta.Code}' to save this key, or provide a {metadata.DisplayName} key from {metadata.KeyPortalUrl} ({metadata.ExpectedFormatHint}).");
         }
 
         // Provider-specific syntax & length validation
@@ -579,11 +602,12 @@ public sealed partial class ApiKeyManagementService
             provider,
             trimmed,
             maskedKey,
+            readEnv,
             explicitOpenAiBaseUrl,
             persistedOpenAiBaseUrl);
         if (syntaxError is not null)
         {
-            LogEvents.ApiKeyValidated(_logger, metadata.Code, maskedKey, false);
+            LogEvents.ApiKeyValidated(effectiveLogger, metadata.Code, maskedKey, false);
             return InvalidFormat(
                 provider,
                 maskedKey,
@@ -592,7 +616,7 @@ public sealed partial class ApiKeyManagementService
                 hint: $"Get a key at {metadata.KeyPortalUrl}. {metadata.ExpectedFormatHint}");
         }
 
-        LogEvents.ApiKeyValidated(_logger, metadata.Code, maskedKey, true);
+        LogEvents.ApiKeyValidated(effectiveLogger, metadata.Code, maskedKey, true);
         return new ApiKeyFormatValidationResult(
             IsValid: true,
             Provider: provider,
@@ -872,7 +896,7 @@ public sealed partial class ApiKeyManagementService
             var statusCode = TryExtractHttpStatusCode(redactedError);
             var hint = ex is ApiKeyValidationException customEx && !string.IsNullOrWhiteSpace(customEx.ActionableHint)
                 ? customEx.ActionableHint
-                : BuildLiveVerificationHint(provider, statusCode, isCustomOpenAiGateway);
+                : BuildLiveVerificationHint(provider, statusCode, isCustomOpenAiGateway, redactedError);
 
             LogEvents.ApiKeyLiveVerificationFailed(_logger, metadata.Code, maskedKey, endpointChecked, redactedError);
             return new ApiKeyLiveVerificationResult(
@@ -1082,26 +1106,52 @@ public sealed partial class ApiKeyManagementService
         var baseUrl = ResolveAnthropicBaseUrl(baseUrlOverride);
         var endpointUri = BuildAnthropicModelsUri(baseUrl);
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, endpointUri);
-        request.Headers.TryAddWithoutValidation("x-api-key", trimmedKey);
-        request.Headers.TryAddWithoutValidation("anthropic-version", AnthropicApiVersion);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        var snapshot = await _resiliencePolicy.SendWithRetryAsync(
+            _verificationHttpClient,
+            () =>
+            {
+                var request = new HttpRequestMessage(HttpMethod.Get, endpointUri);
+                request.Headers.TryAddWithoutValidation("x-api-key", trimmedKey);
+                request.Headers.TryAddWithoutValidation("anthropic-version", AnthropicApiVersion);
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                return request;
+            },
+            providerLabel: "Anthropic Claude",
+            _logger,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        using var response = await _verificationHttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        var responseBody = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-
-        if (!response.IsSuccessStatusCode)
+        if (!snapshot.IsSuccessStatusCode)
         {
-            var safeDetail = RedactSecretText(trimmedKey, TryExtractApiErrorMessage(responseBody) ?? responseBody);
+            var rawDetail = TryExtractApiErrorDetail(snapshot.Body, out var errorType) ?? snapshot.Body;
+            if (string.IsNullOrWhiteSpace(rawDetail))
+            {
+                rawDetail = snapshot.ReasonPhrase;
+            }
+
+            var safeDetail = RedactSecretText(trimmedKey, rawDetail);
+            var codeTag = !string.IsNullOrWhiteSpace(errorType) &&
+                          !safeDetail.Contains(errorType, StringComparison.OrdinalIgnoreCase)
+                ? $" [{errorType}]"
+                : string.Empty;
+            var retryAfterNote = snapshot.StatusCodeValue == 429 && snapshot.RetryAfter is { } retryAfter && retryAfter > TimeSpan.Zero
+                ? $" (Retry-After: {(int)Math.Ceiling(retryAfter.TotalSeconds)}s)"
+                : string.Empty;
+
+            var hint = AiHttpResiliencePolicy.IsPermanentQuotaOrBillingError(snapshot.Body)
+                ? $"Anthropic Claude quota or credit balance is exhausted. Check billing/plan limits at {AnthropicApiKeysUrl}, switch providers ('--provider'), or rerun with '--offline'."
+                : snapshot.StatusCodeValue is 429 or 529
+                    ? "Anthropic Claude rate limit or temporary overload reached. Wait briefly, switch models ('-m'), or rerun with '--offline'."
+                    : $"Verify ANTHROPIC_API_KEY at {AnthropicApiKeysUrl}.";
+
             throw new ApiKeyValidationException(
-                $"Anthropic API returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {safeDetail}",
-                $"Verify ANTHROPIC_API_KEY at {AnthropicApiKeysUrl}.");
+                $"Anthropic API returned HTTP {snapshot.StatusCodeValue} ({snapshot.ReasonPhrase}){codeTag}: {safeDetail}{retryAfterNote}",
+                hint);
         }
 
         var models = new List<AnthropicModelDescriptor>();
-        if (!string.IsNullOrWhiteSpace(responseBody))
+        if (!string.IsNullOrWhiteSpace(snapshot.Body))
         {
-            using var doc = JsonDocument.Parse(responseBody);
+            using var doc = JsonDocument.Parse(snapshot.Body);
             if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in data.EnumerateArray())
@@ -1183,10 +1233,11 @@ public sealed partial class ApiKeyManagementService
         return (null, null);
     }
 
-    private string? ValidateProviderSyntax(
+    private static string? ValidateProviderSyntax(
         AiProviderType provider,
         string trimmed,
         string maskedKey,
+        Func<string, string?> readEnv,
         string? explicitOpenAiBaseUrl,
         string? persistedOpenAiBaseUrl)
     {
@@ -1234,7 +1285,7 @@ public sealed partial class ApiKeyManagementService
                 }
 
                 var gatewayConfig = OpenAiGatewayClient.ResolveConfiguration(
-                    environmentReader: _environmentStore.Read,
+                    environmentReader: readEnv,
                     explicitBaseUrl: explicitOpenAiBaseUrl,
                     persistedBaseUrl: persistedOpenAiBaseUrl);
                 if (!gatewayConfig.IsCustomBaseUrl && !trimmed.StartsWith("sk-", StringComparison.Ordinal))
@@ -1253,7 +1304,7 @@ public sealed partial class ApiKeyManagementService
                 }
 
                 var xaiConfig = OpenAiGatewayClient.ResolveXaiGrokConfiguration(
-                    environmentReader: _environmentStore.Read,
+                    environmentReader: readEnv,
                     explicitBaseUrl: explicitOpenAiBaseUrl,
                     persistedXaiBaseUrl: persistedOpenAiBaseUrl);
                 if (!xaiConfig.IsCustomBaseUrl && !trimmed.StartsWith("xai-", StringComparison.Ordinal))
@@ -1454,8 +1505,12 @@ public sealed partial class ApiKeyManagementService
             : SecretRedactor.RedactPatterns(result);
     }
 
-    private static string? TryExtractApiErrorMessage(string? responseBody)
+    private static string? TryExtractApiErrorMessage(string? responseBody) =>
+        TryExtractApiErrorDetail(responseBody, out _);
+
+    private static string? TryExtractApiErrorDetail(string? responseBody, out string? errorType)
     {
+        errorType = null;
         if (string.IsNullOrWhiteSpace(responseBody))
         {
             return null;
@@ -1471,11 +1526,22 @@ public sealed partial class ApiKeyManagementService
                     return err.GetString();
                 }
 
-                if (err.ValueKind == JsonValueKind.Object &&
-                    err.TryGetProperty("message", out var msg) &&
-                    msg.ValueKind == JsonValueKind.String)
+                if (err.ValueKind == JsonValueKind.Object)
                 {
-                    return msg.GetString();
+                    if (err.TryGetProperty("type", out var typeProp) && typeProp.ValueKind == JsonValueKind.String)
+                    {
+                        errorType = typeProp.GetString();
+                    }
+                    else if (err.TryGetProperty("code", out var codeProp) && codeProp.ValueKind == JsonValueKind.String)
+                    {
+                        errorType = codeProp.GetString();
+                    }
+
+                    if (err.TryGetProperty("message", out var msg) &&
+                        msg.ValueKind == JsonValueKind.String)
+                    {
+                        return msg.GetString();
+                    }
                 }
             }
 
@@ -1503,12 +1569,18 @@ public sealed partial class ApiKeyManagementService
     private static string BuildLiveVerificationHint(
         AiProviderType provider,
         int? statusCode,
-        bool isCustomOpenAiGateway = false)
+        bool isCustomOpenAiGateway = false,
+        string? errorDetail = null)
     {
         var meta = GetMetadata(provider);
-        if (statusCode == 429)
+        if (AiHttpResiliencePolicy.IsPermanentQuotaOrBillingError(errorDetail))
         {
-            return $"Provider rate limit reached for '{meta.Code}'. Wait briefly and re-verify.";
+            return $"Provider quota or billing limit is exhausted for '{meta.Code}'. Check plan/billing limits at {meta.KeyPortalUrl} or switch providers.";
+        }
+
+        if (statusCode is 429 or 529)
+        {
+            return $"Provider rate limit or temporary overload reached for '{meta.Code}'. Wait briefly and re-verify.";
         }
 
         if (provider == AiProviderType.OpenAiGateway && isCustomOpenAiGateway && statusCode is 404 or 405 or 501)
