@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
     <Version>1.1.0</Version>
     <InformationalVersion>1.1.0-gemini-runtime</InformationalVersion>
+    <UserSecretsId>smart-backlog-assistant-fde-sba-v1</UserSecretsId>
     <CopilotSkipCliDownload Condition="'$(CopilotSkipCliDownload)' == ''">true</CopilotSkipCliDownload>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>

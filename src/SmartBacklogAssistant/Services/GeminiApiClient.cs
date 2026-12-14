@@ -63,7 +63,7 @@ public sealed class GeminiApiClient
             }
 
             var pathSnapshot = path;
-            var response = Send(() => CreateRequest(HttpMethod.Get, pathSnapshot, apiKey));
+            var response = Send(() => CreateRequest(HttpMethod.Get, pathSnapshot, apiKey), apiKey);
             using var document = JsonDocument.Parse(response);
             var root = document.RootElement;
 
@@ -136,7 +136,7 @@ public sealed class GeminiApiClient
             var request = CreateRequest(HttpMethod.Post, path, apiKey);
             request.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
             return request;
-        });
+        }, apiKey);
         using var document = JsonDocument.Parse(response);
         var text = ExtractCandidateText(document.RootElement);
         if (!string.IsNullOrWhiteSpace(text))
@@ -188,7 +188,7 @@ public sealed class GeminiApiClient
 
         if (!snapshot.IsSuccessStatusCode)
         {
-            var diagnostics = ParseErrorDiagnostics(snapshot);
+            var diagnostics = ParseErrorDiagnostics(snapshot, apiKey);
             if (diagnostics.IsCredentialError)
             {
                 LogEvents.GeminiHttpError(
@@ -197,7 +197,7 @@ public sealed class GeminiApiClient
                     endpointPath,
                     snapshot.StatusCodeValue,
                     snapshot.ReasonPhrase,
-                    TrimPreview(snapshot.Body));
+                    SecretRedactor.RedactWithSecret(TrimPreview(snapshot.Body), apiKey));
                 throw new InvalidOperationException(diagnostics.FormattedMessage);
             }
 
@@ -332,19 +332,19 @@ public sealed class GeminiApiClient
         return request;
     }
 
-    private string Send(Func<HttpRequestMessage> requestFactory)
+    private string Send(Func<HttpRequestMessage> requestFactory, string? apiKey = null)
     {
         var snapshot = SendSnapshot(requestFactory, out var method, out var endpointPath);
         if (!snapshot.IsSuccessStatusCode)
         {
-            var diagnostics = ParseErrorDiagnostics(snapshot);
+            var diagnostics = ParseErrorDiagnostics(snapshot, apiKey);
             LogEvents.GeminiHttpError(
                 _logger,
                 method,
                 endpointPath,
                 snapshot.StatusCodeValue,
                 snapshot.ReasonPhrase,
-                TrimPreview(snapshot.Body));
+                SecretRedactor.RedactWithSecret(TrimPreview(snapshot.Body), apiKey));
             throw new InvalidOperationException(diagnostics.FormattedMessage);
         }
 
@@ -386,7 +386,7 @@ public sealed class GeminiApiClient
         string DetailMessage,
         string FormattedMessage);
 
-    internal static GeminiErrorDiagnostics ParseErrorDiagnostics(AiHttpResponseSnapshot snapshot)
+    internal static GeminiErrorDiagnostics ParseErrorDiagnostics(AiHttpResponseSnapshot snapshot, string? apiKey = null)
     {
         string? errorStatus = null;
         string? errorReason = null;
@@ -439,11 +439,12 @@ public sealed class GeminiApiClient
             errorReason = null;
         }
 
-        var detail = !string.IsNullOrWhiteSpace(errorMessage)
+        var rawDetail = !string.IsNullOrWhiteSpace(errorMessage)
             ? errorMessage!
             : !string.IsNullOrWhiteSpace(snapshot.Body)
                 ? TrimPreview(snapshot.Body, 400)
                 : snapshot.ReasonPhrase;
+        var detail = SecretRedactor.RedactWithSecret(rawDetail, apiKey);
 
         var isCredentialError =
             snapshot.StatusCodeValue is 401 or 403 ||

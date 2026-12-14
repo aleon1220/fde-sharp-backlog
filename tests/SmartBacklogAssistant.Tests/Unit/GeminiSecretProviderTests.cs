@@ -256,4 +256,106 @@ public sealed class GeminiSecretProviderTests
         Assert.Contains("****9999", consoleText);
         Assert.DoesNotContain(secret, consoleText);
     }
+
+    [Fact]
+    public void DotNetUserSecretsReader_ReadsFlatAndNestedKeysAndRespectsOptOut()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sba-usersecrets-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var secretsPath = Path.Combine(tempDir, "secrets.json");
+            File.WriteAllText(
+                secretsPath,
+                """
+                {
+                  // JSON comments and trailing commas supported like Microsoft.Extensions.Configuration.UserSecrets
+                  "GEMINI_API_KEY": "AIzaSyUserSecretsFlat1111",
+                  "Providers": {
+                    "OPENAI_API_KEY": "sk-proj-UserSecretsNested2222",
+                  },
+                }
+                """);
+
+            var enabledReader = new DotNetUserSecretsReader(secretsPath, _ => null);
+            Assert.True(enabledReader.IsEnabled);
+            Assert.True(enabledReader.TryRead("GEMINI_API_KEY", out var flatVal));
+            Assert.Equal("AIzaSyUserSecretsFlat1111", flatVal);
+            Assert.True(enabledReader.TryRead("Providers:OPENAI_API_KEY", out var colonVal));
+            Assert.Equal("sk-proj-UserSecretsNested2222", colonVal);
+            Assert.True(enabledReader.TryRead("Providers__OPENAI_API_KEY", out var envStyleVal));
+            Assert.Equal("sk-proj-UserSecretsNested2222", envStyleVal);
+
+            var disabledReader = new DotNetUserSecretsReader(
+                secretsPath,
+                k => k == DotNetUserSecretsReader.DisableEnvVar ? "off" : null);
+            Assert.False(disabledReader.IsEnabled);
+            Assert.False(disabledReader.TryRead("GEMINI_API_KEY", out _));
+
+            var malformedPath = Path.Combine(tempDir, "bad-secrets.json");
+            File.WriteAllText(malformedPath, "{ not-valid-json");
+            var malformedReader = new DotNetUserSecretsReader(malformedPath, _ => null);
+            Assert.False(malformedReader.TryRead("GEMINI_API_KEY", out _));
+            Assert.Empty(malformedReader.ReadAll());
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void Resolve_WithDotNetUserSecretsFallback_EnforcesCliOverEnvOverUserSecretsPrecedence()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sba-usersecrets-prec-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var secretsPath = Path.Combine(tempDir, "secrets.json");
+            File.WriteAllText(secretsPath, """{"GEMINI_API_KEY":"AIzaSyFromSecrets3333"}""");
+            var userSecretsReader = new DotNetUserSecretsReader(secretsPath, _ => null);
+
+            var env = new Dictionary<string, string?>(StringComparer.Ordinal);
+            var store = new SessionEnvironmentStore(
+                externalReader: k => env.GetValueOrDefault(k),
+                userSecretsReader: userSecretsReader);
+            var provider = new GeminiSecretProvider(
+                environmentReader: store.Read,
+                environmentWriter: store.WriteProcess,
+                isUserSecretSource: store.IsFromUserSecrets);
+
+            // 1. User Secrets fallback when env & CLI are absent
+            Assert.True(store.IsFromUserSecrets(GeminiSecretProvider.PrimaryEnvVar));
+            Assert.Equal(".NET User Secrets", store.DescribeVariableScope(GeminiSecretProvider.PrimaryEnvVar).ScopeSummary);
+            var fromUserSecrets = provider.Resolve();
+            Assert.Equal(SecretSource.UserSecrets, fromUserSecrets.Source);
+            Assert.Equal("AIzaSyFromSecrets3333", fromUserSecrets.ApiKey);
+            Assert.Equal("****3333", fromUserSecrets.MaskedKey);
+            Assert.Contains(".NET User Secrets", fromUserSecrets.SourceDetail);
+
+            // 2. OS/Session Env overrides User Secrets
+            env[GeminiSecretProvider.PrimaryEnvVar] = "AIzaSyFromEnv4444";
+            Assert.False(store.IsFromUserSecrets(GeminiSecretProvider.PrimaryEnvVar));
+            var fromEnv = provider.Resolve();
+            Assert.Equal(SecretSource.EnvironmentVariable, fromEnv.Source);
+            Assert.Equal("AIzaSyFromEnv4444", fromEnv.ApiKey);
+            Assert.Equal("****4444", fromEnv.MaskedKey);
+
+            // 3. CLI overrides Env and User Secrets
+            var fromCli = provider.Resolve("AIzaSyFromCli5555");
+            Assert.Equal(SecretSource.CliArgument, fromCli.Source);
+            Assert.Equal("AIzaSyFromCli5555", fromCli.ApiKey);
+            Assert.Equal("****5555", fromCli.MaskedKey);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }

@@ -113,7 +113,8 @@ public sealed class OpenAiGatewayClient
         string? persistedBaseUrl = null,
         string? explicitWireApi = null,
         string? persistedWireApi = null,
-        bool preferAzureEnvironment = false)
+        bool preferAzureEnvironment = false,
+        Func<string, bool>? isUserSecretSource = null)
     {
         var readEnv = environmentReader ?? Environment.GetEnvironmentVariable;
 
@@ -193,15 +194,21 @@ public sealed class OpenAiGatewayClient
             if (!string.IsNullOrWhiteSpace(azureKey))
             {
                 apiKey = azureKey;
-                apiKeySource = SecretSource.EnvironmentVariable;
-                apiKeySourceDetail = $"OS Environment Variable ({AzureApiKeyEnvVar})";
+                var fromUserSecrets = isUserSecretSource?.Invoke(AzureApiKeyEnvVar) == true;
+                apiKeySource = fromUserSecrets ? SecretSource.UserSecrets : SecretSource.EnvironmentVariable;
+                apiKeySourceDetail = fromUserSecrets
+                    ? $".NET User Secrets ({AzureApiKeyEnvVar})"
+                    : $"OS Environment Variable ({AzureApiKeyEnvVar})";
                 keyCameFromAzureEnv = true;
             }
             else if (!string.IsNullOrWhiteSpace(openAiKey))
             {
                 apiKey = openAiKey;
-                apiKeySource = SecretSource.EnvironmentVariable;
-                apiKeySourceDetail = $"OS Environment Variable ({ApiKeyEnvVar})";
+                var fromUserSecrets = isUserSecretSource?.Invoke(ApiKeyEnvVar) == true;
+                apiKeySource = fromUserSecrets ? SecretSource.UserSecrets : SecretSource.EnvironmentVariable;
+                apiKeySourceDetail = fromUserSecrets
+                    ? $".NET User Secrets ({ApiKeyEnvVar})"
+                    : $"OS Environment Variable ({ApiKeyEnvVar})";
             }
         }
         else
@@ -210,14 +217,20 @@ public sealed class OpenAiGatewayClient
             if (!string.IsNullOrWhiteSpace(openAiKey))
             {
                 apiKey = openAiKey;
-                apiKeySource = SecretSource.EnvironmentVariable;
-                apiKeySourceDetail = $"OS Environment Variable ({ApiKeyEnvVar})";
+                var fromUserSecrets = isUserSecretSource?.Invoke(ApiKeyEnvVar) == true;
+                apiKeySource = fromUserSecrets ? SecretSource.UserSecrets : SecretSource.EnvironmentVariable;
+                apiKeySourceDetail = fromUserSecrets
+                    ? $".NET User Secrets ({ApiKeyEnvVar})"
+                    : $"OS Environment Variable ({ApiKeyEnvVar})";
             }
             else if (cameFromAzureEndpoint && !string.IsNullOrWhiteSpace(NormalizeRuntimeApiKey(readEnv(AzureApiKeyEnvVar))))
             {
                 apiKey = NormalizeRuntimeApiKey(readEnv(AzureApiKeyEnvVar));
-                apiKeySource = SecretSource.EnvironmentVariable;
-                apiKeySourceDetail = $"OS Environment Variable ({AzureApiKeyEnvVar})";
+                var fromUserSecrets = isUserSecretSource?.Invoke(AzureApiKeyEnvVar) == true;
+                apiKeySource = fromUserSecrets ? SecretSource.UserSecrets : SecretSource.EnvironmentVariable;
+                apiKeySourceDetail = fromUserSecrets
+                    ? $".NET User Secrets ({AzureApiKeyEnvVar})"
+                    : $"OS Environment Variable ({AzureApiKeyEnvVar})";
                 keyCameFromAzureEnv = true;
             }
         }
@@ -301,7 +314,8 @@ public sealed class OpenAiGatewayClient
         string? explicitBaseUrl = null,
         string? persistedXaiBaseUrl = null,
         string? explicitWireApi = null,
-        string? persistedWireApi = null)
+        string? persistedWireApi = null,
+        Func<string, bool>? isUserSecretSource = null)
     {
         var readEnv = environmentReader ?? Environment.GetEnvironmentVariable;
 
@@ -345,14 +359,20 @@ public sealed class OpenAiGatewayClient
         else if (!string.IsNullOrWhiteSpace(normalizedXaiKey))
         {
             apiKey = normalizedXaiKey;
-            apiKeySource = SecretSource.EnvironmentVariable;
-            apiKeySourceDetail = $"OS Environment Variable ({XaiApiKeyEnvVar})";
+            var fromUserSecrets = isUserSecretSource?.Invoke(XaiApiKeyEnvVar) == true;
+            apiKeySource = fromUserSecrets ? SecretSource.UserSecrets : SecretSource.EnvironmentVariable;
+            apiKeySourceDetail = fromUserSecrets
+                ? $".NET User Secrets ({XaiApiKeyEnvVar})"
+                : $"OS Environment Variable ({XaiApiKeyEnvVar})";
         }
         else if (!string.IsNullOrWhiteSpace(normalizedGrokKey))
         {
             apiKey = normalizedGrokKey;
-            apiKeySource = SecretSource.EnvironmentVariable;
-            apiKeySourceDetail = $"OS Environment Variable ({GrokApiKeyEnvVar})";
+            var fromUserSecrets = isUserSecretSource?.Invoke(GrokApiKeyEnvVar) == true;
+            apiKeySource = fromUserSecrets ? SecretSource.UserSecrets : SecretSource.EnvironmentVariable;
+            apiKeySourceDetail = fromUserSecrets
+                ? $".NET User Secrets ({GrokApiKeyEnvVar})"
+                : $"OS Environment Variable ({GrokApiKeyEnvVar})";
         }
 
         var wireApi = OpenAiWireApi.Responses;
@@ -684,9 +704,9 @@ public sealed class OpenAiGatewayClient
         using var httpRequest = CreateRequest(HttpMethod.Post, endpointUri, apiKey, useAzureHeader);
         httpRequest.Content = new StringContent(payload, Encoding.UTF8, "application/json");
 
-        var responseBody = Send(httpRequest, FormatWireApiCode(wireApi), request.ModelId.Trim(), cancellationToken, isXai, providerLabel);
+        var responseBody = Send(httpRequest, FormatWireApiCode(wireApi), request.ModelId.Trim(), cancellationToken, isXai, providerLabel, apiKey);
         using var document = JsonDocument.Parse(responseBody);
-        ThrowIfApiErrorObject(document.RootElement, providerLabel);
+        ThrowIfApiErrorObject(document.RootElement, providerLabel, apiKey);
 
         var text = wireApi == OpenAiWireApi.Responses
             ? ExtractResponsesText(document.RootElement) ?? ExtractChatCompletionsText(document.RootElement)
@@ -744,10 +764,10 @@ public sealed class OpenAiGatewayClient
         var effectiveLabel = ResolveProviderDisplayName(config.ProviderDisplayName, endpointUri);
         var isXai = string.Equals(effectiveLabel, "xAI Grok API", StringComparison.Ordinal);
         using var request = CreateRequest(HttpMethod.Get, endpointUri, config.ApiKey!, config.UseAzureApiKeyHeader);
-        var responseBody = Send(request, "models", "catalog", cancellationToken, isXai, effectiveLabel);
+        var responseBody = Send(request, "models", "catalog", cancellationToken, isXai, effectiveLabel, config.ApiKey);
 
         using var document = JsonDocument.Parse(responseBody);
-        ThrowIfApiErrorObject(document.RootElement, effectiveLabel);
+        ThrowIfApiErrorObject(document.RootElement, effectiveLabel, config.ApiKey);
 
         var supported = new List<OpenAiGatewayModel>();
         var unsupported = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
@@ -858,7 +878,8 @@ public sealed class OpenAiGatewayClient
         string modelId,
         CancellationToken cancellationToken,
         bool isXai = false,
-        string providerDisplayName = "OpenAI Gateway")
+        string providerDisplayName = "OpenAI Gateway",
+        string? apiKey = null)
     {
         var effectiveIsXai = isXai || IsXaiHostOrName(providerDisplayName, request.RequestUri?.AbsoluteUri);
         var effectiveLabel = effectiveIsXai
@@ -905,7 +926,8 @@ public sealed class OpenAiGatewayClient
 
         if (!response.IsSuccessStatusCode)
         {
-            var errorMessage = TryExtractErrorMessage(responseBody) ?? responseBody;
+            var rawErrorMessage = TryExtractErrorMessage(responseBody) ?? responseBody;
+            var errorMessage = SecretRedactor.RedactWithSecret(rawErrorMessage, apiKey);
             if (effectiveIsXai)
             {
                 LogEvents.XaiHttpError(
@@ -1068,7 +1090,7 @@ public sealed class OpenAiGatewayClient
         return string.IsNullOrWhiteSpace(combined) ? null : combined;
     }
 
-    private static void ThrowIfApiErrorObject(JsonElement root, string providerLabel = "OpenAI Gateway")
+    private static void ThrowIfApiErrorObject(JsonElement root, string providerLabel = "OpenAI Gateway", string? apiKey = null)
     {
         if (!root.TryGetProperty("error", out var errorElement) ||
             errorElement.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
@@ -1085,10 +1107,11 @@ public sealed class OpenAiGatewayClient
             message = errorElement.GetRawText();
         }
 
+        var safeMessage = SecretRedactor.RedactWithSecret(message, apiKey);
         var prefix = string.Equals(providerLabel, "OpenAI Gateway", StringComparison.Ordinal)
             ? "OpenAI Gateway API"
             : providerLabel;
-        throw new InvalidOperationException($"{prefix} error: {message}");
+        throw new InvalidOperationException($"{prefix} error: {safeMessage}");
     }
 
     private static string? TryExtractErrorMessage(string responseBody)

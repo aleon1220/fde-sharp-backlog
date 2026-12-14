@@ -646,7 +646,8 @@ public sealed class CliSubcommandTests : IDisposable
         ICopilotSdkGateway? copilot = null,
         Action<string, string?, EnvironmentVariableTarget>? envWriter = null,
         Func<string, EnvironmentVariableTarget, string?>? scopedReader = null,
-        HttpClient? verifyHttp = null)
+        HttpClient? verifyHttp = null,
+        DotNetUserSecretsReader? userSecretsReader = null)
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
@@ -662,7 +663,8 @@ public sealed class CliSubcommandTests : IDisposable
             copilotGateway: copilot,
             environmentWriter: envWriter,
             scopedEnvironmentReader: scopedReader,
-            verificationHttpClient: verifyHttp);
+            verificationHttpClient: verifyHttp,
+            userSecretsReader: userSecretsReader);
         return (exitCode, stdout.ToString(), stderr.ToString());
     }
 
@@ -1119,6 +1121,118 @@ public sealed class CliSubcommandTests : IDisposable
         Assert.NotEqual(slugMds[0], slugMds[1]);
         Assert.Contains("Iteration 2 details", File.ReadAllText(Path.Combine(dirs.OutputDirectory, WorkspacePathService.CanonicalMarkdownFileName)));
         Assert.Contains("Iteration 2 details", File.ReadAllText(Path.Combine(dirs.OutputDirectory, WorkspacePathService.CanonicalJsonFileName)));
+    }
+
+    [Fact]
+    public void Execute_StatusWithMismatchedKey_StaysOfflineAndFlagsFormatWarning()
+    {
+        var httpCalls = 0;
+        using var handler = new StubHttpMessageHandler(_ =>
+        {
+            httpCalls++;
+            return TestHttp.Json("{}");
+        });
+        using var verifyHttp = new HttpClient(handler);
+        var offlineGemini = new GeminiApiClient(verifyHttp);
+
+        const string mismatchedKey = "sk-ant-api03-wrongprovider9999";
+        var (exitCode, stdout, stderr) = RunCli(
+            ["status"],
+            envReader: key => key == "GEMINI_API_KEY" ? mismatchedKey : null,
+            gemini: offlineGemini,
+            verifyHttp: verifyHttp);
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(0, httpCalls);
+        Assert.Contains("Key Format Warnings (Offline):", stdout);
+        Assert.Contains("[!] gemini", stdout);
+        Assert.Contains("****9999", stdout);
+        Assert.DoesNotContain("Live Provider Verification (--verify):", stdout);
+        Assert.DoesNotContain(mismatchedKey, stdout);
+        Assert.DoesNotContain(mismatchedKey, stderr);
+    }
+
+    [Fact]
+    public void Execute_StatusWithCustomGatewayProxyToken_ProducesZeroFalsePositiveWarnings()
+    {
+        const string proxyToken = "voc-1234567890abcdef";
+        var (exitCode, stdout, stderr) = RunCli(
+            ["status"],
+            envReader: key => key switch
+            {
+                "OPENAI_BASE_URL" => "https://openai.vocareum.com/v1",
+                "OPENAI_API_KEY" => proxyToken,
+                _ => null
+            });
+
+        Assert.Equal(0, exitCode);
+        Assert.DoesNotContain("Key Format Warnings (Offline):", stdout);
+        Assert.Contains("****cdef", stdout);
+        Assert.DoesNotContain(proxyToken, stdout);
+        Assert.DoesNotContain(proxyToken, stderr);
+    }
+
+    [Fact]
+    public void Execute_StatusAndDoctorVerify_RunsLiveProbesAndHandlesSuccessFailureAndRedaction()
+    {
+        const string validGeminiKey = "AIzaSyStatusVerifyTest1234";
+        using var okHandler = new StubHttpMessageHandler(_ =>
+            TestHttp.Json("{\"models\":[{\"name\":\"models/gemini-2.5-flash\",\"supportedGenerationMethods\":[\"generateContent\"]}]}"));
+        using var okHttp = new HttpClient(okHandler);
+        var okGemini = new GeminiApiClient(okHttp);
+
+        var (okCode, okStdout, okStderr) = RunCli(
+            ["status", "--verify"],
+            envReader: key => key == "GEMINI_API_KEY" ? validGeminiKey : null,
+            gemini: okGemini,
+            verifyHttp: okHttp);
+
+        Assert.Equal(0, okCode);
+        Assert.Contains("Live Provider Verification (--verify):", okStdout);
+        Assert.Contains("[✓] gemini", okStdout);
+        Assert.DoesNotContain(validGeminiKey, okStdout);
+        Assert.DoesNotContain(validGeminiKey, okStderr);
+
+        const string failingSecret = "opaque-gateway-fail-7788";
+        using var failHandler = new StubHttpMessageHandler(_ =>
+            TestHttp.Json(
+                $"{{\"error\":{{\"message\":\"invalid bearer {failingSecret}\"}}}}",
+                System.Net.HttpStatusCode.Unauthorized));
+        using var failHttp = new HttpClient(failHandler);
+
+        var (failCode, failStdout, failStderr) = RunCli(
+            ["doctor", "--verify", "--provider", "openai", "--api-key", failingSecret, "--gateway-url", "https://gateway.internal/v1"],
+            envReader: _ => null,
+            verifyHttp: failHttp);
+
+        Assert.Equal(1, failCode);
+        Assert.Contains("Live Provider Verification (--verify):", failStdout);
+        Assert.Contains("[!] openai", failStdout);
+        Assert.Contains("****7788", failStdout);
+        Assert.DoesNotContain(failingSecret, failStdout);
+        Assert.DoesNotContain(failingSecret, failStderr);
+    }
+
+    [Fact]
+    public void Execute_StatusWithDotNetUserSecrets_DisplaysUserSecretsSourceAndMasksKey()
+    {
+        var secretsDir = Path.Combine(_tempRoot, "user-secrets");
+        Directory.CreateDirectory(secretsDir);
+        var secretsPath = Path.Combine(secretsDir, "secrets.json");
+        const string userSecretKey = "sk-proj-usersecret-testkey-9876";
+        File.WriteAllText(secretsPath, $$"""{"OPENAI_API_KEY":"{{userSecretKey}}"}""");
+
+        var userSecretsReader = new DotNetUserSecretsReader(secretsPath, _ => null);
+        var (exitCode, stdout, stderr) = RunCli(
+            ["status"],
+            envReader: _ => null,
+            userSecretsReader: userSecretsReader);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains(".NET User Secrets (OPENAI_API_KEY)", stdout);
+        Assert.Contains("****9876", stdout);
+        Assert.DoesNotContain(userSecretKey, stdout);
+        Assert.DoesNotContain(userSecretKey, stderr);
     }
 
     public void Dispose()

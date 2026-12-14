@@ -313,7 +313,9 @@ public sealed partial class ApiKeyManagementService
         var (activeEnvVar, activeValue) = ResolveActiveEnvVarAndValue(metadata);
         var isConfigured = !string.IsNullOrWhiteSpace(activeValue);
         var maskedKey = isConfigured ? GeminiSecretProvider.MaskKey(activeValue) : "not set";
-        var source = isConfigured ? SecretSource.EnvironmentVariable : SecretSource.None;
+        var source = isConfigured
+            ? (_environmentStore.IsFromUserSecrets(activeEnvVar!) ? SecretSource.UserSecrets : SecretSource.EnvironmentVariable)
+            : SecretSource.None;
         var scopeSummary = activeEnvVar is not null
             ? _environmentStore.DescribeVariableScope(activeEnvVar).ScopeSummary
             : "Not set";

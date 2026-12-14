@@ -109,6 +109,11 @@ public sealed class CliMenuRunner
             _environmentReader = fallbackStore.Read;
         }
 
+        if (secretRedactor is null)
+        {
+            _secretRedactor.RegisterEnvironmentSecrets(_environmentReader);
+        }
+
         _collector = new RawDataCollector(loggerFactory?.CreateLogger<RawDataCollector>());
         _diagnosticService = diagnosticService ?? new WorkspaceDiagnosticService(
             _workspaceService,
@@ -117,7 +122,8 @@ public sealed class CliMenuRunner
             _settingsService,
             _orchestrator,
             _workflow.ProviderOrchestrator,
-            _environmentReader);
+            _environmentReader,
+            apiKeyService: _apiKeyService);
     }
 
     public int Run(WorkflowOptions baseOptions, TextReader input, TextWriter output)
@@ -507,7 +513,7 @@ public sealed class CliMenuRunner
             case "6" or "status" or "doctor":
                 _lastSelectedOrchestratorKey = "6";
                 color.WriteLine();
-                _diagnosticService.RenderStatusTable(sessionOptions, output, currentSettings);
+                _diagnosticService.RenderStatusTable(sessionOptions, output, currentSettings, _secretRedactor);
                 return MenuState.BacklogOrchestrator;
             case "?" or "h" or "help":
                 WriteReplHelp(color);
@@ -696,8 +702,13 @@ public sealed class CliMenuRunner
                     return MenuState.Settings;
 
                 case "/status" or "/doctor":
+                    var verifyLive = args.Any(a => a.Equals("--verify", StringComparison.OrdinalIgnoreCase));
                     color.WriteLine();
-                    _diagnosticService.RenderStatusTable(sessionOptions, output, currentSettings);
+                    _diagnosticService.RenderStatusTable(
+                        sessionOptions with { VerifyStatus = verifyLive },
+                        output,
+                        currentSettings,
+                        _secretRedactor);
                     return returnState;
 
                 case "/process" or "/run":
@@ -982,7 +993,7 @@ public sealed class CliMenuRunner
         }
         catch (Exception ex)
         {
-            TerminalUx.WriteActionableError(color, ex);
+            TerminalUx.WriteActionableError(color, ex, _secretRedactor);
             return returnState;
         }
     }
@@ -1213,7 +1224,7 @@ public sealed class CliMenuRunner
         }
         catch (Exception ex)
         {
-            TerminalUx.WriteActionableError(color, ex);
+            TerminalUx.WriteActionableError(color, ex, _secretRedactor);
         }
     }
 
@@ -4948,7 +4959,7 @@ public sealed class CliMenuRunner
                 }
                 catch (Exception ex)
                 {
-                    discoveryNote = $"Could not query live Gemini models ({ex.Message}); showing curated recommendations.";
+                    discoveryNote = $"Could not query live Gemini models ({_secretRedactor.Redact(ex.Message)}); showing curated recommendations.";
                 }
             }
             else
@@ -4979,7 +4990,7 @@ public sealed class CliMenuRunner
                 }
                 catch (Exception ex)
                 {
-                    discoveryNote = $"Could not query live Copilot models ({ex.Message}); showing curated recommendations.";
+                    discoveryNote = $"Could not query live Copilot models ({_secretRedactor.Redact(ex.Message)}); showing curated recommendations.";
                 }
             }
             else
@@ -5028,7 +5039,7 @@ public sealed class CliMenuRunner
                 }
                 catch (Exception ex)
                 {
-                    discoveryNote = $"Could not query live OpenAI Gateway models ({ex.Message}); showing curated recommendations.";
+                    discoveryNote = $"Could not query live OpenAI Gateway models ({_secretRedactor.Redact(ex.Message)}); showing curated recommendations.";
                 }
             }
             else
@@ -5077,7 +5088,7 @@ public sealed class CliMenuRunner
                 }
                 catch (Exception ex)
                 {
-                    discoveryNote = $"Could not query live xAI Grok models ({ex.Message}); showing curated recommendations.";
+                    discoveryNote = $"Could not query live xAI Grok models ({_secretRedactor.Redact(ex.Message)}); showing curated recommendations.";
                 }
             }
             else
@@ -5452,11 +5463,11 @@ public sealed class CliMenuRunner
         }
         catch (IOException exception)
         {
-            color.WriteWarning($"  [!] Could not inspect directory: {exception.Message}");
+            color.WriteWarning($"  [!] Could not inspect directory: {_secretRedactor.Redact(exception.Message)}");
         }
         catch (UnauthorizedAccessException exception)
         {
-            color.WriteWarning($"  [!] Could not inspect directory: {exception.Message}");
+            color.WriteWarning($"  [!] Could not inspect directory: {_secretRedactor.Redact(exception.Message)}");
         }
     }
 
@@ -5533,7 +5544,7 @@ public sealed class CliMenuRunner
         var secret = _secretProvider.Resolve(sessionOptions.ApiKey);
         color.WriteMuted(_runtimeEnvService.FormatRuntimeBanner(runtimeInfo, secret).TrimEnd());
         color.WriteLine();
-        _diagnosticService.RenderStatusTable(sessionOptions, color.InnerWriter, currentSettings);
+        _diagnosticService.RenderStatusTable(sessionOptions, color.InnerWriter, currentSettings, _secretRedactor);
     }
 
     private void DisplayPersistedSettingsJson(
@@ -5606,7 +5617,7 @@ public sealed class CliMenuRunner
                 }
                 catch (Exception ex)
                 {
-                    color.WriteWarning($"  [!] Could not query live OpenAI Gateway models ({ex.Message}); showing curated recommendations.");
+                    color.WriteWarning($"  [!] Could not query live OpenAI Gateway models ({_secretRedactor.Redact(ex.Message)}); showing curated recommendations.");
                 }
             }
             else if (sessionOptions.GeminiLive == false)
@@ -5664,7 +5675,7 @@ public sealed class CliMenuRunner
                 }
                 catch (Exception ex)
                 {
-                    color.WriteWarning($"  [!] Could not query live xAI Grok models ({ex.Message}); showing curated recommendations.");
+                    color.WriteWarning($"  [!] Could not query live xAI Grok models ({_secretRedactor.Redact(ex.Message)}); showing curated recommendations.");
                 }
             }
             else if (sessionOptions.GeminiLive == false)
@@ -6870,7 +6881,7 @@ public sealed class CliMenuRunner
                 color.WriteLine("  /log-level     Set stderr log severity: /log-level [trace|debug|info|warning|error|critical|none|default]");
                 color.WriteLine("  /log-format    Switch stderr log serialization: /log-format [text|json|default]");
                 color.WriteLine("  /verbose       Toggle debug pipeline diagnostics on stderr: /verbose [on|off]");
-                color.WriteLine("  /status        Show crisp WSL2/Windows paths, queued files, & AI provider readiness table");
+                color.WriteLine("  /status        Show crisp WSL2/Windows paths, queued files, & AI provider readiness table (add --verify for live probe)");
                 color.WriteLine("  /settings      Open Workspace & Settings ([1..8]) to manage providers, verbosity, JSON, theme & logs");
                 color.WriteLine("  /config        Show or update settings: /config [--show] [--json on|off] [--in <dir>] [--out <dir>] [--verbosity min|bal|det] [--log-level <lvl>] [--log-format text|json] [--gateway-url <url>] [--wire-api chat|responses]");
                 color.WriteLine("  /providers     Open Workspace & Settings -> AI Providers Management hub");

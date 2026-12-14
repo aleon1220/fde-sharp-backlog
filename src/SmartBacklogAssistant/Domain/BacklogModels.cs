@@ -48,7 +48,8 @@ public enum SecretSource
     None = 0,
     CliArgument = 1,
     EnvironmentVariable = 2,
-    InteractiveCliPrompt = 3
+    InteractiveCliPrompt = 3,
+    UserSecrets = 4
 }
 
 /// <summary>

@@ -46,7 +46,8 @@ public sealed record WorkflowOptions(
     string? PersistedXaiBaseUrl = null,
     bool StrictEgress = false,
     bool AllowSensitive = false,
-    bool? CanonicalLatestPointer = null);
+    bool? CanonicalLatestPointer = null,
+    bool VerifyStatus = false);
 
 public sealed class AiUserStoryWorkItemFlow
 {

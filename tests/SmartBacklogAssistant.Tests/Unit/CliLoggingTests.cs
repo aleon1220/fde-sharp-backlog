@@ -358,6 +358,144 @@ public sealed class CliLoggingTests
         Assert.Contains("****2233", redacted);
     }
 
+    [Fact]
+    public void SecretRedactor_MasksStandaloneBearerBasicAzureAndRedactWithSecret()
+    {
+        var raw =
+            "Header=Bearer opaque-gateway-token-7788 " +
+            "BasicAuth=Authorization: Basic dXNlcjpwYXNzMTIzNA== " +
+            "AzureSub=Ocp-Apim-Subscription-Key: az-sub-secret-9911 " +
+            "Custom=echoedOpaqueSecret4455";
+
+        var patternRedacted = SecretRedactor.RedactPatterns(raw);
+        Assert.DoesNotContain("opaque-gateway-token-7788", patternRedacted);
+        Assert.DoesNotContain("dXNlcjpwYXNzMTIzNA==", patternRedacted);
+        Assert.DoesNotContain("az-sub-secret-9911", patternRedacted);
+        Assert.Contains("****7788", patternRedacted);
+        Assert.Contains("****NA==", patternRedacted);
+        Assert.Contains("****1234", SecretRedactor.RedactPatterns("Authorization: Basic userpass1234"));
+        Assert.Contains("****9911", patternRedacted);
+
+        var withSecret = SecretRedactor.RedactWithSecret(raw, "echoedOpaqueSecret4455");
+        Assert.DoesNotContain("echoedOpaqueSecret4455", withSecret);
+        Assert.Contains("****4455", withSecret);
+    }
+
+    [Fact]
+    public void TerminalUx_WriteActionableError_RedactsSecretsFromBothErrorAndHint()
+    {
+        const string opaqueSecret = "opaque-custom-secret-5566";
+        const string hintPatternSecret = "AIzaSyHintPatternKey7788";
+        var redactor = new SecretRedactor();
+        redactor.RegisterSecret(opaqueSecret);
+
+        var ex = new ApiKeyValidationException(
+            $"Gateway rejected {opaqueSecret}",
+            $"Do not pass Bearer {opaqueSecret} or {hintPatternSecret}");
+
+        using var writer = new StringWriter();
+        var colorWriter = new ConsoleColorWriter(writer, enableColor: false);
+        TerminalUx.WriteActionableError(colorWriter, ex, redactor);
+
+        var output = writer.ToString();
+        Assert.DoesNotContain(opaqueSecret, output);
+        Assert.DoesNotContain(hintPatternSecret, output);
+        Assert.Contains("****5566", output);
+        Assert.Contains("****7788", output);
+    }
+
+    [Fact]
+    public void StderrLoggerFactory_RedactsNestedInnerExceptionMessagesInTextAndJson()
+    {
+        const string outerSecret = "outer-custom-secret-1122";
+        const string innerSecret = "AIzaSyInnerSecret8899";
+        var redactor = new SecretRedactor();
+        redactor.RegisterSecret(outerSecret);
+        redactor.RegisterSecret(innerSecret);
+
+        var nestedException = new InvalidOperationException(
+            $"Outer failed with {outerSecret}",
+            new HttpRequestException($"Inner failed with {innerSecret}"));
+
+        using var textStderr = new StringWriter();
+        using var textFactory = new StderrLoggerFactory(textStderr, LogLevel.Error, LogOutputFormat.Text, redactor, enableColor: false);
+        textFactory.CreateLogger("Probe").LogError(nestedException, "Dispatch failed");
+
+        var textLog = textStderr.ToString();
+        Assert.DoesNotContain(outerSecret, textLog);
+        Assert.DoesNotContain(innerSecret, textLog);
+        Assert.Contains("InnerException (HttpRequestException)", textLog);
+        Assert.Contains("****1122", textLog);
+        Assert.Contains("****8899", textLog);
+
+        using var jsonStderr = new StringWriter();
+        using var jsonFactory = new StderrLoggerFactory(jsonStderr, LogLevel.Error, LogOutputFormat.Json, redactor, enableColor: false);
+        jsonFactory.CreateLogger("Probe").LogError(nestedException, "Dispatch failed");
+
+        var jsonLog = jsonStderr.ToString().Trim();
+        Assert.DoesNotContain(outerSecret, jsonLog);
+        Assert.DoesNotContain(innerSecret, jsonLog);
+        using var doc = JsonDocument.Parse(jsonLog);
+        var innerMsg = doc.RootElement.GetProperty("exception").GetProperty("innerException").GetProperty("message").GetString();
+        Assert.Contains("****8899", innerMsg);
+    }
+
+    [Fact]
+    public void GeminiAndOpenAiClients_ScrubEchoedSecretsFromHttpErrorResponses()
+    {
+        const string geminiOpaqueKey = "opaque-gemini-echo-9900";
+        using var geminiHttp = new HttpClient(new StubHttpMessageHandler(_ =>
+            TestHttp.Json(
+                $"{{\"error\":{{\"code\":401,\"message\":\"Invalid key {geminiOpaqueKey} passed\"}}}}",
+                System.Net.HttpStatusCode.Unauthorized)));
+        var geminiClient = new GeminiApiClient(geminiHttp, resiliencePolicy: new AiHttpResiliencePolicy(maxRetries: 0));
+        var gemEx = Assert.Throws<InvalidOperationException>(() =>
+            geminiClient.GenerateContent(geminiOpaqueKey, "gemini-2.5-flash", "Draft story"));
+        Assert.DoesNotContain(geminiOpaqueKey, gemEx.Message);
+        Assert.Contains("****9900", gemEx.Message);
+
+        const string gatewayOpaqueKey = "voc-opaque-gateway-3344";
+        using var openAiHttp = new HttpClient(new StubHttpMessageHandler(_ =>
+            TestHttp.Json(
+                $"{{\"error\":{{\"message\":\"Unauthorized token {gatewayOpaqueKey}\"}}}}",
+                System.Net.HttpStatusCode.Unauthorized)));
+        var openAiClient = new OpenAiGatewayClient(openAiHttp);
+        var oaEx = Assert.Throws<InvalidOperationException>(() =>
+            openAiClient.GenerateContent(new OpenAiGatewayGenerationRequest(
+                ModelId: "gpt-4o",
+                Prompt: "Draft JSON",
+                ApiKey: gatewayOpaqueKey,
+                BaseUrl: "https://gateway.internal/v1")));
+        Assert.DoesNotContain(gatewayOpaqueKey, oaEx.Message);
+        Assert.Contains("****3344", oaEx.Message);
+    }
+
+    [Fact]
+    public void KubernetesPodManifest_UsesSecretKeyRefWithoutPlaintextEnvValues()
+    {
+        var podPath = Path.Combine(TestPaths.RepositoryRoot, "k8s", "smart-backlog-pod.yaml");
+        Assert.True(File.Exists(podPath), $"Expected Kubernetes manifest at '{podPath}'.");
+
+        var yaml = File.ReadAllText(podPath);
+        Assert.Contains("secretKeyRef:", yaml);
+        Assert.Contains("name: smart-backlog-secrets", yaml);
+        foreach (var secretKey in new[]
+        {
+            "GEMINI_API_KEY",
+            "OPENAI_API_KEY",
+            "XAI_API_KEY",
+            "AZURE_OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "COPILOT_GITHUB_TOKEN"
+        })
+        {
+            Assert.Contains($"name: {secretKey}", yaml);
+            Assert.Contains($"key: {secretKey}", yaml);
+        }
+
+        Assert.DoesNotContain("value: \"\"", yaml);
+    }
+
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
