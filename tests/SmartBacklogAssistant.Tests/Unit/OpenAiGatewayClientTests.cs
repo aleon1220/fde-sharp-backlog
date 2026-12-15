@@ -344,4 +344,153 @@ public sealed class OpenAiGatewayClientTests
         Assert.True(catalog.UnsupportedModelCapabilities.ContainsKey("text-embedding-3-large"));
         Assert.True(catalog.UnsupportedModelCapabilities.ContainsKey("whisper-1"));
     }
+
+    [Fact]
+    public void SendWithRetry_OnTransient503And429WithRetryAfter_RetriesAcrossOpenAiAndXaiAndLogsEvent()
+    {
+        var openAiAttempts = 0;
+        var openAiBodies = new List<string>();
+        var openAiDelays = new List<TimeSpan>();
+        using var openAiHttp = new HttpClient(new StubHttpMessageHandler((request, _) =>
+        {
+            openAiAttempts++;
+            openAiBodies.Add(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            if (openAiAttempts == 1)
+            {
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    ReasonPhrase = "Service Unavailable",
+                    Content = new StringContent("""{"error":{"message":"Upstream busy"}}""", Encoding.UTF8, "application/json")
+                };
+            }
+
+            if (openAiAttempts == 2)
+            {
+                var rateLimited = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                {
+                    ReasonPhrase = "Too Many Requests",
+                    Content = new StringContent("""{"error":{"code":"rate_limit_exceeded","message":"Rate limit reached on tokens per min"}}""", Encoding.UTF8, "application/json")
+                };
+                rateLimited.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(3));
+                return rateLimited;
+            }
+
+            return TestHttp.Json("""{"choices":[{"message":{"content":"{\"title\":\"Recovered OpenAI Draft\"}"}}]}""");
+        }));
+
+        using var logErr = new StringWriter();
+        using var loggerFactory = new StderrLoggerFactory(
+            logErr,
+            minimumLevel: Microsoft.Extensions.Logging.LogLevel.Information,
+            outputFormat: LogOutputFormat.Text,
+            enableColor: false);
+        var logger = Microsoft.Extensions.Logging.LoggerFactoryExtensions.CreateLogger<OpenAiGatewayClient>(loggerFactory);
+        var policy = new AiHttpResiliencePolicy(sleep: openAiDelays.Add, nextJitterSample: () => 0.5);
+        var openAiClient = new OpenAiGatewayClient(openAiHttp, logger, policy);
+
+        var openAiResult = openAiClient.GenerateContent(new OpenAiGatewayGenerationRequest(
+            ModelId: "gpt-4o",
+            Prompt: "Draft OpenAI resilient story JSON",
+            ApiKey: "sk-proj-OpenAiRetryKey1234",
+            BaseUrl: "https://gateway.corp.internal/v1"));
+
+        Assert.Contains("Recovered OpenAI Draft", openAiResult);
+        Assert.Equal(3, openAiAttempts);
+        Assert.Equal([TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(3)], openAiDelays);
+        Assert.All(openAiBodies, b => Assert.Contains("Draft OpenAI resilient story JSON", b));
+        Assert.Contains("#4019", logErr.ToString());
+        Assert.Contains("retry 1/3", logErr.ToString());
+
+        var xaiAttempts = 0;
+        var xaiDelays = new List<TimeSpan>();
+        using var xaiHttp = new HttpClient(new StubHttpMessageHandler((_, _) =>
+        {
+            xaiAttempts++;
+            if (xaiAttempts == 1)
+            {
+                return new HttpResponseMessage(HttpStatusCode.BadGateway)
+                {
+                    ReasonPhrase = "Bad Gateway",
+                    Content = new StringContent("""{"error":"Transient edge 502"}""", Encoding.UTF8, "application/json")
+                };
+            }
+
+            return TestHttp.Json("""{"output_text":"{\"title\":\"Recovered Grok Draft\"}"}""");
+        }));
+
+        var xaiClient = new OpenAiGatewayClient(
+            xaiHttp,
+            resiliencePolicy: new AiHttpResiliencePolicy(sleep: xaiDelays.Add, nextJitterSample: () => 0.5));
+        var xaiConfig = OpenAiGatewayClient.ResolveXaiGrokConfiguration(
+            k => k == OpenAiGatewayClient.XaiApiKeyEnvVar ? "xai-RetryTestKey5678" : null);
+
+        var xaiResult = xaiClient.GenerateContent(
+            new OpenAiGatewayGenerationRequest("grok-4.7", "Draft Grok JSON", ProviderDisplayName: "xAI Grok API"),
+            xaiConfig);
+
+        Assert.Contains("Recovered Grok Draft", xaiResult);
+        Assert.Equal(2, xaiAttempts);
+        Assert.Single(xaiDelays);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), xaiDelays[0]);
+    }
+
+    [Fact]
+    public void SendWithRetry_OnPermanentQuota429OrExcessiveRetryAfter_FailsFastWithoutSleeping()
+    {
+        var quotaAttempts = 0;
+        var quotaDelays = new List<TimeSpan>();
+        using var quotaHttp = new HttpClient(new StubHttpMessageHandler((_, _) =>
+        {
+            quotaAttempts++;
+            return new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                ReasonPhrase = "Too Many Requests",
+                Content = new StringContent(
+                    """{"error":{"code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing details."}}""",
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        }));
+
+        var quotaClient = new OpenAiGatewayClient(
+            quotaHttp,
+            resiliencePolicy: new AiHttpResiliencePolicy(sleep: quotaDelays.Add));
+        var quotaEx = Assert.Throws<InvalidOperationException>(() =>
+            quotaClient.GenerateContent(new OpenAiGatewayGenerationRequest(
+                ModelId: "gpt-4o",
+                Prompt: "Draft",
+                ApiKey: "sk-proj-QuotaFailTest1234")));
+
+        Assert.Equal(1, quotaAttempts);
+        Assert.Empty(quotaDelays);
+        Assert.Contains("HTTP 429", quotaEx.Message);
+        Assert.Contains("insufficient_quota", quotaEx.Message);
+
+        var retryAfterAttempts = 0;
+        var retryAfterDelays = new List<TimeSpan>();
+        using var retryAfterHttp = new HttpClient(new StubHttpMessageHandler((_, _) =>
+        {
+            retryAfterAttempts++;
+            var res = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                ReasonPhrase = "Too Many Requests",
+                Content = new StringContent("""{"error":{"message":"Too many requests"}}""", Encoding.UTF8, "application/json")
+            };
+            res.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(90));
+            return res;
+        }));
+
+        var retryAfterClient = new OpenAiGatewayClient(
+            retryAfterHttp,
+            resiliencePolicy: new AiHttpResiliencePolicy(sleep: retryAfterDelays.Add));
+        var retryAfterEx = Assert.Throws<InvalidOperationException>(() =>
+            retryAfterClient.GenerateContent(new OpenAiGatewayGenerationRequest(
+                ModelId: "gpt-4o",
+                Prompt: "Draft",
+                ApiKey: "sk-proj-RetryAfterFail1234")));
+
+        Assert.Equal(1, retryAfterAttempts);
+        Assert.Empty(retryAfterDelays);
+        Assert.Contains("Retry-After: 90s", retryAfterEx.Message);
+    }
 }

@@ -410,6 +410,135 @@ public sealed class ApiKeyManagementServiceTests
         Assert.Equal("https://foundry-east.services.ai.azure.com/openai/v1", store.Read(OpenAiGatewayClient.AzureEndpointEnvVar));
     }
 
+    [Fact]
+    public async Task ListAnthropicModelsAsync_OnTransient429And529_RetriesAndRecreatesHeaders()
+    {
+        var attempts = 0;
+        var delays = new List<TimeSpan>();
+        var capturedApiKeys = new List<string?>();
+
+        using var errWriter = new StringWriter();
+        using var loggerFactory = new StderrLoggerFactory(
+            errWriter,
+            minimumLevel: LogLevel.Information,
+            outputFormat: LogOutputFormat.Text,
+            enableColor: false);
+
+        using var verificationHttp = new HttpClient(new StubHttpMessageHandler((req, _) =>
+        {
+            attempts++;
+            capturedApiKeys.Add(req.Headers.TryGetValues("x-api-key", out var vals) ? vals.SingleOrDefault() : null);
+
+            if (attempts == 1)
+            {
+                var rateLimited = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                {
+                    ReasonPhrase = "Too Many Requests",
+                    Content = new StringContent("""{"error":{"type":"rate_limit_error","message":"Rate limit hit"}}""", Encoding.UTF8, "application/json")
+                };
+                rateLimited.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(2));
+                return rateLimited;
+            }
+
+            if (attempts == 2)
+            {
+                return new HttpResponseMessage((HttpStatusCode)529)
+                {
+                    ReasonPhrase = "Overloaded",
+                    Content = new StringContent("""{"error":{"type":"overloaded_error","message":"Overloaded"}}""", Encoding.UTF8, "application/json")
+                };
+            }
+
+            return JsonResponse("""{"data":[{"id":"claude-sonnet-4-5","display_name":"Claude Sonnet 4.5"}]}""");
+        }));
+
+        var store = new SessionEnvironmentStore(externalReader: _ => null);
+        var policy = new AiHttpResiliencePolicy(
+            sleep: delays.Add,
+            nextJitterSample: () => 0.5);
+        var service = new ApiKeyManagementService(
+            store,
+            verificationHttpClient: verificationHttp,
+            secretRedactor: loggerFactory.Redactor,
+            loggerFactory: loggerFactory,
+            resiliencePolicy: policy);
+
+        var models = await service.ListAnthropicModelsAsync("sk-ant-RetryClaudeKey1234");
+
+        var model = Assert.Single(models);
+        Assert.Equal("claude-sonnet-4-5", model.ModelId);
+        Assert.Equal(3, attempts);
+        Assert.Equal([TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(1000)], delays);
+        Assert.All(capturedApiKeys, k => Assert.Equal("sk-ant-RetryClaudeKey1234", k));
+        Assert.Contains("#4019", errWriter.ToString());
+        Assert.Contains("retry 1/3", errWriter.ToString());
+    }
+
+    [Fact]
+    public async Task ListAnthropicModelsAsync_OnPermanentBillingErrorAndCancellation_FailsFastAndHonorsToken()
+    {
+        var billingAttempts = 0;
+        var billingDelays = new List<TimeSpan>();
+        const string billingKey = "sk-ant-BillingFailKey9988";
+
+        using var billingHttp = new HttpClient(new StubHttpMessageHandler((_, _) =>
+        {
+            billingAttempts++;
+            return new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                ReasonPhrase = "Too Many Requests",
+                Content = new StringContent(
+                    $"{{\"error\":{{\"type\":\"invalid_request_error\",\"message\":\"Your credit balance is too low for {billingKey}\"}}}}",
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        }));
+
+        var store = new SessionEnvironmentStore(externalReader: _ => null);
+        var billingService = new ApiKeyManagementService(
+            store,
+            verificationHttpClient: billingHttp,
+            secretRedactor: new SecretRedactor(),
+            resiliencePolicy: new AiHttpResiliencePolicy(sleep: billingDelays.Add));
+
+        var ex = await Assert.ThrowsAsync<ApiKeyValidationException>(() =>
+            billingService.ListAnthropicModelsAsync(billingKey));
+
+        Assert.Equal(1, billingAttempts);
+        Assert.Empty(billingDelays);
+        Assert.DoesNotContain(billingKey, ex.Message);
+        Assert.Contains("****9988", ex.Message);
+        Assert.Contains(ApiKeyManagementService.AnthropicApiKeysUrl, ex.ActionableHint ?? string.Empty);
+
+        // Verify SendWithRetryAsync aborts immediately when canceled during backoff delay
+        using var cts = new CancellationTokenSource();
+        var cancelAttempts = 0;
+        using var cancelHttp = new HttpClient(new StubHttpMessageHandler((_, _) =>
+        {
+            cancelAttempts++;
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            {
+                ReasonPhrase = "Service Unavailable",
+                Content = new StringContent("""{"error":{"message":"Try later"}}""", Encoding.UTF8, "application/json")
+            };
+        }));
+        var cancelPolicy = new AiHttpResiliencePolicy(
+            maxRetries: 3,
+            delayAsync: (delay, ct) =>
+            {
+                cts.Cancel();
+                return Task.Delay(delay, ct);
+            });
+        var cancelService = new ApiKeyManagementService(
+            store,
+            verificationHttpClient: cancelHttp,
+            resiliencePolicy: cancelPolicy);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            cancelService.ListAnthropicModelsAsync("sk-ant-CancelKey4455", cancellationToken: cts.Token));
+        Assert.Equal(1, cancelAttempts);
+    }
+
     private static HttpResponseMessage JsonResponse(string json) => TestHttp.Json(json);
 
     private sealed class StubCopilotSdkGateway(

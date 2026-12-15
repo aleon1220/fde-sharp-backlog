@@ -1235,11 +1235,74 @@ public sealed class CliSubcommandTests : IDisposable
         Assert.DoesNotContain(userSecretKey, stderr);
     }
 
+    [Fact]
+    public void Execute_Models_EnforcesOfflinePreflightAndPreservesProxyTokensAndKeylessCopilot()
+    {
+        var httpCalls = 0;
+        using var handler = new StubHttpMessageHandler((request, _) =>
+        {
+            httpCalls++;
+            Assert.Equal("https://openai.vocareum.com/v1/models", request.RequestUri?.AbsoluteUri);
+            return TestHttp.Json("""{"object":"list","data":[{"id":"gpt-4.1-mini","owned_by":"openai"}]}""");
+        });
+        using var httpClient = new HttpClient(handler);
+        var openAiClient = new OpenAiGatewayClient(httpClient);
+
+        const string mismatchedKey = "AIzaSyMismatchedKey9999";
+        var (badExit, badOut, badErr) = RunCli(
+            ["-w", _tempRoot, "models", "--provider", "openai"],
+            envReader: key => key == OpenAiGatewayClient.ApiKeyEnvVar ? mismatchedKey : null,
+            openAi: openAiClient);
+
+        Assert.Equal(1, badExit);
+        Assert.Equal(0, httpCalls);
+        Assert.Contains("****9999", badErr);
+        Assert.Contains("Mismatched provider key", badErr);
+        Assert.DoesNotContain(mismatchedKey, badOut);
+        Assert.DoesNotContain(mismatchedKey, badErr);
+
+        const string proxyToken = "voc-proxy-token-4455";
+        var (proxyExit, proxyOut, proxyErr) = RunCli(
+            ["-w", _tempRoot, "models", "--provider", "openai", "--gateway-url", "https://openai.vocareum.com/v1"],
+            envReader: key => key == OpenAiGatewayClient.ApiKeyEnvVar ? proxyToken : null,
+            openAi: openAiClient);
+
+        Assert.Equal(0, proxyExit);
+        Assert.Equal(1, httpCalls);
+        Assert.Contains("gpt-4.1-mini", proxyOut);
+        Assert.DoesNotContain(proxyToken, proxyOut);
+        Assert.DoesNotContain(proxyToken, proxyErr);
+
+        var (copilotExit, copilotOut, _) = RunCli(
+            ["-w", _tempRoot, "models", "--provider", "copilot-sdk"],
+            envReader: _ => null,
+            copilot: new StubCopilotSdkGateway());
+
+        Assert.Equal(0, copilotExit);
+        Assert.Contains("gpt-5-mini", copilotOut);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempRoot))
         {
             Directory.Delete(_tempRoot, recursive: true);
         }
+    }
+
+    private sealed class StubCopilotSdkGateway : ICopilotSdkGateway
+    {
+        public CopilotRuntimeDiagnostics InspectDiagnostics() =>
+            new(true, "stdio-path", "/usr/local/bin/copilot", false, false, "Copilot CLI Ready");
+
+        public Task<IReadOnlyList<CopilotModelDescriptor>> ListModelsAsync(
+            string? gitHubToken = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<CopilotModelDescriptor>>([new CopilotModelDescriptor("gpt-5-mini", "GPT-5 mini")]);
+
+        public Task<string> GenerateContentAsync(
+            CopilotGenerationRequest request,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("Generation not used in models CLI test.");
     }
 }

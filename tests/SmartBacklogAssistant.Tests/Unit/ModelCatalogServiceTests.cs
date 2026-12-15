@@ -152,4 +152,64 @@ public sealed class ModelCatalogServiceTests
         Assert.NotNull(modelHint);
         Assert.Contains(ModelCatalogService.OpenAiModelsDocsUrl, modelHint);
     }
+
+    [Fact]
+    public void TerminalUx_ResolveActionableHint_SeparatesInvalidCredentialsTransientRateLimitsAndQuotaBilling()
+    {
+        var geminiCredHint = TerminalUx.ResolveActionableHint(
+            new InvalidOperationException("Gemini API request failed with HTTP 400 (Bad Request) [API_KEY_INVALID]: API key not valid."));
+        Assert.NotNull(geminiCredHint);
+        Assert.Contains("Verify GEMINI_API_KEY", geminiCredHint);
+        Assert.Contains("backlog keys verify gemini", geminiCredHint);
+
+        var openAiCredHint = TerminalUx.ResolveActionableHint(
+            new InvalidOperationException("OpenAI Gateway API request failed with HTTP 401 (Unauthorized) [invalid_api_key]: Incorrect API key provided"));
+        Assert.NotNull(openAiCredHint);
+        Assert.Contains("Verify OPENAI_API_KEY", openAiCredHint);
+        Assert.Contains("backlog keys verify openai", openAiCredHint);
+
+        var claudeCredHint = TerminalUx.ResolveActionableHint(
+            new InvalidOperationException("Anthropic API returned HTTP 403 (Forbidden) [permission_error]: invalid x-api-key"));
+        Assert.NotNull(claudeCredHint);
+        Assert.Contains("Verify ANTHROPIC_API_KEY", claudeCredHint);
+        Assert.Contains("backlog keys verify claude", claudeCredHint);
+
+        // Regression guard: "tokens per min" must classify as rate limit, never as an API token/credential failure
+        var tpmRateLimitHint = TerminalUx.ResolveActionableHint(
+            new InvalidOperationException("OpenAI Gateway API request failed with HTTP 429 (Too Many Requests): Rate limit reached for gpt-4o on tokens per min (TPM)."));
+        Assert.NotNull(tpmRateLimitHint);
+        Assert.Contains("rate limit or temporary overload", tpmRateLimitHint);
+        Assert.DoesNotContain("OPENAI_API_KEY", tpmRateLimitHint);
+
+        var geminiRateLimitHint = TerminalUx.ResolveActionableHint(
+            new InvalidOperationException("Gemini API request failed with HTTP 429 (Too Many Requests) [RESOURCE_EXHAUSTED]: Resource has been exhausted"));
+        Assert.NotNull(geminiRateLimitHint);
+        Assert.Contains("rate limit or temporary overload", geminiRateLimitHint);
+        Assert.DoesNotContain("GEMINI_API_KEY", geminiRateLimitHint);
+
+        var claudeOverloadedHint = TerminalUx.ResolveActionableHint(
+            new InvalidOperationException("Anthropic API returned HTTP 529 (Overloaded) [overloaded_error]: Overloaded"));
+        Assert.NotNull(claudeOverloadedHint);
+        Assert.Contains("rate limit or temporary overload", claudeOverloadedHint);
+        Assert.DoesNotContain("ANTHROPIC_API_KEY", claudeOverloadedHint);
+
+        var openAiQuotaHint = TerminalUx.ResolveActionableHint(
+            new InvalidOperationException("OpenAI Gateway API request failed with HTTP 429 (Too Many Requests) [insufficient_quota]: You exceeded your current quota, please check your plan and billing details."));
+        Assert.NotNull(openAiQuotaHint);
+        Assert.Contains("quota or billing limit is exhausted", openAiQuotaHint);
+        Assert.Contains(ApiKeyManagementService.OpenAiApiKeysUrl, openAiQuotaHint);
+        Assert.DoesNotContain("Wait briefly", openAiQuotaHint);
+
+        var geminiQuotaHint = TerminalUx.ResolveActionableHint(
+            new InvalidOperationException("Gemini API request failed with HTTP 429 (Too Many Requests): Quota exceeded, limit: 0"));
+        Assert.NotNull(geminiQuotaHint);
+        Assert.Contains("quota or billing limit is exhausted", geminiQuotaHint);
+        Assert.Contains(GeminiSecretProvider.GeminiApiKeysUrl, geminiQuotaHint);
+
+        var claudeBillingHint = TerminalUx.ResolveActionableHint(
+            new InvalidOperationException("Anthropic API returned HTTP 400 (Bad Request) [invalid_request_error]: Your credit balance is too low to access the Anthropic API."));
+        Assert.NotNull(claudeBillingHint);
+        Assert.Contains("quota or billing limit is exhausted", claudeBillingHint);
+        Assert.Contains(ApiKeyManagementService.AnthropicApiKeysUrl, claudeBillingHint);
+    }
 }

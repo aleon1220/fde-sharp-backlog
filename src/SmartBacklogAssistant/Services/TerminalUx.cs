@@ -247,31 +247,60 @@ public static class TerminalUx
             return "Run 'backlog keys --help' or 'backlog keys status' to inspect provider API keys (providers: gemini, openai, grok, azure, claude, copilot-sdk).";
         }
 
+        if (AiHttpResiliencePolicy.IsPermanentQuotaOrBillingError(msg) ||
+            (msg.Contains("billing", StringComparison.OrdinalIgnoreCase) &&
+             (msg.Contains("quota", StringComparison.OrdinalIgnoreCase) ||
+              msg.Contains("limit", StringComparison.OrdinalIgnoreCase) ||
+              msg.Contains("credit", StringComparison.OrdinalIgnoreCase))) ||
+            (msg.Contains("exceeded", StringComparison.OrdinalIgnoreCase) &&
+             msg.Contains("quota", StringComparison.OrdinalIgnoreCase)))
+        {
+            return $"Provider quota or billing limit is exhausted ({ResolveProviderPortalUrl(msg)}). Check your plan/billing balance, switch models or providers ('-m' / '--provider'), or rerun with '--offline'.";
+        }
+
+        if (msg.Contains("429", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("rate limit", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("rate_limit_exceeded", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("Too Many Requests", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("overloaded_error", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("HTTP 529", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Provider rate limit or temporary overload reached (automatic retries exhausted). Wait briefly (honor Retry-After), switch models with '-m <model>', or rerun with '--offline'.";
+        }
+
         if (msg.Contains("Incorrect API key", StringComparison.OrdinalIgnoreCase) ||
             msg.Contains("API key", StringComparison.OrdinalIgnoreCase) ||
-            msg.Contains("token", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("API_KEY_INVALID", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("invalid_api_key", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("authentication_error", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("permission_error", StringComparison.OrdinalIgnoreCase) ||
             msg.Contains("401", StringComparison.OrdinalIgnoreCase) ||
             msg.Contains("403", StringComparison.OrdinalIgnoreCase) ||
-            msg.Contains("API_KEY_INVALID", StringComparison.OrdinalIgnoreCase))
+            msg.Contains("COPILOT_GITHUB_TOKEN", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("GITHUB_TOKEN", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("invalid token", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("expired token", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("missing token", StringComparison.OrdinalIgnoreCase))
         {
             if (msg.Contains("Anthropic", StringComparison.OrdinalIgnoreCase) ||
                 msg.Contains("Claude", StringComparison.OrdinalIgnoreCase) ||
                 msg.Contains("ANTHROPIC_API_KEY", StringComparison.OrdinalIgnoreCase))
             {
-                return $"Set ANTHROPIC_API_KEY (from {ApiKeyManagementService.AnthropicApiKeysUrl}) via 'backlog keys set claude' or pass '--offline'.";
+                return $"Verify ANTHROPIC_API_KEY at {ApiKeyManagementService.AnthropicApiKeysUrl} via 'backlog keys verify claude', update via 'backlog keys set claude', or rerun with '--offline'.";
             }
 
             if (msg.Contains("Azure", StringComparison.OrdinalIgnoreCase) ||
                 msg.Contains("AZURE_OPENAI", StringComparison.OrdinalIgnoreCase))
             {
-                return $"Set {OpenAiGatewayClient.AzureApiKeyEnvVar} (+ {OpenAiGatewayClient.AzureEndpointEnvVar}) via 'backlog keys set azure', or rerun with '--offline'.";
+                return $"Verify {OpenAiGatewayClient.AzureApiKeyEnvVar} (+ {OpenAiGatewayClient.AzureEndpointEnvVar}) via 'backlog keys verify azure' / 'backlog keys set azure', or rerun with '--offline'.";
             }
 
             if (msg.Contains("GitHub", StringComparison.OrdinalIgnoreCase) ||
                 msg.Contains("Copilot", StringComparison.OrdinalIgnoreCase) ||
                 msg.Contains("COPILOT_GITHUB_TOKEN", StringComparison.OrdinalIgnoreCase))
             {
-                return $"Set COPILOT_GITHUB_TOKEN / GITHUB_TOKEN (from {ApiKeyManagementService.GitHubTokensUrl}) via 'backlog keys set copilot-sdk' or run 'copilot login'.";
+                return $"Verify COPILOT_GITHUB_TOKEN / GITHUB_TOKEN at {ApiKeyManagementService.GitHubTokensUrl} via 'backlog keys verify copilot-sdk' / 'backlog keys set copilot-sdk', or run 'copilot login'.";
             }
 
             if (msg.Contains("xAI", StringComparison.OrdinalIgnoreCase) ||
@@ -286,17 +315,10 @@ public static class TerminalUx
             if (msg.Contains("OpenAI", StringComparison.OrdinalIgnoreCase) ||
                 msg.Contains("gateway", StringComparison.OrdinalIgnoreCase))
             {
-                return $"Set {OpenAiGatewayClient.ApiKeyEnvVar} (+ optional {OpenAiGatewayClient.BaseUrlEnvVar}) via 'backlog keys set openai', pass '--api-key <key>', or rerun with '--offline'.";
+                return $"Verify {OpenAiGatewayClient.ApiKeyEnvVar} (+ optional {OpenAiGatewayClient.BaseUrlEnvVar}) via 'backlog keys verify openai' / 'backlog keys set openai', pass '--api-key <key>', or rerun with '--offline'.";
             }
 
-            return $"Set GEMINI_API_KEY (from {GeminiSecretProvider.GeminiApiKeysUrl}) via 'backlog keys set gemini', pass '--api-key <key>', or use '--offline' / '--provider copilot-sdk'.";
-        }
-
-        if (msg.Contains("429", StringComparison.OrdinalIgnoreCase) ||
-            msg.Contains("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase) ||
-            msg.Contains("rate limit", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Provider rate limit reached. Wait briefly, switch models with '-m <model>', or use '--offline'.";
+            return $"Verify GEMINI_API_KEY at {GeminiSecretProvider.GeminiApiKeysUrl} via 'backlog keys verify gemini' / 'backlog keys set gemini', pass '--api-key <key>', or use '--offline' / '--provider copilot-sdk'.";
         }
 
         if (msg.Contains("Copilot", StringComparison.OrdinalIgnoreCase) &&
@@ -332,6 +354,48 @@ public static class TerminalUx
         }
 
         return null;
+    }
+
+    private static string ResolveProviderPortalUrl(string msg)
+    {
+        if (msg.Contains("Anthropic", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("Claude", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("ANTHROPIC_API_KEY", StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiKeyManagementService.AnthropicApiKeysUrl;
+        }
+
+        if (msg.Contains("Azure", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("AZURE_OPENAI", StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiKeyManagementService.AzureAiPortalUrl;
+        }
+
+        if (msg.Contains("GitHub", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("Copilot", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("COPILOT_GITHUB_TOKEN", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("GITHUB_TOKEN", StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiKeyManagementService.GitHubTokensUrl;
+        }
+
+        if (msg.Contains("xAI", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("Grok", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("x.ai", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains(OpenAiGatewayClient.XaiApiKeyEnvVar, StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains(OpenAiGatewayClient.GrokApiKeyEnvVar, StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiKeyManagementService.XaiApiKeysUrl;
+        }
+
+        if (msg.Contains("OpenAI", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("gateway", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains(OpenAiGatewayClient.ApiKeyEnvVar, StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiKeyManagementService.OpenAiApiKeysUrl;
+        }
+
+        return GeminiSecretProvider.GeminiApiKeysUrl;
     }
 
     private static string TruncatePad(string text, int width)

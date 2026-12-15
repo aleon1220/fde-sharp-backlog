@@ -253,6 +253,14 @@ public sealed class AiProviderOrchestrator
                         UsedLiveProvider: false);
                 }
 
+                ValidateRuntimeKeyPreflight(
+                    AiProviderType.OpenAiGateway,
+                    gatewayConfig.ApiKey!,
+                    _environmentReader,
+                    explicitBaseUrl: request.GatewayBaseUrl,
+                    persistedBaseUrl: request.PersistedGatewayBaseUrl,
+                    sourceDetail: gatewayConfig.ApiKeySourceDetail);
+
                 var content = _openAiGatewayClient.GenerateContent(
                     new OpenAiGatewayGenerationRequest(
                         ModelId: modelId,
@@ -309,10 +317,13 @@ public sealed class AiProviderOrchestrator
                         UsedLiveProvider: false);
                 }
 
-                if (!xaiConfig.IsCustomBaseUrl)
-                {
-                    ValidateXaiRuntimeKeyPreflight(xaiConfig.ApiKey!, xaiConfig.ApiKeySourceDetail, xaiConfig.MaskedApiKey);
-                }
+                ValidateRuntimeKeyPreflight(
+                    AiProviderType.XaiGrok,
+                    xaiConfig.ApiKey!,
+                    _environmentReader,
+                    explicitBaseUrl: request.GatewayBaseUrl,
+                    persistedBaseUrl: request.PersistedGatewayBaseUrl,
+                    sourceDetail: xaiConfig.ApiKeySourceDetail);
 
                 var content = _openAiGatewayClient.GenerateContent(
                     new OpenAiGatewayGenerationRequest(
@@ -391,6 +402,14 @@ public sealed class AiProviderOrchestrator
 
                     if (azureGatewayConfig.IsConfiguredForLive)
                     {
+                        ValidateRuntimeKeyPreflight(
+                            AiProviderType.AzureOpenAi,
+                            azureGatewayConfig.ApiKey!,
+                            _environmentReader,
+                            explicitBaseUrl: request.GatewayBaseUrl,
+                            persistedBaseUrl: request.PersistedGatewayBaseUrl,
+                            sourceDetail: azureGatewayConfig.ApiKeySourceDetail);
+
                         var modelId = string.IsNullOrWhiteSpace(request.ModelName)
                             ? _environmentReader("AZURE_OPENAI_DEPLOYMENT")?.Trim() ?? "gpt-4o"
                             : request.ModelName.Trim();
@@ -479,6 +498,8 @@ public sealed class AiProviderOrchestrator
                         ResolvedApiKey: request.ApiKey,
                         UsedLiveProvider: false);
                 }
+
+                ValidateRuntimeKeyPreflight(AiProviderType.GoogleGemini, request.ApiKey ?? string.Empty, _environmentReader);
 
                 var modelId = string.IsNullOrWhiteSpace(request.ModelName)
                     ? RuntimeEnvironmentService.DefaultGeminiModel
@@ -741,48 +762,48 @@ public sealed class AiProviderOrchestrator
         return RuntimeEnvironmentService.DefaultXaiModel;
     }
 
-    private static void ValidateXaiRuntimeKeyPreflight(string apiKey, string sourceDetail, string maskedKey)
+    public static void ValidateRuntimeKeyPreflight(
+        AiProviderType provider,
+        string apiKey,
+        Func<string, string?>? environmentReader = null,
+        string? explicitBaseUrl = null,
+        string? persistedBaseUrl = null,
+        string? sourceDetail = null)
     {
-        if (apiKey.StartsWith("****", StringComparison.Ordinal) ||
-            apiKey.Contains("...", StringComparison.Ordinal) ||
-            apiKey.Contains('…') ||
-            apiKey.Contains('<') ||
-            apiKey.Contains('>'))
+        if (provider is AiProviderType.ManualPrompt or AiProviderType.GitHubCopilot)
         {
-            throw new ApiKeyValidationException(
-                $"Invalid xAI Grok API key [{maskedKey}] resolved from {sourceDetail}: placeholder or truncated value.",
-                $"Set a full xAI key starting with 'xai-' from {ApiKeyManagementService.XaiApiKeysUrl} via 'backlog keys set grok', or run with '--offline'.");
+            return;
         }
 
-        if (apiKey.StartsWith("sk-ant-", StringComparison.OrdinalIgnoreCase) ||
-            apiKey.StartsWith("sk-", StringComparison.OrdinalIgnoreCase))
+        var validation = ApiKeyManagementService.ValidateKeyFormat(
+            provider,
+            apiKey,
+            environmentReader,
+            explicitBaseUrl,
+            persistedBaseUrl);
+        if (validation.IsValid)
         {
-            throw new ApiKeyValidationException(
-                $"Mismatched provider key [{maskedKey}] in {sourceDetail}: looks like an OpenAI/Anthropic ('sk-') key, not an xAI Grok ('xai-') key.",
-                $"Set {OpenAiGatewayClient.XaiApiKeyEnvVar} starting with 'xai-' from {ApiKeyManagementService.XaiApiKeysUrl} via 'backlog keys set grok', or run with '--offline'.");
+            return;
         }
 
-        if (apiKey.StartsWith("AIza", StringComparison.Ordinal))
+        var metadata = ApiKeyManagementService.GetMetadata(provider);
+        var message = validation.ErrorMessage ?? $"Invalid {metadata.DisplayName} API key [{validation.MaskedKey}].";
+        if (validation.IsCrossProviderMismatch)
         {
-            throw new ApiKeyValidationException(
-                $"Mismatched provider key [{maskedKey}] in {sourceDetail}: looks like a Google Gemini ('AIza') key, not an xAI Grok ('xai-') key.",
-                $"Set {OpenAiGatewayClient.XaiApiKeyEnvVar} starting with 'xai-' from {ApiKeyManagementService.XaiApiKeysUrl} via 'backlog keys set grok', or run with '--offline'.");
+            message = $"{message} Expected: {metadata.ExpectedFormatHint}";
         }
 
-        if (apiKey.StartsWith("ghp_", StringComparison.Ordinal) ||
-            apiKey.StartsWith("github_pat_", StringComparison.Ordinal) ||
-            apiKey.StartsWith("gho_", StringComparison.Ordinal))
+        if (!string.IsNullOrWhiteSpace(sourceDetail) &&
+            !message.Contains(sourceDetail, StringComparison.OrdinalIgnoreCase))
         {
-            throw new ApiKeyValidationException(
-                $"Mismatched provider key [{maskedKey}] in {sourceDetail}: looks like a GitHub token, not an xAI Grok ('xai-') key.",
-                $"Set {OpenAiGatewayClient.XaiApiKeyEnvVar} starting with 'xai-' from {ApiKeyManagementService.XaiApiKeysUrl} via 'backlog keys set grok', or run with '--offline'.");
+            message = $"{message} (Source: {sourceDetail})";
         }
 
-        if (apiKey.Length < 12 || apiKey.Any(char.IsWhiteSpace) || !apiKey.StartsWith("xai-", StringComparison.Ordinal))
-        {
-            throw new ApiKeyValidationException(
-                $"Invalid xAI Grok API key [{maskedKey}] in {sourceDetail}: standard xAI API keys start with 'xai-' (case-sensitive).",
-                $"Obtain a key from {ApiKeyManagementService.XaiApiKeysUrl}, verify via 'backlog keys verify grok', update with 'backlog keys set grok', or rerun with '--offline'.");
-        }
+        var baseHint = string.IsNullOrWhiteSpace(validation.ActionableHint)
+            ? $"Obtain a valid key from {metadata.KeyPortalUrl}."
+            : validation.ActionableHint;
+        var fullHint = $"{baseHint} Update via 'backlog keys set {metadata.Code}' ({metadata.KeyPortalUrl}) or rerun with '--offline'.";
+
+        throw new ApiKeyValidationException(message, fullHint);
     }
 }
