@@ -106,13 +106,14 @@ public sealed class GeminiSecretProviderTests
         using var input = new StringReader(string.Empty);
         using var output = new StringWriter();
 
-        var ex = Assert.Throws<InvalidOperationException>(() =>
+        var ex = Assert.Throws<MissingCredentialsException>(() =>
             sut.ResolveOrPrompt(
                 cliApiKey: null,
                 input: input,
                 output: output,
                 nonInteractive: true));
 
+        Assert.IsAssignableFrom<InvalidOperationException>(ex);
         Assert.Contains("https://aistudio.google.com/api-keys", ex.Message);
         Assert.Contains("GEMINI_API_KEY", ex.Message);
     }

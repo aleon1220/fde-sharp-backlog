@@ -202,7 +202,7 @@ public sealed class CliSubcommandTests : IDisposable
             outMissingGoal,
             errMissingGoal);
 
-        Assert.Equal(1, missingGoalExit);
+        Assert.Equal(CliExitCodes.ValidationFailure, missingGoalExit);
         Assert.Contains("error: Missing goal or title for 'draft'", errMissingGoal.ToString());
     }
 
@@ -414,7 +414,7 @@ public sealed class CliSubcommandTests : IDisposable
     {
         var (exitCode, _, errText) = RunCli(["-w", _tempRoot, "config", "--provider", "gemini", "--model", "text-embedding-004"]);
 
-        Assert.Equal(1, exitCode);
+        Assert.Equal(CliExitCodes.ValidationFailure, exitCode);
         Assert.Contains("error:", errText);
         Assert.Contains("unsupported modality", errText);
         Assert.Contains(ModelCatalogService.GeminiModelsDocsUrl, errText);
@@ -527,13 +527,13 @@ public sealed class CliSubcommandTests : IDisposable
     public void Execute_WithInvalidLogLevelOrQuietSuppression_BehavesDeterministically()
     {
         var (invalidExit, _, invalidErr) = RunCli(["-w", _tempRoot, "status", "--log-level", "super-noisy"], envReader: _ => null);
-        Assert.Equal(1, invalidExit);
+        Assert.Equal(CliExitCodes.ValidationFailure, invalidExit);
         Assert.Contains("error: Invalid log level 'super-noisy'", invalidErr);
         Assert.Contains("hint :", invalidErr);
         Assert.Contains("SBA_LOG_LEVEL", invalidErr);
 
         var (quietExit, _, quietErr) = RunCli(["-w", _tempRoot, "draft", "--quiet"], envReader: _ => null);
-        Assert.Equal(1, quietExit);
+        Assert.Equal(CliExitCodes.ValidationFailure, quietExit);
         Assert.Contains("error: Missing goal or title for 'draft'", quietErr);
         Assert.DoesNotContain(" ERR]", quietErr);
     }
@@ -1260,7 +1260,7 @@ public sealed class CliSubcommandTests : IDisposable
             envReader: key => key == OpenAiGatewayClient.ApiKeyEnvVar ? mismatchedKey : null,
             openAi: openAiClient);
 
-        Assert.Equal(1, badExit);
+        Assert.Equal(CliExitCodes.ValidationFailure, badExit);
         Assert.Equal(0, httpCalls);
         Assert.Contains("****9999", badErr);
         Assert.Contains("Mismatched provider key", badErr);

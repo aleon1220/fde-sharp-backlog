@@ -68,13 +68,20 @@ public sealed record AnthropicModelDescriptor(
 
 public sealed class ApiKeyValidationException : InvalidOperationException
 {
-    public ApiKeyValidationException(string message, string? actionableHint = null, Exception? innerException = null)
+    public ApiKeyValidationException(
+        string message,
+        string? actionableHint = null,
+        Exception? innerException = null,
+        int exitCode = CliExitCodes.ValidationFailure)
         : base(message, innerException)
     {
         ActionableHint = actionableHint;
+        ExitCode = exitCode;
     }
 
     public string? ActionableHint { get; }
+
+    public int ExitCode { get; }
 }
 
 /// <summary>
@@ -1168,7 +1175,8 @@ public sealed partial class ApiKeyManagementService
 
             throw new ApiKeyValidationException(
                 $"Anthropic API returned HTTP {snapshot.StatusCodeValue} ({snapshot.ReasonPhrase}){codeTag}: {safeDetail}{retryAfterNote}",
-                hint);
+                hint,
+                exitCode: CliExitCodes.RuntimeFailure);
         }
 
         var models = new List<AnthropicModelDescriptor>();
@@ -1228,7 +1236,8 @@ public sealed partial class ApiKeyManagementService
                 var safeDetail = RedactSecretText(token, TryExtractApiErrorMessage(responseBody) ?? responseBody);
                 throw new ApiKeyValidationException(
                     $"GitHub API returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {safeDetail}",
-                    $"Verify your GitHub token at {GitHubTokensUrl}.");
+                    $"Verify your GitHub token at {GitHubTokensUrl}.",
+                    exitCode: CliExitCodes.RuntimeFailure);
             }
 
             if (!string.IsNullOrWhiteSpace(responseBody))

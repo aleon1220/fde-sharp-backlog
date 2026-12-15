@@ -137,9 +137,11 @@ public sealed class GeminiSecretProvider
 
         if (nonInteractive)
         {
-            throw new InvalidOperationException(
+            throw new MissingCredentialsException(
                 $"Gemini API key is required before proceeding. Set the {PrimaryEnvVar} environment variable in your OS, " +
-                $"pass --api-key <key>, or run interactively to enter a key obtained from {GeminiApiKeysUrl}.");
+                $"pass --api-key <key>, or run interactively to enter a key obtained from {GeminiApiKeysUrl}.",
+                providerCode: "gemini",
+                actionableHint: $"Set {PrimaryEnvVar}, pass '--api-key <key>', run 'backlog keys set gemini', or pass '--offline' for deterministic drafting.");
         }
 
         while (true)

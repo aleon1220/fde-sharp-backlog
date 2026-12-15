@@ -33,6 +33,33 @@ public sealed class CliMenuRunner
         Exit
     }
 
+    internal static readonly string[] CanonicalSlashCommands =
+    [
+        "/wizard",
+        "/generate",
+        "/process",
+        "/draft",
+        "/preview",
+        "/copy",
+        "/verbosity",
+        "/log-level",
+        "/log-format",
+        "/verbose",
+        "/settings",
+        "/providers",
+        "/provider",
+        "/keys",
+        "/status",
+        "/config",
+        "/models",
+        "/theme",
+        "/json",
+        "/live",
+        "/help",
+        "/clear",
+        "/exit"
+    ];
+
     private readonly AiUserStoryWorkItemFlow _workflow;
     private readonly WorkspacePathService _workspaceService;
     private readonly RuntimeEnvironmentService _runtimeEnvService;

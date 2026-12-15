@@ -8,6 +8,19 @@ namespace SmartBacklogAssistant;
 
 public static class Program
 {
+    internal static readonly string[] CanonicalSubcommands =
+    [
+        "process",
+        "draft",
+        "preview",
+        "status",
+        "keys",
+        "config",
+        "models",
+        "menu",
+        "version"
+    ];
+
     private static readonly HashSet<string> ValueFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "--workspace", "-w",
@@ -44,6 +57,36 @@ public static class Program
         "--latest-pointer",
         "--canonical-pointer",
         "--latest-md"
+    };
+
+    private static readonly HashSet<string> KnownSwitchFlags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "--non-interactive",
+        "--menu",
+        "--combined",
+        "--offline",
+        "--gemini-live",
+        "--list-models",
+        "--dry-run",
+        "--preview",
+        "--doctor",
+        "--status",
+        "--verify",
+        "--version", "-v",
+        "--verbose", "-V",
+        "--quiet", "-q",
+        "--alternatives", "--alts",
+        "--minimal", "--minimalistic", "--detailed",
+        "--strict-egress",
+        "--allow-sensitive",
+        "--no-json", "--no-json-out", "--no-json-file-out",
+        "--no-latest-pointer", "--no-canonical-pointer",
+        "--search", "--web",
+        "--select", "-s",
+        "--show", "--show-json", "--print",
+        "--reset",
+        "--stdin",
+        "-h", "--help", "-?"
     };
 
     public static int Main(string[] args)
@@ -386,7 +429,7 @@ public static class Program
                     colorWriter);
             }
 
-            return 0;
+            return CliExitCodes.Success;
         }
         catch (OperationCanceledException oce) when (cancellationToken.IsCancellationRequested || oce.InnerException is not TimeoutException)
         {
@@ -399,7 +442,7 @@ public static class Program
             var theme = ConsoleColorWriter.ResolveTheme(GetArgValue(args, "--theme"));
             var errorWriter = new ConsoleColorWriter(error, theme: theme);
             errorWriter.WriteWarning("Operation cancelled by user (exit 130).");
-            return 130;
+            return CliExitCodes.Interrupted;
         }
         catch (Exception ex)
         {
@@ -411,7 +454,7 @@ public static class Program
             var theme = ConsoleColorWriter.ResolveTheme(GetArgValue(args, "--theme"));
             var errorWriter = new ConsoleColorWriter(error, theme: theme);
             TerminalUx.WriteActionableError(errorWriter, ex, secretRedactor);
-            return 1;
+            return CliExitCodes.ResolveExitCode(ex);
         }
         finally
         {
@@ -421,6 +464,7 @@ public static class Program
 
     public static WorkflowOptions ParseArgs(string[] args)
     {
+        ValidateCliFlags(args);
         var (subcommand, subcommandArg) = ParseSubcommand(args);
 
         var inputPath = GetArgValue(args, "--input", "-i") ?? "samples/raw-notes.txt";
@@ -1428,9 +1472,10 @@ public static class Program
             }
             else if (options.NonInteractive)
             {
-                throw new ApiKeyValidationException(
+                throw new MissingCredentialsException(
                     $"Missing API key for '{metadata.Code}' in --non-interactive mode.",
-                    $"Pass '--api-key <key>' or '--stdin' (obtain key from {metadata.KeyPortalUrl}).");
+                    providerCode: metadata.Code,
+                    actionableHint: $"Pass '--api-key <key>' or '--stdin' (obtain key from {metadata.KeyPortalUrl}).");
             }
             else
             {
@@ -1483,7 +1528,12 @@ public static class Program
 
         if (!result.Succeeded)
         {
-            throw new ApiKeyValidationException(result.Message, result.ScopeGuidanceNote);
+            throw new ApiKeyValidationException(
+                result.Message,
+                result.ScopeGuidanceNote,
+                exitCode: result.LiveVerification is { Succeeded: false }
+                    ? CliExitCodes.RuntimeFailure
+                    : CliExitCodes.ValidationFailure);
         }
 
         if (result.LiveVerification is { Succeeded: true } live)
@@ -1565,7 +1615,8 @@ public static class Program
 
         // Validate all configured providers
         var configuredCount = 0;
-        var failureCount = 0;
+        var formatFailureCount = 0;
+        var liveFailureCount = 0;
         color.WriteHeader(runLive
             ? "=== Validating & Live-Verifying Configured AI Provider Keys ==="
             : "=== Validating Configured AI Provider Key Formats ===");
@@ -1592,7 +1643,7 @@ public static class Program
 
             if (!formatResult.IsValid)
             {
-                failureCount++;
+                formatFailureCount++;
                 color.WriteError($"  [!] {status.Metadata.Code,-12} {formatResult.ErrorMessage}");
                 if (!string.IsNullOrWhiteSpace(formatResult.ActionableHint))
                 {
@@ -1625,7 +1676,7 @@ public static class Program
             }
             else
             {
-                failureCount++;
+                liveFailureCount++;
                 color.WriteError($"  [!] {status.Metadata.Code,-12} {liveResult.ErrorMessage}");
                 if (!string.IsNullOrWhiteSpace(liveResult.ActionableHint))
                 {
@@ -1636,16 +1687,25 @@ public static class Program
 
         if (configuredCount == 0)
         {
-            throw new ApiKeyValidationException(
-                "No AI provider API keys are currently configured.",
-                "Run 'backlog keys set <provider>' or open Workspace & Settings -> [1] AI Providers Management.");
+            const string noKeysMessage = "No AI provider API keys are currently configured.";
+            const string noKeysHint = "Run 'backlog keys set <provider>' or open Workspace & Settings -> [1] AI Providers Management.";
+            if (options.NonInteractive)
+            {
+                throw new MissingCredentialsException(noKeysMessage, actionableHint: noKeysHint);
+            }
+
+            throw new ApiKeyValidationException(noKeysMessage, noKeysHint);
         }
 
-        if (failureCount > 0)
+        var totalFailures = formatFailureCount + liveFailureCount;
+        if (totalFailures > 0)
         {
             throw new ApiKeyValidationException(
-                $"{failureCount} configured API key(s) failed validation.",
-                "Update invalid keys via 'backlog keys set <provider>' or clear them with 'backlog keys clear <provider>'.");
+                $"{totalFailures} configured API key(s) failed validation.",
+                "Update invalid keys via 'backlog keys set <provider>' or clear them with 'backlog keys clear <provider>'.",
+                exitCode: liveFailureCount > 0 && formatFailureCount == 0
+                    ? CliExitCodes.RuntimeFailure
+                    : CliExitCodes.ValidationFailure);
         }
 
         return 0;
@@ -1673,9 +1733,14 @@ public static class Program
             var status = apiKeyService.GetProviderStatus(provider, options.OpenAiBaseUrl, persistedProviderUrl);
             if (!status.IsConfigured)
             {
-                throw new ApiKeyValidationException(
-                    $"No API key is currently configured for '{metadata.Code}' ({metadata.PrimaryEnvVar}).",
-                    $"Run 'backlog keys set {metadata.Code}' or pass '--api-key <key>' to validate a candidate key.");
+                var missingMessage = $"No API key is currently configured for '{metadata.Code}' ({metadata.PrimaryEnvVar}).";
+                var missingHint = $"Run 'backlog keys set {metadata.Code}' or pass '--api-key <key>' to validate a candidate key.";
+                if (options.NonInteractive)
+                {
+                    throw new MissingCredentialsException(missingMessage, providerCode: metadata.Code, actionableHint: missingHint);
+                }
+
+                throw new ApiKeyValidationException(missingMessage, missingHint);
             }
 
             keyToCheck = apiKeyService.EnvironmentStore.Read(status.ActiveEnvVar!);
@@ -1718,7 +1783,8 @@ public static class Program
         {
             throw new ApiKeyValidationException(
                 liveResult.ErrorMessage ?? liveResult.Summary,
-                liveResult.ActionableHint);
+                liveResult.ActionableHint,
+                exitCode: CliExitCodes.RuntimeFailure);
         }
 
         TerminalUx.WriteStepDone(color, "Verified", liveResult.Summary, sw.Elapsed);
@@ -2232,7 +2298,7 @@ public static class Program
                 output.WriteLine("  backlog keys clear openai --scope all");
                 return;
 
-            case "doctor":
+            case "doctor" or "status":
                 color.WriteHeader("Workspace & AI Diagnostics");
                 color.WriteMuted("USAGE: backlog status [OPTIONS]");
                 output.WriteLine();
@@ -2328,6 +2394,13 @@ public static class Program
         output.WriteLine("  --non-interactive            Disable stdin prompts");
         output.WriteLine("  --theme <agy|uv|kubectl>     CLI color palette");
         output.WriteLine("  -h, --help                   Show help (run '<command> --help' for command options)");
+        output.WriteLine();
+        output.WriteLine("EXIT CODES:");
+        output.WriteLine("  0    Success");
+        output.WriteLine("  1    Runtime, I/O, egress guard, or upstream AI provider failure");
+        output.WriteLine("  2    Invalid CLI arguments, unknown flags, or configuration/key validation failure");
+        output.WriteLine("  3    Missing required API key or token under --non-interactive mode");
+        output.WriteLine("  130  Interrupted by user (Ctrl+C / cooperative cancellation)");
         output.WriteLine();
         output.WriteLine("EXAMPLES:");
         output.WriteLine("  backlog                                              # Launch Gemini/Agy interactive REPL");
@@ -2860,5 +2933,76 @@ public static class Program
         }
 
         return null;
+    }
+
+    private static void ValidateCliFlags(string[] args)
+    {
+        for (var i = 0; i < args.Length; i++)
+        {
+            var token = args[i];
+            if (string.IsNullOrWhiteSpace(token) || token == "-")
+            {
+                continue;
+            }
+
+            if (token == "--")
+            {
+                break;
+            }
+
+            if (!token.StartsWith('-'))
+            {
+                continue;
+            }
+
+            var equalsIndex = token.IndexOf('=');
+            if (equalsIndex > 0)
+            {
+                var flagName = token[..equalsIndex];
+                var inlineValue = token[(equalsIndex + 1)..];
+                if (!ValueFlags.Contains(flagName) && !OptionalBoolValueFlags.Contains(flagName))
+                {
+                    throw new ArgumentException($"Unknown CLI flag '{flagName}'. Run 'backlog --help' to inspect supported options.");
+                }
+
+                if (string.IsNullOrWhiteSpace(inlineValue))
+                {
+                    throw new ArgumentException($"Missing value for '{flagName}'.");
+                }
+
+                if (OptionalBoolValueFlags.Contains(flagName) && !IsBooleanToken(inlineValue))
+                {
+                    throw new ArgumentException($"Invalid boolean value '{inlineValue}' for '{flagName}'. Use 'on' or 'off'.");
+                }
+
+                continue;
+            }
+
+            if (ValueFlags.Contains(token))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    throw new ArgumentException($"Missing value for '{token}'.");
+                }
+
+                i++;
+                continue;
+            }
+
+            if (OptionalBoolValueFlags.Contains(token))
+            {
+                if (i + 1 < args.Length && IsBooleanToken(args[i + 1]))
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            if (!KnownSwitchFlags.Contains(token))
+            {
+                throw new ArgumentException($"Unknown CLI flag '{token}'. Run 'backlog --help' to inspect supported options.");
+            }
+        }
     }
 }
