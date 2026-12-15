@@ -1,4 +1,18 @@
 apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: smart-backlog-config
+  labels:
+    app: smart-backlog-assistant
+    use-case: ai-user-story-work-item
+data:
+  SBA_WORKSPACE_ROOT: "/workspace"
+  SBA_LOG_FORMAT: "json"
+  SBA_LOG_LEVEL: "info"
+  SBA_PROVIDER_TIMEOUT_SECONDS: "120"
+  NO_COLOR: "1"
+---
+apiVersion: v1
 kind: Pod
 metadata:
   name: smart-backlog-assistant
@@ -7,22 +21,74 @@ metadata:
     use-case: ai-user-story-work-item
 spec:
   restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1654
+    runAsGroup: 1654
+    fsGroup: 1654
+    seccompProfile:
+      type: RuntimeDefault
   containers:
     - name: assistant
       image: localhost/smart-backlog-assistant:v1
+      imagePullPolicy: IfNotPresent
       args:
-        - "--input"
-        - "samples/raw-notes.txt"
-        - "--prompt"
-        - "prompts/ai-user-story-work-item-prompt.md"
-        - "--provider"
-        - "manual"
+        - "process"
+        - "all"
         - "--type"
-        - "Type01"
-        - "--output-dir"
-        - "/app/output"
+        - "01"
+        - "--offline"
         - "--non-interactive"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+        runAsGroup: 1654
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+        seccompProfile:
+          type: RuntimeDefault
+      resources:
+        requests:
+          cpu: "100m"
+          memory: "128Mi"
+        limits:
+          cpu: "500m"
+          memory: "512Mi"
       env:
+        - name: SBA_WORKSPACE_ROOT
+          valueFrom:
+            configMapKeyRef:
+              name: smart-backlog-config
+              key: SBA_WORKSPACE_ROOT
+              optional: true
+        - name: SBA_LOG_FORMAT
+          valueFrom:
+            configMapKeyRef:
+              name: smart-backlog-config
+              key: SBA_LOG_FORMAT
+              optional: true
+        - name: SBA_LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: smart-backlog-config
+              key: SBA_LOG_LEVEL
+              optional: true
+        - name: SBA_PROVIDER_TIMEOUT_SECONDS
+          valueFrom:
+            configMapKeyRef:
+              name: smart-backlog-config
+              key: SBA_PROVIDER_TIMEOUT_SECONDS
+              optional: true
+        - name: NO_COLOR
+          valueFrom:
+            configMapKeyRef:
+              name: smart-backlog-config
+              key: NO_COLOR
+              optional: true
         - name: GEMINI_API_KEY
           valueFrom:
             secretKeyRef:
@@ -59,3 +125,18 @@ spec:
               name: smart-backlog-secrets
               key: COPILOT_GITHUB_TOKEN
               optional: true
+      volumeMounts:
+        - name: workspace-in
+          mountPath: /workspace/smart-backlog-assistant/in
+        - name: workspace-out
+          mountPath: /workspace/smart-backlog-assistant/out
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    # Swap emptyDir for persistentVolumeClaim or hostPath to persist workspace I/O outside the Pod lifecycle.
+    - name: workspace-in
+      emptyDir: {}
+    - name: workspace-out
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
