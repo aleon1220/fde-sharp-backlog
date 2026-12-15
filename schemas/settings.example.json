@@ -13,5 +13,6 @@
   "openAiBaseUrl": null,
   "openAiWireApi": null,
   "xaiBaseUrl": null,
-  "canonicalLatestPointer": false
+  "canonicalLatestPointer": false,
+  "providerTimeoutSeconds": null
 }

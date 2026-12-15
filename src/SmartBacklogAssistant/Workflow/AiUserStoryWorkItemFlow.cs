@@ -47,7 +47,12 @@ public sealed record WorkflowOptions(
     bool StrictEgress = false,
     bool AllowSensitive = false,
     bool? CanonicalLatestPointer = null,
-    bool VerifyStatus = false);
+    bool VerifyStatus = false,
+    int? TimeoutSeconds = null,
+    int? PersistedTimeoutSeconds = null,
+    string? FallbackProviderInput = null,
+    int? CircuitBreakerThresholdOverride = null,
+    TimeSpan? TimeoutOverride = null);
 
 public sealed class AiUserStoryWorkItemFlow
 {
@@ -135,6 +140,8 @@ public sealed class AiUserStoryWorkItemFlow
 
     public ProcessedOutcome? LastOutcome { get; private set; }
 
+    public BatchCircuitBreakerSummary? LastBatchCircuitBreakerSummary { get; private set; }
+
     public IReadOnlyList<JiraBacklogTicket> LastGeneratedTickets { get; private set; } = [];
 
     public IReadOnlyList<string> LastMarkdownDocuments { get; private set; } = [];
@@ -145,42 +152,66 @@ public sealed class AiUserStoryWorkItemFlow
 
     public AiProviderOrchestrator ProviderOrchestrator => _providerOrchestrator;
 
-    public IReadOnlyList<GeminiModel> ListGeminiModels(string apiKey) =>
-        _geminiApiClient.ListGenerateContentModels(apiKey);
+    public TimeSpan ResolveEffectiveTimeout(WorkflowOptions? options = null) =>
+        AiHttpClientFactory.ResolveEffectiveTimeout(
+            options?.TimeoutSeconds,
+            options?.PersistedTimeoutSeconds,
+            _providerOrchestrator.EnvironmentReader,
+            explicitOverride: options?.TimeoutOverride);
 
-    public GeminiModelCatalogResult ListGeminiModelCatalog(string apiKey) =>
-        _geminiApiClient.ListModelCatalog(apiKey);
+    public IReadOnlyList<GeminiModel> ListGeminiModels(
+        string apiKey,
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null) =>
+        _geminiApiClient.ListGenerateContentModels(apiKey, cancellationToken, requestTimeout);
 
-    public IReadOnlyList<CopilotModelDescriptor> ListCopilotModels(string? gitHubToken = null) =>
-        _providerOrchestrator.CopilotGateway.ListModelsAsync(gitHubToken).GetAwaiter().GetResult();
+    public GeminiModelCatalogResult ListGeminiModelCatalog(
+        string apiKey,
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null) =>
+        _geminiApiClient.ListModelCatalog(apiKey, cancellationToken, requestTimeout);
+
+    public IReadOnlyList<CopilotModelDescriptor> ListCopilotModels(
+        string? gitHubToken = null,
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null) =>
+        _providerOrchestrator.CopilotGateway.ListModelsAsync(gitHubToken, cancellationToken, requestTimeout).GetAwaiter().GetResult();
 
     public OpenAiModelCatalogResult ListOpenAiModelCatalog(
         string? apiKey = null,
         string? explicitBaseUrl = null,
-        string? persistedBaseUrl = null)
+        string? persistedBaseUrl = null,
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null)
     {
         var config = _providerOrchestrator.ResolveOpenAiGatewayConfig(
             explicitApiKey: apiKey,
             explicitBaseUrl: explicitBaseUrl,
             persistedBaseUrl: persistedBaseUrl);
-        return _providerOrchestrator.OpenAiGateway.ListModelCatalog(config);
+        return _providerOrchestrator.OpenAiGateway.ListModelCatalog(config, cancellationToken, requestTimeout);
     }
 
     public OpenAiModelCatalogResult ListXaiModelCatalog(
         string? apiKey = null,
         string? explicitBaseUrl = null,
-        string? persistedXaiBaseUrl = null)
+        string? persistedXaiBaseUrl = null,
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null)
     {
         var config = _providerOrchestrator.ResolveXaiGrokConfig(
             explicitApiKey: apiKey,
             explicitBaseUrl: explicitBaseUrl,
             persistedXaiBaseUrl: persistedXaiBaseUrl);
-        return _providerOrchestrator.OpenAiGateway.ListModelCatalog(config);
+        return _providerOrchestrator.OpenAiGateway.ListModelCatalog(config, cancellationToken, requestTimeout);
     }
 
-    public JiraBacklogTicket Execute(WorkflowOptions options, TextReader input, TextWriter output)
+    public JiraBacklogTicket Execute(
+        WorkflowOptions options,
+        TextReader input,
+        TextWriter output,
+        CancellationToken cancellationToken = default)
     {
-        var tickets = ExecuteCore(options, input, output, out _);
+        var tickets = ExecuteCore(options, input, output, out _, cancellationToken: cancellationToken);
         return tickets[0];
     }
 
@@ -188,7 +219,8 @@ public sealed class AiUserStoryWorkItemFlow
         WorkflowOptions options,
         TextReader input,
         TextWriter output,
-        out ProcessedOutcome outcome)
+        out ProcessedOutcome outcome,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
         return ExecuteCore(
@@ -196,7 +228,8 @@ public sealed class AiUserStoryWorkItemFlow
             input,
             output,
             out outcome,
-            simplifiedInteractivePreview: true);
+            simplifiedInteractivePreview: true,
+            cancellationToken: cancellationToken);
     }
 
     public IReadOnlyList<JiraBacklogTicket> ReformatOutcome(
@@ -282,11 +315,26 @@ public sealed class AiUserStoryWorkItemFlow
         TextReader input,
         TextWriter output,
         out ProcessedOutcome outcome,
-        bool simplifiedInteractivePreview = false)
+        bool simplifiedInteractivePreview = false,
+        CancellationToken cancellationToken = default,
+        bool resetBatchSummary = true)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (resetBatchSummary)
+        {
+            LastBatchCircuitBreakerSummary = null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.FallbackProviderInput))
+        {
+            _ = BatchCircuitBreaker.ParseFallbackTarget(options.FallbackProviderInput);
+        }
+
+        var effectiveTimeout = ResolveEffectiveTimeout(options);
 
         if (string.IsNullOrWhiteSpace(options.GoalTitle) && Directory.Exists(options.InputFilePath))
         {
@@ -310,7 +358,7 @@ public sealed class AiUserStoryWorkItemFlow
             else
             {
                 TerminalUx.WriteStepDone(batchColor, "Resolved", $"{directoryFiles.Count} queued input files", resolveSw.Elapsed);
-                var batchTicket = ExecuteDirectoryBatch(directoryFiles, options, input, output);
+                var batchTicket = ExecuteDirectoryBatch(directoryFiles, options, input, output, cancellationToken);
                 outcome = LastOutcome!;
                 return LastGeneratedTickets.Count > 0 ? LastGeneratedTickets : [batchTicket];
             }
@@ -588,9 +636,10 @@ public sealed class AiUserStoryWorkItemFlow
 
             var availableModels = TerminalUx.RunWithSpinner(
                 "Discovering compatible Gemini models...",
-                () => _geminiApiClient.ListGenerateContentModels(apiKey!),
+                () => _geminiApiClient.ListGenerateContentModels(apiKey!, cancellationToken, effectiveTimeout),
                 colorWriter,
-                allowSpinner: allowLiveSpinner);
+                allowSpinner: allowLiveSpinner,
+                cancellationToken: cancellationToken);
             modelName = SelectGeminiModel(availableModels, modelName, input, output, options.NonInteractive);
             LastSelectedModel = modelName;
         }
@@ -612,9 +661,10 @@ public sealed class AiUserStoryWorkItemFlow
                 var searchSw = System.Diagnostics.Stopwatch.StartNew();
                 var grounding = TerminalUx.RunWithSpinner(
                     $"Searching web context via Google Search ({modelName})...",
-                    () => _geminiApiClient.GatherWebGrounding(apiKey!, modelName!, searchTopic),
+                    () => _geminiApiClient.GatherWebGrounding(apiKey!, modelName!, searchTopic, cancellationToken, effectiveTimeout),
                     colorWriter,
-                    allowSpinner: allowLiveSpinner);
+                    allowSpinner: allowLiveSpinner,
+                    cancellationToken: cancellationToken);
                 searchSw.Stop();
 
                 if (grounding.Succeeded && !string.IsNullOrWhiteSpace(grounding.Summary))
@@ -642,6 +692,8 @@ public sealed class AiUserStoryWorkItemFlow
                 colorWriter.WriteMuted($"  [i] Google Search grounding (--search) runs with Google Gemini Live mode; continuing with {provider}.");
             }
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         GoalExpansionResult? capturedExpansion = null;
         var isBareGoalDraft = GoalExpansionSynthesizer.IsBareGoalWithoutDiscoveryNotes(options.GoalTitle, rawData);
@@ -682,16 +734,18 @@ public sealed class AiUserStoryWorkItemFlow
                 GatewayBaseUrl: options.OpenAiBaseUrl,
                 GatewayWireApi: options.OpenAiWireApi,
                 PersistedGatewayBaseUrl: provider == AiProviderType.XaiGrok ? options.PersistedXaiBaseUrl : options.PersistedOpenAiBaseUrl,
-                PersistedGatewayWireApi: options.PersistedOpenAiWireApi);
+                PersistedGatewayWireApi: options.PersistedOpenAiWireApi,
+                Timeout: effectiveTimeout);
 
             var expandSw = System.Diagnostics.Stopwatch.StartNew();
             var expansionGen = provider is AiProviderType.GoogleGemini or AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway or AiProviderType.XaiGrok
                 ? TerminalUx.RunWithSpinner(
                     $"Synthesizing goal brief & 3 title alternatives ({expandModelLabel})...",
-                    () => _providerOrchestrator.GenerateGoalExpansion(expandRequest),
+                    () => _providerOrchestrator.GenerateGoalExpansion(expandRequest, cancellationToken),
                     colorWriter,
-                    allowSpinner: allowLiveSpinner)
-                : _providerOrchestrator.GenerateGoalExpansion(expandRequest);
+                    allowSpinner: allowLiveSpinner,
+                    cancellationToken: cancellationToken)
+                : _providerOrchestrator.GenerateGoalExpansion(expandRequest, cancellationToken);
             expandSw.Stop();
 
             if (expansionGen.UsedLiveProvider && !string.IsNullOrWhiteSpace(expansionGen.GeneratedContent))
@@ -782,16 +836,20 @@ public sealed class AiUserStoryWorkItemFlow
             var aiSw = System.Diagnostics.Stopwatch.StartNew();
             var generationResult = TerminalUx.RunWithSpinner(
                 $"Generating {promptType} draft via Google Gemini ({modelName})...",
-                () => _providerOrchestrator.GenerateDraft(new MultiProviderGenerationRequest(
-                    Provider: provider,
-                    RenderedPrompt: renderedPrompt,
-                    BacklogType: promptType,
-                    ApiKey: apiKey,
-                    ModelName: modelName,
-                    LiveEnabled: true,
-                    WorkingDirectory: options.WorkspaceRoot)),
+                () => _providerOrchestrator.GenerateDraft(
+                    new MultiProviderGenerationRequest(
+                        Provider: provider,
+                        RenderedPrompt: renderedPrompt,
+                        BacklogType: promptType,
+                        ApiKey: apiKey,
+                        ModelName: modelName,
+                        LiveEnabled: true,
+                        WorkingDirectory: options.WorkspaceRoot,
+                        Timeout: effectiveTimeout),
+                    cancellationToken),
                 colorWriter,
-                allowSpinner: allowLiveSpinner);
+                allowSpinner: allowLiveSpinner,
+                cancellationToken: cancellationToken);
             aiSw.Stop();
             generatedContent = generationResult.GeneratedContent;
             modelName = generationResult.ResolvedModel ?? modelName;
@@ -816,16 +874,20 @@ public sealed class AiUserStoryWorkItemFlow
                 var aiSw = System.Diagnostics.Stopwatch.StartNew();
                 var generationResult = TerminalUx.RunWithSpinner(
                     $"Generating {promptType} draft via GitHub Copilot SDK ({effectiveModel})...",
-                    () => _providerOrchestrator.GenerateDraft(new MultiProviderGenerationRequest(
-                        Provider: AiProviderType.GitHubCopilot,
-                        RenderedPrompt: renderedPrompt,
-                        BacklogType: promptType,
-                        ApiKey: apiKey,
-                        ModelName: effectiveModel,
-                        LiveEnabled: true,
-                        WorkingDirectory: options.WorkspaceRoot)),
+                    () => _providerOrchestrator.GenerateDraft(
+                        new MultiProviderGenerationRequest(
+                            Provider: AiProviderType.GitHubCopilot,
+                            RenderedPrompt: renderedPrompt,
+                            BacklogType: promptType,
+                            ApiKey: apiKey,
+                            ModelName: effectiveModel,
+                            LiveEnabled: true,
+                            WorkingDirectory: options.WorkspaceRoot,
+                            Timeout: effectiveTimeout),
+                        cancellationToken),
                     colorWriter,
-                    allowSpinner: allowLiveSpinner);
+                    allowSpinner: allowLiveSpinner,
+                    cancellationToken: cancellationToken);
                 aiSw.Stop();
                 generatedContent = generationResult.GeneratedContent;
                 modelName = generationResult.ResolvedModel ?? effectiveModel;
@@ -858,20 +920,24 @@ public sealed class AiUserStoryWorkItemFlow
                     var aiSw = System.Diagnostics.Stopwatch.StartNew();
                     var generationResult = TerminalUx.RunWithSpinner(
                         $"Generating {promptType} draft via OpenAI Gateway ({gatewayDisplayModel})...",
-                        () => _providerOrchestrator.GenerateDraft(new MultiProviderGenerationRequest(
-                            Provider: AiProviderType.OpenAiGateway,
-                            RenderedPrompt: renderedPrompt,
-                            BacklogType: promptType,
-                            ApiKey: explicitOrInteractiveOpenAiKey,
-                            ModelName: modelName,
-                            LiveEnabled: true,
-                            WorkingDirectory: options.WorkspaceRoot,
-                            GatewayBaseUrl: options.OpenAiBaseUrl,
-                            GatewayWireApi: options.OpenAiWireApi,
-                            PersistedGatewayBaseUrl: options.PersistedOpenAiBaseUrl,
-                            PersistedGatewayWireApi: options.PersistedOpenAiWireApi)),
+                        () => _providerOrchestrator.GenerateDraft(
+                            new MultiProviderGenerationRequest(
+                                Provider: AiProviderType.OpenAiGateway,
+                                RenderedPrompt: renderedPrompt,
+                                BacklogType: promptType,
+                                ApiKey: explicitOrInteractiveOpenAiKey,
+                                ModelName: modelName,
+                                LiveEnabled: true,
+                                WorkingDirectory: options.WorkspaceRoot,
+                                GatewayBaseUrl: options.OpenAiBaseUrl,
+                                GatewayWireApi: options.OpenAiWireApi,
+                                PersistedGatewayBaseUrl: options.PersistedOpenAiBaseUrl,
+                                PersistedGatewayWireApi: options.PersistedOpenAiWireApi,
+                                Timeout: effectiveTimeout),
+                            cancellationToken),
                         colorWriter,
-                        allowSpinner: allowLiveSpinner);
+                        allowSpinner: allowLiveSpinner,
+                        cancellationToken: cancellationToken);
                     aiSw.Stop();
                     generatedContent = generationResult.GeneratedContent;
                     modelName = generationResult.ResolvedModel ?? gatewayDisplayModel;
@@ -912,20 +978,24 @@ public sealed class AiUserStoryWorkItemFlow
                     var aiSw = System.Diagnostics.Stopwatch.StartNew();
                     var generationResult = TerminalUx.RunWithSpinner(
                         $"Generating {promptType} draft via xAI Grok ({xaiDisplayModel})...",
-                        () => _providerOrchestrator.GenerateDraft(new MultiProviderGenerationRequest(
-                            Provider: AiProviderType.XaiGrok,
-                            RenderedPrompt: renderedPrompt,
-                            BacklogType: promptType,
-                            ApiKey: explicitOrInteractiveXaiKey,
-                            ModelName: modelName,
-                            LiveEnabled: true,
-                            WorkingDirectory: options.WorkspaceRoot,
-                            GatewayBaseUrl: options.OpenAiBaseUrl,
-                            GatewayWireApi: options.OpenAiWireApi,
-                            PersistedGatewayBaseUrl: options.PersistedXaiBaseUrl,
-                            PersistedGatewayWireApi: options.PersistedOpenAiWireApi)),
+                        () => _providerOrchestrator.GenerateDraft(
+                            new MultiProviderGenerationRequest(
+                                Provider: AiProviderType.XaiGrok,
+                                RenderedPrompt: renderedPrompt,
+                                BacklogType: promptType,
+                                ApiKey: explicitOrInteractiveXaiKey,
+                                ModelName: modelName,
+                                LiveEnabled: true,
+                                WorkingDirectory: options.WorkspaceRoot,
+                                GatewayBaseUrl: options.OpenAiBaseUrl,
+                                GatewayWireApi: options.OpenAiWireApi,
+                                PersistedGatewayBaseUrl: options.PersistedXaiBaseUrl,
+                                PersistedGatewayWireApi: options.PersistedOpenAiWireApi,
+                                Timeout: effectiveTimeout),
+                            cancellationToken),
                         colorWriter,
-                        allowSpinner: allowLiveSpinner);
+                        allowSpinner: allowLiveSpinner,
+                        cancellationToken: cancellationToken);
                     aiSw.Stop();
                     generatedContent = generationResult.GeneratedContent;
                     modelName = generationResult.ResolvedModel ?? xaiDisplayModel;
@@ -949,18 +1019,21 @@ public sealed class AiUserStoryWorkItemFlow
         else if (provider is AiProviderType.AzureOpenAi or AiProviderType.AnthropicClaude)
         {
             var byokSw = System.Diagnostics.Stopwatch.StartNew();
-            var generationResult = _providerOrchestrator.GenerateDraft(new MultiProviderGenerationRequest(
-                Provider: provider,
-                RenderedPrompt: renderedPrompt,
-                BacklogType: promptType,
-                ApiKey: apiKey,
-                ModelName: modelName,
-                LiveEnabled: liveEnabled,
-                WorkingDirectory: options.WorkspaceRoot,
-                GatewayBaseUrl: options.OpenAiBaseUrl,
-                GatewayWireApi: options.OpenAiWireApi,
-                PersistedGatewayBaseUrl: options.PersistedOpenAiBaseUrl,
-                PersistedGatewayWireApi: options.PersistedOpenAiWireApi));
+            var generationResult = _providerOrchestrator.GenerateDraft(
+                new MultiProviderGenerationRequest(
+                    Provider: provider,
+                    RenderedPrompt: renderedPrompt,
+                    BacklogType: promptType,
+                    ApiKey: apiKey,
+                    ModelName: modelName,
+                    LiveEnabled: liveEnabled,
+                    WorkingDirectory: options.WorkspaceRoot,
+                    GatewayBaseUrl: options.OpenAiBaseUrl,
+                    GatewayWireApi: options.OpenAiWireApi,
+                    PersistedGatewayBaseUrl: options.PersistedOpenAiBaseUrl,
+                    PersistedGatewayWireApi: options.PersistedOpenAiWireApi,
+                    Timeout: effectiveTimeout),
+                cancellationToken);
             byokSw.Stop();
             generatedContent = generationResult.GeneratedContent;
             modelName = generationResult.ResolvedModel ?? modelName;
@@ -1057,6 +1130,7 @@ public sealed class AiUserStoryWorkItemFlow
         }
         else
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var jsonFileOut = options.JsonFileOut ?? false;
             var canonicalLatestPointer = options.CanonicalLatestPointer ?? false;
             var saveTimestamp = _timeProvider.GetLocalNow();
@@ -1285,29 +1359,174 @@ public sealed class AiUserStoryWorkItemFlow
         IReadOnlyList<string> files,
         WorkflowOptions baseOptions,
         TextReader input,
-        TextWriter output)
+        TextWriter output,
+        CancellationToken cancellationToken = default)
     {
+        var fallbackTarget = string.IsNullOrWhiteSpace(baseOptions.FallbackProviderInput)
+            ? null
+            : BatchCircuitBreaker.ParseFallbackTarget(baseOptions.FallbackProviderInput);
+        var primaryProvider = string.IsNullOrWhiteSpace(baseOptions.ProviderInput)
+            ? AiProviderType.GoogleGemini
+            : _orchestrator.ResolveProvider(baseOptions.ProviderInput);
+        var primaryProviderCode = RuntimeEnvironmentService.FormatProviderCode(primaryProvider);
+        var threshold = BatchCircuitBreaker.ResolveThreshold(
+            _providerOrchestrator.EnvironmentReader,
+            baseOptions.CircuitBreakerThresholdOverride);
+        var circuitBreaker = new BatchCircuitBreaker(threshold);
+
         var currentOptions = baseOptions;
         JiraBacklogTicket? lastTicket = null;
+        var fallbackRoutedCount = 0;
+        var colorWriter = new ConsoleColorWriter(output, theme: ConsoleColorWriter.ResolveTheme(baseOptions.CliTheme));
         var batchStopwatch = System.Diagnostics.Stopwatch.StartNew();
 
-        foreach (var filePath in files)
+        try
         {
-            var fileOptions = currentOptions with { InputFilePath = filePath };
-            lastTicket = Execute(fileOptions, input, output);
-            currentOptions = currentOptions with
+            foreach (var filePath in files)
             {
-                ApiKey = LastResolvedApiKey ?? currentOptions.ApiKey,
-                ModelName = LastSelectedModel ?? currentOptions.ModelName,
-                BacklogTypeInput = currentOptions.BacklogTypeInput ?? (lastTicket.BacklogType == BacklogType.Type02 ? "Type02" : "Type01")
-            };
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var fileOptions = currentOptions with { InputFilePath = filePath };
+                if (fallbackTarget is not null && circuitBreaker.IsOpen)
+                {
+                    fallbackRoutedCount++;
+                    var fallbackOptions = BuildBatchFallbackOptions(fileOptions, fallbackTarget, baseOptions);
+                    colorWriter.WriteWarning(
+                        $"  [circuit-breaker] Skipped '{primaryProviderCode}' after {circuitBreaker.ConsecutiveFailures} consecutive failure(s); routing '{Path.GetFileName(filePath)}' -> {fallbackTarget.DisplayName}.");
+                    lastTicket = ExecuteCore(
+                        fallbackOptions,
+                        input,
+                        output,
+                        out _,
+                        cancellationToken: cancellationToken,
+                        resetBatchSummary: false)[0];
+                    currentOptions = currentOptions with
+                    {
+                        BacklogTypeInput = currentOptions.BacklogTypeInput ?? (lastTicket.BacklogType == BacklogType.Type02 ? "Type02" : "Type01")
+                    };
+                    continue;
+                }
+
+                try
+                {
+                    lastTicket = ExecuteCore(
+                        fileOptions,
+                        input,
+                        output,
+                        out _,
+                        cancellationToken: cancellationToken,
+                        resetBatchSummary: false)[0];
+                    circuitBreaker.RecordSuccess();
+                    currentOptions = currentOptions with
+                    {
+                        ApiKey = LastResolvedApiKey ?? currentOptions.ApiKey,
+                        ModelName = LastSelectedModel ?? currentOptions.ModelName,
+                        BacklogTypeInput = currentOptions.BacklogTypeInput ?? (lastTicket.BacklogType == BacklogType.Type02 ? "Type02" : "Type01")
+                    };
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (fallbackTarget is not null && BatchCircuitBreaker.IsEligibleFailure(ex))
+                {
+                    var redactedMessage = _secretRedactor is not null
+                        ? _secretRedactor.Redact(SecretRedactor.RedactPatterns(ex.Message))
+                        : SecretRedactor.RedactPatterns(ex.Message);
+                    var trippedNow = circuitBreaker.RecordFailure(ex, redactedMessage);
+
+                    if (trippedNow)
+                    {
+                        LogEvents.BatchCircuitBreakerTripped(
+                            _logger,
+                            primaryProviderCode,
+                            circuitBreaker.ConsecutiveFailures,
+                            fallbackTarget.DisplayName,
+                            redactedMessage);
+                        colorWriter.WriteWarning(
+                            $"  [circuit-breaker] Tripped for '{primaryProviderCode}' after {circuitBreaker.ConsecutiveFailures} consecutive failure(s) ({redactedMessage}); failing over remaining files to {fallbackTarget.DisplayName}.");
+                    }
+                    else
+                    {
+                        colorWriter.WriteWarning(
+                            $"  [!] '{Path.GetFileName(filePath)}' failed via '{primaryProviderCode}' ({redactedMessage}); falling back to {fallbackTarget.DisplayName} ({circuitBreaker.ConsecutiveFailures}/{circuitBreaker.Threshold}).");
+                    }
+
+                    fallbackRoutedCount++;
+                    var fallbackOptions = BuildBatchFallbackOptions(fileOptions, fallbackTarget, baseOptions);
+                    lastTicket = ExecuteCore(
+                        fallbackOptions,
+                        input,
+                        output,
+                        out _,
+                        cancellationToken: cancellationToken,
+                        resetBatchSummary: false)[0];
+                    currentOptions = currentOptions with
+                    {
+                        BacklogTypeInput = currentOptions.BacklogTypeInput ?? (lastTicket.BacklogType == BacklogType.Type02 ? "Type02" : "Type01")
+                    };
+                }
+            }
+        }
+        finally
+        {
+            if (fallbackTarget is not null)
+            {
+                LastBatchCircuitBreakerSummary = new BatchCircuitBreakerSummary(
+                    PrimaryProvider: primaryProviderCode,
+                    FallbackTarget: fallbackTarget.DisplayName,
+                    ConsecutiveFailureThreshold: circuitBreaker.Threshold,
+                    FailureCount: circuitBreaker.TotalFailures,
+                    FallbackRoutedCount: fallbackRoutedCount,
+                    TotalFiles: files.Count,
+                    CircuitTripped: circuitBreaker.IsOpen,
+                    LastFailureReason: circuitBreaker.LastFailureReason);
+            }
         }
 
         batchStopwatch.Stop();
-        var colorWriter = new ConsoleColorWriter(output, theme: ConsoleColorWriter.ResolveTheme(baseOptions.CliTheme));
+        if (fallbackTarget is not null && (fallbackRoutedCount > 0 || circuitBreaker.IsOpen))
+        {
+            LogEvents.BatchCircuitBreakerSummary(
+                _logger,
+                primaryProviderCode,
+                fallbackTarget.DisplayName,
+                fallbackRoutedCount,
+                files.Count,
+                circuitBreaker.IsOpen);
+            colorWriter.WriteMuted(
+                $"  [circuit-breaker] Summary: {fallbackRoutedCount}/{files.Count} file(s) routed to '{fallbackTarget.DisplayName}' (primary='{primaryProviderCode}', tripped={circuitBreaker.IsOpen}).");
+        }
+
         TerminalUx.WriteStepDone(colorWriter, "Processed", $"{files.Count} file(s)", batchStopwatch.Elapsed);
 
         return lastTicket!;
+    }
+
+    private static WorkflowOptions BuildBatchFallbackOptions(
+        WorkflowOptions fileOptions,
+        FallbackProviderTarget fallbackTarget,
+        WorkflowOptions baseOptions)
+    {
+        if (fallbackTarget.IsOffline)
+        {
+            return fileOptions with
+            {
+                GeminiLive = false,
+                ApiKey = null,
+                FallbackProviderInput = null
+            };
+        }
+
+        var targetProvider = fallbackTarget.Provider ?? AiProviderType.ManualPrompt;
+        return fileOptions with
+        {
+            ProviderInput = RuntimeEnvironmentService.FormatProviderCode(targetProvider),
+            GeminiLive = targetProvider == AiProviderType.ManualPrompt ? false : (baseOptions.GeminiLive ?? true),
+            ApiKey = null,
+            ModelName = null,
+            FallbackProviderInput = null
+        };
     }
 
     public static string SelectGeminiModel(
@@ -1416,7 +1635,8 @@ public sealed class AiUserStoryWorkItemFlow
         string? backlogTypeInput,
         WorkflowOptions baseOptions,
         TextReader input,
-        TextWriter output)
+        TextWriter output,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(baseOptions);
 
@@ -1426,7 +1646,7 @@ public sealed class AiUserStoryWorkItemFlow
             BacklogTypeInput = backlogTypeInput
         };
 
-        return Execute(goalOptions, input, output);
+        return Execute(goalOptions, input, output, cancellationToken);
     }
 
     private static string SaveTicketArtifacts(

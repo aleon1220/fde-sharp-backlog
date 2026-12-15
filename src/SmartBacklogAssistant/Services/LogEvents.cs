@@ -530,4 +530,52 @@ internal static partial class LogEvents
         int attempt,
         int maxRetries,
         long delayMs);
+
+    [LoggerMessage(
+        EventId = 4020,
+        Level = LogLevel.Warning,
+        Message = "{Provider} request timed out after {TimeoutMs}ms")]
+    public static partial void ProviderRequestTimedOut(
+        ILogger logger,
+        string provider,
+        long timeoutMs);
+
+    [LoggerMessage(
+        EventId = 4021,
+        Level = LogLevel.Warning,
+        Message = "Operation cancelled at stage '{Stage}'")]
+    public static partial void OperationCancelled(
+        ILogger logger,
+        string stage);
+
+    [LoggerMessage(
+        EventId = 4022,
+        Level = LogLevel.Warning,
+        Message = "Copilot SDK graceful stop timed out or failed ({Reason}); invoking ForceStopAsync()")]
+    public static partial void CopilotForceStopTriggered(
+        ILogger logger,
+        string reason);
+
+    [LoggerMessage(
+        EventId = 4023,
+        Level = LogLevel.Warning,
+        Message = "Batch circuit breaker tripped for {PrimaryProvider} after {ConsecutiveFailures} consecutive failure(s): routing remaining items to '{FallbackTarget}' ({Reason})")]
+    public static partial void BatchCircuitBreakerTripped(
+        ILogger logger,
+        string primaryProvider,
+        int consecutiveFailures,
+        string fallbackTarget,
+        string reason);
+
+    [LoggerMessage(
+        EventId = 4024,
+        Level = LogLevel.Warning,
+        Message = "Batch circuit-breaker summary: primary={PrimaryProvider}, fallback='{FallbackTarget}', fallbackItems={FallbackCount}/{TotalFiles}, circuitTripped={CircuitTripped}")]
+    public static partial void BatchCircuitBreakerSummary(
+        ILogger logger,
+        string primaryProvider,
+        string fallbackTarget,
+        int fallbackCount,
+        int totalFiles,
+        bool circuitTripped);
 }

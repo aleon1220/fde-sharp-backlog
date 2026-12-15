@@ -228,4 +228,5 @@ public sealed record CliSettings(
     string? OpenAiBaseUrl = null,
     string? OpenAiWireApi = null,
     string? XaiBaseUrl = null,
-    bool CanonicalLatestPointer = false);
+    bool CanonicalLatestPointer = false,
+    int? ProviderTimeoutSeconds = null);

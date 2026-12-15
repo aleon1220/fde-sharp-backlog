@@ -38,6 +38,7 @@ backlog draft "Add Redis Distributed Cache" --type both --json --offline
 * **Bounded Ingestion & Terminal Sanitization (`SBA_MAX_INPUT_BYTES`):** [`RawDataCollector`](../../src/SmartBacklogAssistant/Services/RawDataCollector.cs) caps reads at `256 KB` by default (configurable via `SBA_MAX_INPUT_BYTES`) and strips ANSI/VT escape sequences, C0/C1 controls, and Unicode bidirectional overrides before rendering or prompt assembly.
 * **Consistent Timestamped Artifacts:** Outputs written inside `./out` use standardized collision-safe `yyyy-MM-dd_HHmm-<concise-name>-goal.md` filenames; pass `--latest-pointer` (or `backlog config --latest-pointer on`) if you also want canonical `jira-backlog-item.md` (and `jira-backlog-item.json` when `--json` is active) updated to point to the latest generated outcome.
 * **Dual Export (`--json`):** Emit `.json` artifacts alongside `.md` files in `./out`.
+* **Per-Provider Timeouts, Cancellation (`Ctrl+C` -> Exit `130`) & Batch Failover (`--timeout`, `--fallback-provider`):** Every live HTTP and Copilot SDK call enforces a bounded timeout (default `120s`, configured via `--timeout <seconds>`, `SBA_PROVIDER_TIMEOUT_SECONDS`, or `backlog config --timeout <seconds>`). Pressing `Ctrl+C` cancels active requests cleanly and restores terminal cursor visibility with exit code `130`. In `process all`, passing `--fallback-provider <offline|manual|gemini|copilot-sdk|openai|grok|azure|claude>` activates a batch circuit breaker (`SBA_CIRCUIT_BREAKER_THRESHOLD`, default `2`) so consecutive eligible outages route items to the fallback target and bypass the stalled primary for remaining files.
 
 ```bash
 # Preview all queued ./in discovery files without writing to disk
@@ -47,6 +48,9 @@ backlog process all --dry-run --offline
 backlog process raw-notes.txt -t 01 --provider copilot-sdk --json
 backlog process raw-notes.txt -t 01 --provider openai --gateway-url https://api.openai.com/v1 --wire-api chat
 backlog process raw-notes.txt -t 01 --provider grok --offline
+
+# Enforce request timeout and automatic batch circuit-breaker failover to offline synthesis
+backlog process all --provider gemini --timeout 45 --fallback-provider offline
 
 # Enforce fail-closed pre-egress credential/size checks or override intentionally
 backlog process all --provider openai --strict-egress
@@ -74,14 +78,14 @@ TITLE="$(backlog preview latest --copy title 2>/dev/null)"
 
 ## 4. Workspace Configuration (`config`)
 
-* **Persisted Settings (`settings.json`):** Configure default JSON export, optional `jira-backlog-item.md` latest pointer (`--latest-pointer`), custom `./in` and `./out` directories, CLI theme (`agy`, `uv`, `kubectl`), active provider, verbosity (`min`, `bal`, `det`), and log level.
+* **Persisted Settings (`settings.json`):** Configure default JSON export, optional `jira-backlog-item.md` latest pointer (`--latest-pointer`), custom `./in` and `./out` directories, CLI theme (`agy`, `uv`, `kubectl`), active provider, default request timeout (`--timeout`), verbosity (`min`, `bal`, `det`), and log level.
 * **Pretty-Print Inspection (`--show`):** Run `backlog config --show` (or `/config --show` in the REPL, or `[7] View settings.json` in Workspace & Settings) to print both the workspace configuration summary table and pretty-printed `settings.json` (showing effective defaults when the file has not yet been written).
 * **Colorized JSON View:** `settings.json` and every JSON preview (`[3] Preview`, `/preview --json`, `backlog preview --json`) render inside a framed section with a status/path line and syntax colors (keys follow the theme accent, strings/`true` green, `false` yellow, numbers magenta, `null` and punctuation gray). Redirected or `TERM=dumb` output stays plain, indented JSON with no ANSI codes.
 
 ```bash
 # Persist workspace settings in $SBA_WORKSPACE_ROOT/smart-backlog-assistant/settings.json
 backlog config --json on --latest-pointer on --in ./in --out ./out --theme uv --provider copilot-sdk --verbosity bal --log-level info --log-format text
-backlog config --provider grok --model grok-4.7
+backlog config --provider grok --model grok-4.7 --timeout 60
 backlog config --provider openai --gateway-url https://openai.vocareum.com/v1 --wire-api chat -m gpt-4o
 backlog config --show
 ```
@@ -109,14 +113,14 @@ backlog keys clear openai --scope all
 ## 6. Diagnostic `stderr` Logging, Provider Badges & Pre-Flight Status (`status` / `doctor`)
 
 * **`stderr` Isolation & Provider Badges:** All logs write to `stderr` (`--log-level <trace..none>`, `--log-format <text|json>`) with automatic secret redaction, while `stdout` diagnostic tables and `AI Provider Matrix:` rows display each provider's ANSI-colored icon or ASCII-fallback badge alongside bundled SVGs under `assets/badges/`.
-* **Offline Diagnostics vs. Live Probes (`--verify`):** `backlog status` (and `doctor`) stays 100% offline by default while running `<1ms` key-format and cross-provider mismatch checks; pass `--verify` to probe configured providers live.
+* **Offline Diagnostics vs. Live Probes (`--verify`):** `backlog status` (and `doctor`) stays 100% offline by default while running `<1ms` key-format and cross-provider mismatch checks; pass `--verify` (and optional `--timeout <seconds>`) to probe configured providers live.
 
 ```bash
 # Inspect workspace paths, bundled prompts, provider badges, and 7-provider AI readiness matrix (offline)
 backlog status
 
 # Run opt-in live authentication checks across configured AI providers (or a single --provider)
-backlog status --verify
+backlog status --verify --timeout 30
 
 # Capture structured NDJSON debug telemetry to a file while keeping terminal stdout clean
 backlog draft "Audit OAuth2 Flows" --preview --offline --log-level debug --log-format json 2> sba-debug.jsonl

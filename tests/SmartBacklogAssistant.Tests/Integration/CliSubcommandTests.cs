@@ -647,7 +647,10 @@ public sealed class CliSubcommandTests : IDisposable
         Action<string, string?, EnvironmentVariableTarget>? envWriter = null,
         Func<string, EnvironmentVariableTarget, string?>? scopedReader = null,
         HttpClient? verifyHttp = null,
-        DotNetUserSecretsReader? userSecretsReader = null)
+        DotNetUserSecretsReader? userSecretsReader = null,
+        CancellationToken cancellationToken = default,
+        TimeSpan? providerTimeoutOverride = null,
+        int? circuitBreakerThresholdOverride = null)
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
@@ -664,7 +667,10 @@ public sealed class CliSubcommandTests : IDisposable
             environmentWriter: envWriter,
             scopedEnvironmentReader: scopedReader,
             verificationHttpClient: verifyHttp,
-            userSecretsReader: userSecretsReader);
+            userSecretsReader: userSecretsReader,
+            cancellationToken: cancellationToken,
+            providerTimeoutOverride: providerTimeoutOverride,
+            circuitBreakerThresholdOverride: circuitBreakerThresholdOverride);
         return (exitCode, stdout.ToString(), stderr.ToString());
     }
 
@@ -1282,12 +1288,214 @@ public sealed class CliSubcommandTests : IDisposable
         Assert.Contains("gpt-5-mini", copilotOut);
     }
 
+    [Fact]
+    public void Execute_ConfigTimeout_PersistsAndResetsProviderTimeoutSecondsAndAppearsInSummary()
+    {
+        var (setExit, setOut, setErr) = RunCli(["-w", _tempRoot, "config", "--timeout", "45"]);
+        Assert.Equal(0, setExit);
+        Assert.Empty(setErr);
+        Assert.Contains("45s", setOut);
+
+        var workspaceDirs = new WorkspacePathService(_ => null).Resolve(_tempRoot);
+        var settingsService = new CliSettingsService();
+        var loaded = settingsService.Load(workspaceDirs);
+        Assert.Equal(45, loaded.ProviderTimeoutSeconds);
+        Assert.Contains("\"providerTimeoutSeconds\": 45", settingsService.FormatPrettyJson(loaded));
+
+        var (resetExit, resetOut, resetErr) = RunCli(["-w", _tempRoot, "config", "--timeout", "default"]);
+        Assert.Equal(0, resetExit);
+        Assert.Empty(resetErr);
+        Assert.Contains("120s (default)", resetOut);
+
+        var reloaded = settingsService.Load(workspaceDirs);
+        Assert.Null(reloaded.ProviderTimeoutSeconds);
+    }
+
+    [Fact]
+    public void Execute_CancellationAndTimeouts_ReturnDeterministicExitCodesAndRedactSecrets()
+    {
+        var workspaceService = new WorkspacePathService(_ => null);
+        var dirs = workspaceService.Resolve(_tempRoot);
+        Directory.CreateDirectory(dirs.InputDirectory);
+        Directory.CreateDirectory(dirs.OutputDirectory);
+        var notePath = Path.Combine(dirs.InputDirectory, "cancel-note.txt");
+        File.WriteAllText(notePath, "As a user I want reliable cancellation and timeout diagnostics.");
+
+        const string geminiKey = "AIzaCancelTimeoutSecretKey9876";
+        var zeroPolicy = new AiHttpResiliencePolicy(maxRetries: 0, baseDelay: TimeSpan.Zero, maxRetryDelay: TimeSpan.Zero, sleep: _ => { });
+
+        using var cts = new CancellationTokenSource();
+        using var cancelHandler = new AsyncStubHttpMessageHandler(async (_, ct) =>
+        {
+            cts.Cancel();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return TestHttp.Json("{}");
+        });
+        using var cancelHttp = new HttpClient(cancelHandler);
+        var cancelGemini = new GeminiApiClient(cancelHttp, resiliencePolicy: zeroPolicy);
+
+        var (cancelExit, cancelOut, cancelErr) = RunCli(
+            ["-w", _tempRoot, "-p", _promptFile, "process", notePath, "--provider", "gemini", "--gemini-live", "--non-interactive"],
+            envReader: key => key == "GEMINI_API_KEY" ? geminiKey : null,
+            gemini: cancelGemini,
+            cancellationToken: cts.Token);
+
+        Assert.Equal(130, cancelExit);
+        Assert.Contains("cancelled", cancelErr, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(geminiKey, cancelOut);
+        Assert.DoesNotContain(geminiKey, cancelErr);
+        Assert.Empty(Directory.GetFiles(dirs.OutputDirectory));
+
+        using var stallHandler = new AsyncStubHttpMessageHandler(async (_, ct) =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return TestHttp.Json("{}");
+        });
+        using var stallHttp = new HttpClient(stallHandler);
+        var stallGemini = new GeminiApiClient(stallHttp, resiliencePolicy: zeroPolicy);
+
+        var (timeoutExit, timeoutOut, timeoutErr) = RunCli(
+            ["-w", _tempRoot, "-p", _promptFile, "process", notePath, "--provider", "gemini", "--gemini-live", "--non-interactive"],
+            envReader: key => key == "GEMINI_API_KEY" ? geminiKey : null,
+            gemini: stallGemini,
+            providerTimeoutOverride: TimeSpan.FromMilliseconds(60));
+
+        Assert.Equal(1, timeoutExit);
+        Assert.Contains("timed out", timeoutErr, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("--timeout", timeoutErr, StringComparison.Ordinal);
+        Assert.DoesNotContain(geminiKey, timeoutOut);
+        Assert.DoesNotContain(geminiKey, timeoutErr);
+        Assert.Empty(Directory.GetFiles(dirs.OutputDirectory));
+    }
+
+    [Fact]
+    public void Execute_BatchCircuitBreaker_FailsOverToOfflineOrSecondaryAndDoesNotTripOnCancellation()
+    {
+        var workspaceService = new WorkspacePathService(_ => null);
+        var dirs = workspaceService.Resolve(_tempRoot);
+        Directory.CreateDirectory(dirs.InputDirectory);
+        Directory.CreateDirectory(dirs.OutputDirectory);
+
+        for (var i = 1; i <= 4; i++)
+        {
+            File.WriteAllText(
+                Path.Combine(dirs.InputDirectory, $"0{i}-story.txt"),
+                $"Feature {i}: Add observability and retry guardrails for workflow {i}.");
+        }
+
+        const string geminiKey = "AIzaBatchFailoverGeminiKey1111";
+        const string openAiKey = "sk-proj-BatchFailoverOpenAiKey2222";
+        var zeroPolicy = new AiHttpResiliencePolicy(maxRetries: 0, baseDelay: TimeSpan.Zero, maxRetryDelay: TimeSpan.Zero, sleep: _ => { });
+
+        var geminiModelCalls = 0;
+        var geminiGenerateCalls = 0;
+        using var failingGeminiHandler = new AsyncStubHttpMessageHandler((request, _) =>
+        {
+            var uri = request.RequestUri?.AbsoluteUri ?? string.Empty;
+            if (uri.Contains("generateContent", StringComparison.OrdinalIgnoreCase))
+            {
+                Interlocked.Increment(ref geminiGenerateCalls);
+                return Task.FromResult(TestHttp.Json("""{"error":{"code":503,"message":"upstream overloaded"}}""", System.Net.HttpStatusCode.ServiceUnavailable));
+            }
+
+            Interlocked.Increment(ref geminiModelCalls);
+            return Task.FromResult(TestHttp.Json("""{"models":[{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash","supportedGenerationMethods":["generateContent"]}]}"""));
+        });
+        using var geminiHttp = new HttpClient(failingGeminiHandler);
+        var geminiClient = new GeminiApiClient(geminiHttp, resiliencePolicy: zeroPolicy);
+
+        var (offlineExit, offlineOut, offlineErr) = RunCli(
+            ["-w", _tempRoot, "-p", _promptFile, "process", "all", "--provider", "gemini", "--gemini-live", "--non-interactive", "--fallback-provider", "offline"],
+            envReader: key => key == "GEMINI_API_KEY" ? geminiKey : null,
+            gemini: geminiClient);
+
+        Assert.Equal(0, offlineExit);
+        Assert.Equal(2, geminiGenerateCalls);
+        Assert.Equal(2, geminiModelCalls);
+        Assert.Equal(4, Directory.GetFiles(dirs.OutputDirectory, "*.md").Length);
+        Assert.Contains("[circuit-breaker]", offlineOut);
+        Assert.Contains("Batch circuit breaker tripped", offlineErr);
+        Assert.DoesNotContain(geminiKey, offlineOut);
+        Assert.DoesNotContain(geminiKey, offlineErr);
+
+        foreach (var existing in Directory.GetFiles(dirs.OutputDirectory))
+        {
+            File.Delete(existing);
+        }
+
+        geminiModelCalls = 0;
+        geminiGenerateCalls = 0;
+        var openAiGenerateCalls = 0;
+        using var openAiHandler = new AsyncStubHttpMessageHandler((request, _) =>
+        {
+            Interlocked.Increment(ref openAiGenerateCalls);
+            return Task.FromResult(TestHttp.Json("""{"choices":[{"message":{"content":"{\"title\":\"Recovered Via OpenAI Fallback\",\"description\":\"Secondary provider processed item cleanly.\",\"userStory\":\"As an SRE, I want provider failover so batches finish cleanly.\",\"acceptanceCriteria\":[{\"given\":\"primary returns 503 twice\",\"when\":\"circuit breaker trips\",\"then\":\"remaining files route to OpenAI\"}]}"}}]}"""));
+        });
+        using var openAiHttp = new HttpClient(openAiHandler);
+        var openAiClient = new OpenAiGatewayClient(openAiHttp, resiliencePolicy: zeroPolicy);
+
+        var (secondaryExit, secondaryOut, secondaryErr) = RunCli(
+            ["-w", _tempRoot, "-p", _promptFile, "process", "all", "--provider", "gemini", "--gemini-live", "--non-interactive", "--fallback-provider", "openai"],
+            envReader: key => key switch
+            {
+                "GEMINI_API_KEY" => geminiKey,
+                "OPENAI_API_KEY" => openAiKey,
+                _ => null
+            },
+            gemini: geminiClient,
+            openAi: openAiClient);
+
+        Assert.Equal(0, secondaryExit);
+        Assert.Equal(2, geminiGenerateCalls);
+        Assert.Equal(4, openAiGenerateCalls);
+        Assert.Equal(4, Directory.GetFiles(dirs.OutputDirectory, "*.md").Length);
+        Assert.Contains("openai", secondaryOut, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Recovered Via OpenAI Fallback", secondaryOut);
+        Assert.DoesNotContain(geminiKey, secondaryOut);
+        Assert.DoesNotContain(openAiKey, secondaryOut);
+        Assert.DoesNotContain(geminiKey, secondaryErr);
+        Assert.DoesNotContain(openAiKey, secondaryErr);
+
+        foreach (var existing in Directory.GetFiles(dirs.OutputDirectory))
+        {
+            File.Delete(existing);
+        }
+
+        using var cts = new CancellationTokenSource();
+        using var cancelHandler = new AsyncStubHttpMessageHandler(async (_, ct) =>
+        {
+            cts.Cancel();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return TestHttp.Json("{}");
+        });
+        using var cancelHttp = new HttpClient(cancelHandler);
+        var cancellingGemini = new GeminiApiClient(cancelHttp, resiliencePolicy: zeroPolicy);
+
+        var (cancelExit, cancelOut, cancelErr) = RunCli(
+            ["-w", _tempRoot, "-p", _promptFile, "process", "all", "--provider", "gemini", "--gemini-live", "--non-interactive", "--fallback-provider", "offline"],
+            envReader: key => key == "GEMINI_API_KEY" ? geminiKey : null,
+            gemini: cancellingGemini,
+            cancellationToken: cts.Token);
+
+        Assert.Equal(130, cancelExit);
+        Assert.DoesNotContain("Batch circuit breaker tripped", cancelErr);
+        Assert.DoesNotContain("[circuit-breaker]", cancelOut);
+        Assert.Empty(Directory.GetFiles(dirs.OutputDirectory));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempRoot))
         {
             Directory.Delete(_tempRoot, recursive: true);
         }
+    }
+
+    private sealed class AsyncStubHttpMessageHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            responder(request, cancellationToken);
     }
 
     private sealed class StubCopilotSdkGateway : ICopilotSdkGateway

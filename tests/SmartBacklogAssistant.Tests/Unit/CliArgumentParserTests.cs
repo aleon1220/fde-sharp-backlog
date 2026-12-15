@@ -358,4 +358,34 @@ public sealed class CliArgumentParserTests
         Assert.Equal("https://proxy.corp.local/v1", parsed.OpenAiBaseUrl);
         Assert.False(Program.ShouldLaunchMenu(["keys", "set", "openai", "--verify"], parsed));
     }
+
+    [Fact]
+    public void ParseArgs_WithTimeoutAndFallbackProviderFlags_ParsesAndValidatesTokens()
+    {
+        var parsed = Program.ParseArgs([
+            "process", "all",
+            "--provider", "gemini",
+            "--timeout", "45",
+            "--fallback-provider", "offline",
+            "--non-interactive"
+        ]);
+
+        Assert.Equal("run", parsed.Subcommand);
+        Assert.Equal(45, parsed.TimeoutSeconds);
+        Assert.Equal("offline", parsed.FallbackProviderInput);
+
+        var openaiFallback = Program.ParseArgs(["process", "all", "--fallback-provider", "openai", "--timeout=90"]);
+        Assert.Equal(90, openaiFallback.TimeoutSeconds);
+        Assert.Equal("openai", openaiFallback.FallbackProviderInput);
+
+        var configResetTimeout = Program.ParseArgs(["config", "--timeout", "default"]);
+        Assert.Equal("config", configResetTimeout.Subcommand);
+        Assert.Null(configResetTimeout.TimeoutSeconds);
+
+        Assert.Throws<ArgumentException>(() => Program.ParseArgs(["process", "all", "--timeout", "0"]));
+        Assert.Throws<ArgumentException>(() => Program.ParseArgs(["process", "all", "--timeout", "3601"]));
+        Assert.Throws<ArgumentException>(() => Program.ParseArgs(["process", "all", "--timeout"]));
+        Assert.Throws<ArgumentException>(() => Program.ParseArgs(["process", "all", "--fallback-provider", "bogus"]));
+        Assert.Throws<ArgumentException>(() => Program.ParseArgs(["process", "all", "--fallback-provider"]));
+    }
 }

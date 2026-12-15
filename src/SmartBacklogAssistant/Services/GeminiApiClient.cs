@@ -38,15 +38,21 @@ public sealed class GeminiApiClient
         ILogger<GeminiApiClient>? logger = null,
         AiHttpResiliencePolicy? resiliencePolicy = null)
     {
-        _httpClient = httpClient ?? new HttpClient();
+        _httpClient = httpClient ?? AiHttpClientFactory.SharedClient;
         _logger = logger ?? NullLogger<GeminiApiClient>.Instance;
         _resiliencePolicy = resiliencePolicy ?? AiHttpResiliencePolicy.Default;
     }
 
-    public IReadOnlyList<GeminiModel> ListGenerateContentModels(string apiKey) =>
-        ListModelCatalog(apiKey).SupportedModels;
+    public IReadOnlyList<GeminiModel> ListGenerateContentModels(
+        string apiKey,
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null) =>
+        ListModelCatalog(apiKey, cancellationToken, requestTimeout).SupportedModels;
 
-    public GeminiModelCatalogResult ListModelCatalog(string apiKey)
+    public GeminiModelCatalogResult ListModelCatalog(
+        string apiKey,
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
 
@@ -63,7 +69,7 @@ public sealed class GeminiApiClient
             }
 
             var pathSnapshot = path;
-            var response = Send(() => CreateRequest(HttpMethod.Get, pathSnapshot, apiKey), apiKey);
+            var response = Send(() => CreateRequest(HttpMethod.Get, pathSnapshot, apiKey), apiKey, cancellationToken, requestTimeout);
             using var document = JsonDocument.Parse(response);
             var root = document.RootElement;
 
@@ -113,7 +119,12 @@ public sealed class GeminiApiClient
             UnsupportedModelMethods: unsupportedMethods);
     }
 
-    public string GenerateContent(string apiKey, string modelId, string prompt)
+    public string GenerateContent(
+        string apiKey,
+        string modelId,
+        string prompt,
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(modelId);
@@ -136,7 +147,7 @@ public sealed class GeminiApiClient
             var request = CreateRequest(HttpMethod.Post, path, apiKey);
             request.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
             return request;
-        }, apiKey);
+        }, apiKey, cancellationToken, requestTimeout);
         using var document = JsonDocument.Parse(response);
         var text = ExtractCandidateText(document.RootElement);
         if (!string.IsNullOrWhiteSpace(text))
@@ -151,7 +162,12 @@ public sealed class GeminiApiClient
     /// Runs a dedicated Google Search grounded pass (without responseMimeType = application/json,
     /// avoiding known v1beta REST conflicts between structured output mode and Search grounding).
     /// </summary>
-    public GeminiWebGroundingResult GatherWebGrounding(string apiKey, string modelId, string topic)
+    public GeminiWebGroundingResult GatherWebGrounding(
+        string apiKey,
+        string modelId,
+        string topic,
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(modelId);
@@ -184,7 +200,9 @@ public sealed class GeminiApiClient
                 return request;
             },
             out var method,
-            out var endpointPath);
+            out var endpointPath,
+            cancellationToken,
+            requestTimeout);
 
         if (!snapshot.IsSuccessStatusCode)
         {
@@ -332,9 +350,13 @@ public sealed class GeminiApiClient
         return request;
     }
 
-    private string Send(Func<HttpRequestMessage> requestFactory, string? apiKey = null)
+    private string Send(
+        Func<HttpRequestMessage> requestFactory,
+        string? apiKey = null,
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null)
     {
-        var snapshot = SendSnapshot(requestFactory, out var method, out var endpointPath);
+        var snapshot = SendSnapshot(requestFactory, out var method, out var endpointPath, cancellationToken, requestTimeout);
         if (!snapshot.IsSuccessStatusCode)
         {
             var diagnostics = ParseErrorDiagnostics(snapshot, apiKey);
@@ -354,27 +376,45 @@ public sealed class GeminiApiClient
     private AiHttpResponseSnapshot SendSnapshot(
         Func<HttpRequestMessage> requestFactory,
         out string method,
-        out string endpointPath)
+        out string endpointPath,
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null)
     {
         var lastMethod = "GET";
         var lastEndpoint = "gemini";
-        var snapshot = _resiliencePolicy.SendWithRetry(
-            _httpClient,
-            requestFactory,
-            providerLabel: "Gemini",
-            _logger,
-            onAttemptStart: (attemptMethod, attemptEndpoint) =>
-            {
-                lastMethod = attemptMethod;
-                lastEndpoint = attemptEndpoint;
-                LogEvents.GeminiHttpRequest(_logger, attemptMethod, attemptEndpoint);
-            },
-            onAttemptResponse: (attemptMethod, attemptEndpoint, statusCode, responseLength, elapsedMs) =>
-                LogEvents.GeminiHttpResponse(_logger, attemptMethod, attemptEndpoint, statusCode, responseLength, elapsedMs));
+        var effectiveTimeout = requestTimeout is { } explicitTimeout && explicitTimeout > TimeSpan.Zero
+            ? explicitTimeout
+            : TimeSpan.FromSeconds(AiHttpClientFactory.DefaultProviderTimeoutSeconds);
+        using var timeoutCts = AiHttpClientFactory.CreateTimeoutLinkedTokenSource(cancellationToken, effectiveTimeout);
 
-        method = lastMethod;
-        endpointPath = lastEndpoint;
-        return snapshot;
+        try
+        {
+            var snapshot = _resiliencePolicy.SendWithRetry(
+                _httpClient,
+                requestFactory,
+                providerLabel: "Gemini",
+                _logger,
+                onAttemptStart: (attemptMethod, attemptEndpoint) =>
+                {
+                    lastMethod = attemptMethod;
+                    lastEndpoint = attemptEndpoint;
+                    LogEvents.GeminiHttpRequest(_logger, attemptMethod, attemptEndpoint);
+                },
+                onAttemptResponse: (attemptMethod, attemptEndpoint, statusCode, responseLength, elapsedMs) =>
+                    LogEvents.GeminiHttpResponse(_logger, attemptMethod, attemptEndpoint, statusCode, responseLength, elapsedMs),
+                cancellationToken: timeoutCts.Token);
+
+            method = lastMethod;
+            endpointPath = lastEndpoint;
+            return snapshot;
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        {
+            LogEvents.ProviderRequestTimedOut(_logger, "Gemini", (long)effectiveTimeout.TotalMilliseconds);
+            throw new TimeoutException(
+                $"Gemini API request timed out after {AiHttpClientFactory.FormatTimeout(effectiveTimeout)}.",
+                ex);
+        }
     }
 
     internal sealed record GeminiErrorDiagnostics(
