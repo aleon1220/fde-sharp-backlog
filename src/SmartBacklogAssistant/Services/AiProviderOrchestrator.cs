@@ -16,7 +16,8 @@ public sealed record MultiProviderGenerationRequest(
     string? GatewayBaseUrl = null,
     string? GatewayWireApi = null,
     string? PersistedGatewayBaseUrl = null,
-    string? PersistedGatewayWireApi = null);
+    string? PersistedGatewayWireApi = null,
+    TimeSpan? Timeout = null);
 
 public sealed record MultiProviderGenerationResult(
     AiProviderType ProviderUsed,
@@ -125,7 +126,9 @@ public sealed class AiProviderOrchestrator
         "You are a Senior Product Manager, Agile Coach, and Forward Deployed Engineer. " +
         "When given a brief Goal without detailed discovery notes, focus on simplicity and apply User Story creation principles (INVEST: clear Actor, Capability, Business Value, and action-oriented Title) to synthesize concise discovery context (max 57 words with `* ` bullet points for suggested actions) and 3 simple Title + Description alternatives. Never invent fake employee names or claim private sprint commitments already occurred.";
 
-    public MultiProviderGenerationResult GenerateGoalExpansion(MultiProviderGenerationRequest request)
+    public MultiProviderGenerationResult GenerateGoalExpansion(
+        MultiProviderGenerationRequest request,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (!request.LiveEnabled)
@@ -136,24 +139,30 @@ public sealed class AiProviderOrchestrator
         return ExecuteProviderCall(
             request,
             promptText: BuildGoalExpansionJsonPrompt(request.RenderedPrompt),
-            systemPrompt: BuildGoalExpansionSystemPrompt());
+            systemPrompt: BuildGoalExpansionSystemPrompt(),
+            cancellationToken);
     }
 
-    public MultiProviderGenerationResult GenerateDraft(MultiProviderGenerationRequest request)
+    public MultiProviderGenerationResult GenerateDraft(
+        MultiProviderGenerationRequest request,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
 
         return ExecuteProviderCall(
             request,
             promptText: BuildStructuredJsonPrompt(request.RenderedPrompt, request.BacklogType),
-            systemPrompt: BuildZeroHallucinationSystemPrompt(request.BacklogType));
+            systemPrompt: BuildZeroHallucinationSystemPrompt(request.BacklogType),
+            cancellationToken);
     }
 
     private MultiProviderGenerationResult ExecuteProviderCall(
         MultiProviderGenerationRequest request,
         string promptText,
-        string systemPrompt)
+        string systemPrompt,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         LogEvents.ProviderCallDispatching(
             _logger,
             request.Provider.ToString(),
@@ -161,7 +170,7 @@ public sealed class AiProviderOrchestrator
             request.BacklogType.ToString(),
             request.LiveEnabled);
         var sw = Stopwatch.StartNew();
-        var result = ExecuteProviderCallCore(request, promptText, systemPrompt);
+        var result = ExecuteProviderCallCore(request, promptText, systemPrompt, cancellationToken);
         sw.Stop();
         LogEvents.ProviderCallCompleted(
             _logger,
@@ -176,7 +185,8 @@ public sealed class AiProviderOrchestrator
     private MultiProviderGenerationResult ExecuteProviderCallCore(
         MultiProviderGenerationRequest request,
         string promptText,
-        string systemPrompt)
+        string systemPrompt,
+        CancellationToken cancellationToken)
     {
         switch (request.Provider)
         {
@@ -203,7 +213,9 @@ public sealed class AiProviderOrchestrator
                         SystemPrompt: systemPrompt,
                         ModelId: modelId,
                         GitHubToken: request.ApiKey,
-                        WorkingDirectory: request.WorkingDirectory))
+                        WorkingDirectory: request.WorkingDirectory,
+                        Timeout: request.Timeout),
+                    cancellationToken)
                     .GetAwaiter()
                     .GetResult();
 
@@ -268,8 +280,10 @@ public sealed class AiProviderOrchestrator
                         SystemPrompt: systemPrompt,
                         ApiKey: gatewayConfig.ApiKey,
                         BaseUrl: gatewayConfig.BaseUrl,
-                        WireApi: gatewayConfig.WireApi),
-                    gatewayConfig);
+                        WireApi: gatewayConfig.WireApi,
+                        Timeout: request.Timeout),
+                    gatewayConfig,
+                    cancellationToken);
 
                 return new MultiProviderGenerationResult(
                     ProviderUsed: AiProviderType.OpenAiGateway,
@@ -333,8 +347,10 @@ public sealed class AiProviderOrchestrator
                         ApiKey: xaiConfig.ApiKey,
                         BaseUrl: xaiConfig.BaseUrl,
                         WireApi: xaiConfig.WireApi,
-                        ProviderDisplayName: "xAI Grok API"),
-                    xaiConfig);
+                        ProviderDisplayName: "xAI Grok API",
+                        Timeout: request.Timeout),
+                    xaiConfig,
+                    cancellationToken);
 
                 return new MultiProviderGenerationResult(
                     ProviderUsed: AiProviderType.XaiGrok,
@@ -374,7 +390,9 @@ public sealed class AiProviderOrchestrator
                                 BaseUrl: azureEndpoint,
                                 ApiKey: azureKey,
                                 WireApi: isOpenAiV1 ? "responses" : null,
-                                AzureApiVersion: _environmentReader("AZURE_OPENAI_API_VERSION")?.Trim() ?? (isOpenAiV1 ? null : "2024-10-21"))))
+                                AzureApiVersion: _environmentReader("AZURE_OPENAI_API_VERSION")?.Trim() ?? (isOpenAiV1 ? null : "2024-10-21")),
+                            Timeout: request.Timeout),
+                        cancellationToken)
                         .GetAwaiter()
                         .GetResult();
 
@@ -421,8 +439,10 @@ public sealed class AiProviderOrchestrator
                                 SystemPrompt: systemPrompt,
                                 ApiKey: azureGatewayConfig.ApiKey,
                                 BaseUrl: azureGatewayConfig.BaseUrl,
-                                WireApi: azureGatewayConfig.WireApi),
-                            azureGatewayConfig);
+                                WireApi: azureGatewayConfig.WireApi,
+                                Timeout: request.Timeout),
+                            azureGatewayConfig,
+                            cancellationToken);
 
                         return new MultiProviderGenerationResult(
                             ProviderUsed: AiProviderType.AzureOpenAi,
@@ -467,7 +487,9 @@ public sealed class AiProviderOrchestrator
                             Byok: new CopilotByokOptions(
                                 Type: "anthropic",
                                 BaseUrl: _environmentReader("ANTHROPIC_BASE_URL")?.Trim() ?? "https://api.anthropic.com",
-                                ApiKey: anthropicKey)))
+                                ApiKey: anthropicKey),
+                            Timeout: request.Timeout),
+                        cancellationToken)
                         .GetAwaiter()
                         .GetResult();
 
@@ -507,7 +529,9 @@ public sealed class AiProviderOrchestrator
                 var content = _geminiApiClient.GenerateContent(
                     request.ApiKey!,
                     modelId,
-                    promptText);
+                    promptText,
+                    cancellationToken,
+                    request.Timeout);
 
                 return new MultiProviderGenerationResult(
                     ProviderUsed: AiProviderType.GoogleGemini,

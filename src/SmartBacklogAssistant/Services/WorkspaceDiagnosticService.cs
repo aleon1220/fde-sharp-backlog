@@ -58,10 +58,12 @@ public sealed class WorkspaceDiagnosticService
         WorkflowOptions options,
         TextWriter output,
         CliSettings? settingsOverride = null,
-        SecretRedactor? secretRedactor = null)
+        SecretRedactor? secretRedactor = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(output);
+        cancellationToken.ThrowIfCancellationRequested();
 
         var baseWorkspace = _workspaceService.Resolve(options.WorkspaceRoot);
         var settings = settingsOverride ?? _settingsService.Load(baseWorkspace);
@@ -73,6 +75,11 @@ public sealed class WorkspaceDiagnosticService
         var effectiveModel = options.ModelName ?? settings.ModelName;
         var effectiveLive = options.GeminiLive ?? settings.GeminiLive ?? true;
         var effectiveJson = options.JsonFileOut ?? settings.JsonFileOut;
+        var effectiveTimeout = AiHttpClientFactory.ResolveEffectiveTimeout(
+            options.TimeoutSeconds,
+            options.PersistedTimeoutSeconds ?? settings.ProviderTimeoutSeconds,
+            _environmentReader,
+            explicitOverride: options.TimeoutOverride);
         var logging = CliLogLevelResolver.ResolveEffectiveLogging(options, settings, _environmentReader);
 
         var runtimeInfo = _runtimeEnvService.Inspect(activeProvider, effectiveModel);
@@ -214,6 +221,7 @@ public sealed class WorkspaceDiagnosticService
             ("Prompts", "Template Source", promptStatusDisplay, promptReady ? ConsoleColor.Green : ConsoleColor.Yellow),
             ("AI", "Active Provider", $"{activeProviderBadge} ({RuntimeEnvironmentService.FormatProviderCode(activeProvider)} | {(effectiveLive ? "Live" : "Offline")})", ConsoleColor.Cyan),
             ("AI", "Active Model", runtimeInfo.EnabledAiModel, ConsoleColor.Green),
+            ("AI", "Provider Timeout", AiHttpClientFactory.FormatTimeout(effectiveTimeout), ConsoleColor.Cyan),
             ("AI", "Gemini API Key", geminiSummary, geminiColor),
             ("AI", "OpenAI Gateway", openAiSummary, openAiColor),
             ("AI", "xAI Grok API", xaiSummary, xaiColor),
@@ -316,6 +324,7 @@ public sealed class WorkspaceDiagnosticService
         var failures = 0;
         foreach (var targetProvider in targets)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var meta = ApiKeyManagementService.GetMetadata(targetProvider);
             var persistedUrl = targetProvider == AiProviderType.XaiGrok ? settings.XaiBaseUrl : settings.OpenAiBaseUrl;
             var explicitKey = targetProvider == activeProvider && !string.IsNullOrWhiteSpace(options.ApiKey)
@@ -324,8 +333,15 @@ public sealed class WorkspaceDiagnosticService
 
             var liveResult = TerminalUx.RunWithSpinner(
                 $"Verifying {meta.DisplayName}...",
-                () => _apiKeyService.VerifyKeyLive(targetProvider, explicitKey, options.OpenAiBaseUrl, persistedUrl),
-                color);
+                () => _apiKeyService.VerifyKeyLive(
+                    targetProvider,
+                    explicitKey,
+                    options.OpenAiBaseUrl,
+                    persistedUrl,
+                    cancellationToken,
+                    effectiveTimeout),
+                color,
+                cancellationToken: cancellationToken);
 
             if (liveResult.Succeeded)
             {
@@ -370,6 +386,9 @@ public sealed class WorkspaceDiagnosticService
         var logFormatDisplay = settings.LogFormat is { } persistedFormat
             ? $"{CliLogLevelResolver.FormatLogFormatCode(persistedFormat)} (stderr)"
             : $"{CliLogLevelResolver.FormatLogFormatCode(CliLogLevelResolver.DefaultLogFormat)} (default, stderr)";
+        var timeoutDisplay = settings.ProviderTimeoutSeconds is { } configuredTimeout
+            ? $"{configuredTimeout}s"
+            : $"{AiHttpClientFactory.DefaultProviderTimeoutSeconds}s (default)";
 
         var preferUnicodeBadges = color.UseColor && ProviderBadgeService.SupportsInteractiveUnicode(_environmentReader);
         var providerBadge = ProviderBadgeService.FormatCliBadge(activeProvider, preferUnicode: preferUnicodeBadges);
@@ -393,6 +412,7 @@ public sealed class WorkspaceDiagnosticService
             ("AI", "Provider (--provider)", $"{providerBadge} ({RuntimeEnvironmentService.FormatProviderCode(activeProvider)})", ConsoleColor.Green),
             ("AI", "Live AI (--live)", (settings.GeminiLive ?? true) ? "ON" : "OFF", (settings.GeminiLive ?? true) ? ConsoleColor.Green : ConsoleColor.Yellow),
             ("AI", "Model (--model)", settings.ModelName ?? "automatic", ConsoleColor.Gray),
+            ("AI", "Timeout (--timeout)", timeoutDisplay, settings.ProviderTimeoutSeconds is not null ? ConsoleColor.Cyan : ConsoleColor.DarkGray),
             ("AI", "Gateway URL", gatewayUrlValue, !hasCustomGateway ? ConsoleColor.DarkGray : ConsoleColor.Cyan),
             ("AI", "Gateway API", settings.OpenAiWireApi ?? "chat (default)", string.IsNullOrWhiteSpace(settings.OpenAiWireApi) ? ConsoleColor.DarkGray : ConsoleColor.Cyan),
             ("Storage", "settings.json", _settingsService.GetSettingsFilePath(baseWorkspace), ConsoleColor.DarkGray)

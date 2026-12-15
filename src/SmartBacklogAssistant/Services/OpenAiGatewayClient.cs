@@ -51,7 +51,8 @@ public sealed record OpenAiGatewayGenerationRequest(
     string? BaseUrl = null,
     OpenAiWireApi? WireApi = null,
     bool EnforceJsonOutput = true,
-    string? ProviderDisplayName = null);
+    string? ProviderDisplayName = null,
+    TimeSpan? Timeout = null);
 
 /// <summary>
 /// Direct HTTP client for OpenAI and OpenAI-compatible enterprise gateways
@@ -106,7 +107,7 @@ public sealed class OpenAiGatewayClient
         ILogger<OpenAiGatewayClient>? logger = null,
         AiHttpResiliencePolicy? resiliencePolicy = null)
     {
-        _httpClient = httpClient ?? new HttpClient();
+        _httpClient = httpClient ?? AiHttpClientFactory.SharedClient;
         _logger = logger ?? NullLogger<OpenAiGatewayClient>.Instance;
         _resiliencePolicy = resiliencePolicy ?? AiHttpResiliencePolicy.Default;
     }
@@ -719,7 +720,8 @@ public sealed class OpenAiGatewayClient
             cancellationToken,
             isXai,
             providerLabel,
-            apiKey);
+            apiKey,
+            request.Timeout);
         using var document = JsonDocument.Parse(responseBody);
         ThrowIfApiErrorObject(document.RootElement, providerLabel, apiKey);
 
@@ -739,7 +741,8 @@ public sealed class OpenAiGatewayClient
     public IReadOnlyList<OpenAiGatewayModel> ListModels(
         string apiKey,
         string? baseUrl = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
         var effectiveBaseUrl = string.IsNullOrWhiteSpace(baseUrl) ? DefaultBaseUrl : baseUrl.Trim();
@@ -747,17 +750,19 @@ public sealed class OpenAiGatewayClient
             environmentReader: _ => null,
             explicitApiKey: apiKey,
             explicitBaseUrl: effectiveBaseUrl);
-        return ListModels(config, cancellationToken);
+        return ListModels(config, cancellationToken, requestTimeout);
     }
 
     public IReadOnlyList<OpenAiGatewayModel> ListModels(
         OpenAiGatewayConfiguration config,
-        CancellationToken cancellationToken = default) =>
-        ListModelCatalog(config, cancellationToken).SupportedModels;
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null) =>
+        ListModelCatalog(config, cancellationToken, requestTimeout).SupportedModels;
 
     public OpenAiModelCatalogResult ListModelCatalog(
         OpenAiGatewayConfiguration config,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         var isXaiConfig = IsXaiHostOrName(config.ProviderDisplayName, config.BaseUrl);
@@ -786,7 +791,8 @@ public sealed class OpenAiGatewayClient
             cancellationToken,
             isXai,
             effectiveLabel,
-            config.ApiKey);
+            config.ApiKey,
+            requestTimeout);
 
         using var document = JsonDocument.Parse(responseBody);
         ThrowIfApiErrorObject(document.RootElement, effectiveLabel, config.ApiKey);
@@ -902,7 +908,8 @@ public sealed class OpenAiGatewayClient
         CancellationToken cancellationToken,
         bool isXai = false,
         string providerDisplayName = "OpenAI Gateway",
-        string? apiKey = null)
+        string? apiKey = null,
+        TimeSpan? requestTimeout = null)
     {
         var effectiveIsXai = isXai || IsXaiHostOrName(providerDisplayName, endpointUri.AbsoluteUri);
         var effectiveLabel = effectiveIsXai
@@ -912,36 +919,49 @@ public sealed class OpenAiGatewayClient
                 : providerDisplayName;
         var sanitizedEndpoint = endpointUri.GetLeftPart(UriPartial.Path);
         var lastMethod = "GET";
+        var effectiveTimeout = AiHttpClientFactory.ResolveEffectiveTimeout(requestTimeout, static _ => null);
+        using var timeoutCts = AiHttpClientFactory.CreateTimeoutLinkedTokenSource(cancellationToken, effectiveTimeout);
 
-        var snapshot = _resiliencePolicy.SendWithRetry(
-            _httpClient,
-            requestFactory,
-            effectiveLabel,
-            _logger,
-            onAttemptStart: (attemptMethod, _) =>
-            {
-                lastMethod = attemptMethod;
-                if (effectiveIsXai)
+        AiHttpResponseSnapshot snapshot;
+        try
+        {
+            snapshot = _resiliencePolicy.SendWithRetry(
+                _httpClient,
+                requestFactory,
+                effectiveLabel,
+                _logger,
+                onAttemptStart: (attemptMethod, _) =>
                 {
-                    LogEvents.XaiHttpRequest(_logger, attemptMethod, sanitizedEndpoint, wireApiLabel, modelId);
-                }
-                else
+                    lastMethod = attemptMethod;
+                    if (effectiveIsXai)
+                    {
+                        LogEvents.XaiHttpRequest(_logger, attemptMethod, sanitizedEndpoint, wireApiLabel, modelId);
+                    }
+                    else
+                    {
+                        LogEvents.OpenAiHttpRequest(_logger, attemptMethod, sanitizedEndpoint, wireApiLabel, modelId);
+                    }
+                },
+                onAttemptResponse: (attemptMethod, _, statusCode, responseLength, elapsedMs) =>
                 {
-                    LogEvents.OpenAiHttpRequest(_logger, attemptMethod, sanitizedEndpoint, wireApiLabel, modelId);
-                }
-            },
-            onAttemptResponse: (attemptMethod, _, statusCode, responseLength, elapsedMs) =>
-            {
-                if (effectiveIsXai)
-                {
-                    LogEvents.XaiHttpResponse(_logger, attemptMethod, sanitizedEndpoint, statusCode, responseLength, elapsedMs);
-                }
-                else
-                {
-                    LogEvents.OpenAiHttpResponse(_logger, attemptMethod, sanitizedEndpoint, statusCode, responseLength, elapsedMs);
-                }
-            },
-            cancellationToken: cancellationToken);
+                    if (effectiveIsXai)
+                    {
+                        LogEvents.XaiHttpResponse(_logger, attemptMethod, sanitizedEndpoint, statusCode, responseLength, elapsedMs);
+                    }
+                    else
+                    {
+                        LogEvents.OpenAiHttpResponse(_logger, attemptMethod, sanitizedEndpoint, statusCode, responseLength, elapsedMs);
+                    }
+                },
+                cancellationToken: timeoutCts.Token);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        {
+            LogEvents.ProviderRequestTimedOut(_logger, effectiveLabel, (long)effectiveTimeout.TotalMilliseconds);
+            throw new TimeoutException(
+                $"{effectiveLabel} request timed out after {AiHttpClientFactory.FormatTimeout(effectiveTimeout)} (model '{modelId}').",
+                ex);
+        }
 
         if (!snapshot.IsSuccessStatusCode)
         {

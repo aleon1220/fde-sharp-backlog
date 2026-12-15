@@ -37,6 +37,8 @@ export SBA_LOG_LEVEL="Warning"
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` | Anthropic Claude API key & optional base URL | Managed via AI Providers Management / `keys set claude` or env vars; supports live verification & model listing |
 | `SBA_LOG_LEVEL` | Diagnostic `stderr` log severity | `Trace`, `Debug`, `Information`, `Warning` (default), `Error`, `Critical`, `None` (`Quiet`) |
 | `SBA_LOG_FORMAT` | Diagnostic `stderr` log format | `text` (default timestamped) or `json` (structured NDJSON); always routed to `stderr` |
+| `SBA_PROVIDER_TIMEOUT_SECONDS` | Per-provider HTTP / SDK request timeout | Integer seconds `1`–`3600` (default: `120`); overridden by CLI `--timeout <seconds>`; takes precedence over persisted `providerTimeoutSeconds` in `settings.json` |
+| `SBA_CIRCUIT_BREAKER_THRESHOLD` | Batch circuit-breaker failure threshold | Consecutive eligible upstream failures (`1`–`20`, default: `2`) before `process all --fallback-provider <target>` trips open and skips primary calls for remaining files |
 | `NUGET_PROXY_FEED_URL` | Upstream NuGet caching proxy URL | HTTPS feed URL (GitHub Packages, Azure Artifacts, Artifactory); set `NUGET_PROXY_ONLY=true` to disable direct `nuget.org` fallback |
 | `NUGET_AUTH_TOKEN` / `VSS_NUGET_ACCESSTOKEN` | Ephemeral token-scoped NuGet feed auth | Supplied by CI OIDC / workload identity (`NUGET_AUTH_USER` defaults to `x-access-token` on GitHub Packages or `azdo`); redacted in `stderr` logs |
 | `NUGET_FALLBACK_FEED_DIR` / `NUGET_FALLBACK_PACKAGES_DIR` | Local NuGet fallback feed or cache dir | Auto-detected by [`Directory.Build.props`](../../Directory.Build.props) and restore scripts only when directory exists on disk (also auto-uses `.nuget/fallback`) |

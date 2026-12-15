@@ -184,7 +184,7 @@ public sealed partial class ApiKeyManagementService
         _geminiApiClient = geminiApiClient ?? new GeminiApiClient(logger: effectiveFactory.CreateLogger<GeminiApiClient>());
         _openAiGatewayClient = openAiGatewayClient ?? new OpenAiGatewayClient(logger: effectiveFactory.CreateLogger<OpenAiGatewayClient>());
         _copilotGateway = copilotGateway ?? new GitHubCopilotSdkGateway(_environmentStore.Read, loggerFactory: effectiveFactory);
-        _verificationHttpClient = verificationHttpClient ?? new HttpClient();
+        _verificationHttpClient = verificationHttpClient ?? AiHttpClientFactory.SharedClient;
         _secretRedactor = secretRedactor;
         _logger = effectiveFactory.CreateLogger<ApiKeyManagementService>();
         _resiliencePolicy = resiliencePolicy ?? AiHttpResiliencePolicy.Default;
@@ -634,13 +634,15 @@ public sealed partial class ApiKeyManagementService
         string? rawKey = null,
         string? explicitOpenAiBaseUrl = null,
         string? persistedOpenAiBaseUrl = null,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null) =>
         VerifyKeyLiveAsync(
             provider,
             rawKey,
             explicitOpenAiBaseUrl,
             persistedOpenAiBaseUrl,
-            cancellationToken)
+            cancellationToken,
+            requestTimeout)
             .GetAwaiter()
             .GetResult();
 
@@ -649,7 +651,8 @@ public sealed partial class ApiKeyManagementService
         string? rawKey = null,
         string? explicitOpenAiBaseUrl = null,
         string? persistedOpenAiBaseUrl = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null)
     {
         var metadata = GetMetadata(provider);
         var candidateKey = rawKey;
@@ -693,6 +696,7 @@ public sealed partial class ApiKeyManagementService
         var sw = Stopwatch.StartNew();
         var endpointChecked = metadata.KeyPortalUrl;
         var isCustomOpenAiGateway = false;
+        var effectiveTimeout = AiHttpClientFactory.ResolveEffectiveTimeout(requestTimeout, _environmentStore.Read);
 
         try
         {
@@ -701,7 +705,7 @@ public sealed partial class ApiKeyManagementService
                 case AiProviderType.GoogleGemini:
                 {
                     endpointChecked = "https://generativelanguage.googleapis.com/v1beta/models";
-                    var catalog = _geminiApiClient.ListModelCatalog(trimmed);
+                    var catalog = _geminiApiClient.ListModelCatalog(trimmed, cancellationToken, effectiveTimeout);
                     sw.Stop();
                     LogEvents.ApiKeyLiveVerificationSucceeded(_logger, metadata.Code, maskedKey, endpointChecked, sw.ElapsedMilliseconds);
                     return new ApiKeyLiveVerificationResult(
@@ -734,7 +738,7 @@ public sealed partial class ApiKeyManagementService
                             $"Pass a valid http:// or https:// base URL via --gateway-url or {OpenAiGatewayClient.BaseUrlEnvVar}.");
                     }
 
-                    var catalog = _openAiGatewayClient.ListModelCatalog(config);
+                    var catalog = _openAiGatewayClient.ListModelCatalog(config, cancellationToken, effectiveTimeout);
                     sw.Stop();
                     LogEvents.ApiKeyLiveVerificationSucceeded(_logger, metadata.Code, maskedKey, endpointChecked, sw.ElapsedMilliseconds);
                     return new ApiKeyLiveVerificationResult(
@@ -766,7 +770,7 @@ public sealed partial class ApiKeyManagementService
                             $"Pass a valid http:// or https:// base URL via --gateway-url or {OpenAiGatewayClient.XaiBaseUrlEnvVar}.");
                     }
 
-                    var catalog = _openAiGatewayClient.ListModelCatalog(xaiConfig);
+                    var catalog = _openAiGatewayClient.ListModelCatalog(xaiConfig, cancellationToken, effectiveTimeout);
                     sw.Stop();
                     LogEvents.ApiKeyLiveVerificationSucceeded(_logger, metadata.Code, maskedKey, endpointChecked, sw.ElapsedMilliseconds);
                     return new ApiKeyLiveVerificationResult(
@@ -809,7 +813,7 @@ public sealed partial class ApiKeyManagementService
                             $"Verify {OpenAiGatewayClient.AzureEndpointEnvVar} starts with https://.");
                     }
 
-                    var catalog = _openAiGatewayClient.ListModelCatalog(azureConfig);
+                    var catalog = _openAiGatewayClient.ListModelCatalog(azureConfig, cancellationToken, effectiveTimeout);
                     sw.Stop();
                     LogEvents.ApiKeyLiveVerificationSucceeded(_logger, metadata.Code, maskedKey, endpointChecked, sw.ElapsedMilliseconds);
                     return new ApiKeyLiveVerificationResult(
@@ -828,7 +832,7 @@ public sealed partial class ApiKeyManagementService
                 {
                     var baseUrl = ResolveAnthropicBaseUrl(explicitOpenAiBaseUrl);
                     endpointChecked = BuildAnthropicModelsUri(baseUrl).GetLeftPart(UriPartial.Path);
-                    var models = await ListAnthropicModelsAsync(trimmed, baseUrl, cancellationToken).ConfigureAwait(false);
+                    var models = await ListAnthropicModelsAsync(trimmed, baseUrl, cancellationToken, effectiveTimeout).ConfigureAwait(false);
                     sw.Stop();
                     LogEvents.ApiKeyLiveVerificationSucceeded(_logger, metadata.Code, maskedKey, endpointChecked, sw.ElapsedMilliseconds);
                     return new ApiKeyLiveVerificationResult(
@@ -850,7 +854,7 @@ public sealed partial class ApiKeyManagementService
                         !string.Equals(diag.ConnectionMode, "remote-tcp", StringComparison.OrdinalIgnoreCase))
                     {
                         endpointChecked = $"copilot-sdk:{diag.ConnectionMode}";
-                        var models = await _copilotGateway.ListModelsAsync(trimmed, cancellationToken).ConfigureAwait(false);
+                        var models = await _copilotGateway.ListModelsAsync(trimmed, cancellationToken, effectiveTimeout).ConfigureAwait(false);
                         sw.Stop();
                         LogEvents.ApiKeyLiveVerificationSucceeded(_logger, metadata.Code, maskedKey, endpointChecked, sw.ElapsedMilliseconds);
                         return new ApiKeyLiveVerificationResult(
@@ -866,7 +870,7 @@ public sealed partial class ApiKeyManagementService
                     }
 
                     endpointChecked = GitHubUserApiUrl;
-                    var login = await VerifyGitHubUserTokenAsync(trimmed, cancellationToken).ConfigureAwait(false);
+                    var login = await VerifyGitHubUserTokenAsync(trimmed, cancellationToken, effectiveTimeout).ConfigureAwait(false);
                     sw.Stop();
                     LogEvents.ApiKeyLiveVerificationSucceeded(_logger, metadata.Code, maskedKey, endpointChecked, sw.ElapsedMilliseconds);
                     var accountNote = string.IsNullOrWhiteSpace(login) ? "GitHub API" : $"@{login}";
@@ -896,7 +900,7 @@ public sealed partial class ApiKeyManagementService
             var statusCode = TryExtractHttpStatusCode(redactedError);
             var hint = ex is ApiKeyValidationException customEx && !string.IsNullOrWhiteSpace(customEx.ActionableHint)
                 ? customEx.ActionableHint
-                : BuildLiveVerificationHint(provider, statusCode, isCustomOpenAiGateway, redactedError);
+                : BuildLiveVerificationHint(provider, statusCode, isCustomOpenAiGateway, redactedError, isTimeout: ex is TimeoutException);
 
             LogEvents.ApiKeyLiveVerificationFailed(_logger, metadata.Code, maskedKey, endpointChecked, redactedError);
             return new ApiKeyLiveVerificationResult(
@@ -918,7 +922,9 @@ public sealed partial class ApiKeyManagementService
         ApiKeyStorageScope scope = ApiKeyStorageScope.Session,
         bool verifyLive = false,
         string? explicitOpenAiBaseUrl = null,
-        string? persistedOpenAiBaseUrl = null)
+        string? persistedOpenAiBaseUrl = null,
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null)
     {
         if (scope == ApiKeyStorageScope.All)
         {
@@ -948,7 +954,9 @@ public sealed partial class ApiKeyManagementService
                 provider,
                 formatResult.NormalizedKey,
                 explicitOpenAiBaseUrl,
-                persistedOpenAiBaseUrl);
+                persistedOpenAiBaseUrl,
+                cancellationToken,
+                requestTimeout);
             if (!liveResult.Succeeded)
             {
                 return new ApiKeyMutationResult(
@@ -1091,13 +1099,15 @@ public sealed partial class ApiKeyManagementService
     public IReadOnlyList<AnthropicModelDescriptor> ListAnthropicModels(
         string apiKey,
         string? baseUrlOverride = null,
-        CancellationToken cancellationToken = default) =>
-        ListAnthropicModelsAsync(apiKey, baseUrlOverride, cancellationToken).GetAwaiter().GetResult();
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null) =>
+        ListAnthropicModelsAsync(apiKey, baseUrlOverride, cancellationToken, requestTimeout).GetAwaiter().GetResult();
 
     public async Task<IReadOnlyList<AnthropicModelDescriptor>> ListAnthropicModelsAsync(
         string apiKey,
         string? baseUrlOverride = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
 
@@ -1105,20 +1115,33 @@ public sealed partial class ApiKeyManagementService
         _secretRedactor?.RegisterSecret(trimmedKey);
         var baseUrl = ResolveAnthropicBaseUrl(baseUrlOverride);
         var endpointUri = BuildAnthropicModelsUri(baseUrl);
+        var effectiveTimeout = AiHttpClientFactory.ResolveEffectiveTimeout(requestTimeout, _environmentStore.Read);
+        using var timeoutCts = AiHttpClientFactory.CreateTimeoutLinkedTokenSource(cancellationToken, effectiveTimeout);
 
-        var snapshot = await _resiliencePolicy.SendWithRetryAsync(
-            _verificationHttpClient,
-            () =>
-            {
-                var request = new HttpRequestMessage(HttpMethod.Get, endpointUri);
-                request.Headers.TryAddWithoutValidation("x-api-key", trimmedKey);
-                request.Headers.TryAddWithoutValidation("anthropic-version", AnthropicApiVersion);
-                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                return request;
-            },
-            providerLabel: "Anthropic Claude",
-            _logger,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        AiHttpResponseSnapshot snapshot;
+        try
+        {
+            snapshot = await _resiliencePolicy.SendWithRetryAsync(
+                _verificationHttpClient,
+                () =>
+                {
+                    var request = new HttpRequestMessage(HttpMethod.Get, endpointUri);
+                    request.Headers.TryAddWithoutValidation("x-api-key", trimmedKey);
+                    request.Headers.TryAddWithoutValidation("anthropic-version", AnthropicApiVersion);
+                    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                    return request;
+                },
+                providerLabel: "Anthropic Claude",
+                _logger,
+                cancellationToken: timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        {
+            LogEvents.ProviderRequestTimedOut(_logger, "Anthropic Claude", (long)effectiveTimeout.TotalMilliseconds);
+            throw new TimeoutException(
+                $"Anthropic Claude request timed out after {AiHttpClientFactory.FormatTimeout(effectiveTimeout)}.",
+                ex);
+        }
 
         if (!snapshot.IsSuccessStatusCode)
         {
@@ -1183,34 +1206,49 @@ public sealed partial class ApiKeyManagementService
             .ToArray();
     }
 
-    private async Task<string?> VerifyGitHubUserTokenAsync(string token, CancellationToken cancellationToken)
+    private async Task<string?> VerifyGitHubUserTokenAsync(
+        string token,
+        CancellationToken cancellationToken,
+        TimeSpan? requestTimeout = null)
     {
+        var effectiveTimeout = AiHttpClientFactory.ResolveEffectiveTimeout(requestTimeout, _environmentStore.Read);
+        using var timeoutCts = AiHttpClientFactory.CreateTimeoutLinkedTokenSource(cancellationToken, effectiveTimeout);
         using var request = new HttpRequestMessage(HttpMethod.Get, GitHubUserApiUrl);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Headers.UserAgent.ParseAdd("SmartBacklogAssistant/1.1");
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
-        using var response = await _verificationHttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        var responseBody = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-
-        if (!response.IsSuccessStatusCode)
+        try
         {
-            var safeDetail = RedactSecretText(token, TryExtractApiErrorMessage(responseBody) ?? responseBody);
-            throw new ApiKeyValidationException(
-                $"GitHub API returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {safeDetail}",
-                $"Verify your GitHub token at {GitHubTokensUrl}.");
-        }
+            using var response = await _verificationHttpClient.SendAsync(request, timeoutCts.Token).ConfigureAwait(false);
+            var responseBody = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
 
-        if (!string.IsNullOrWhiteSpace(responseBody))
-        {
-            using var doc = JsonDocument.Parse(responseBody);
-            if (doc.RootElement.TryGetProperty("login", out var loginProp) && loginProp.ValueKind == JsonValueKind.String)
+            if (!response.IsSuccessStatusCode)
             {
-                return loginProp.GetString();
+                var safeDetail = RedactSecretText(token, TryExtractApiErrorMessage(responseBody) ?? responseBody);
+                throw new ApiKeyValidationException(
+                    $"GitHub API returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {safeDetail}",
+                    $"Verify your GitHub token at {GitHubTokensUrl}.");
             }
-        }
 
-        return null;
+            if (!string.IsNullOrWhiteSpace(responseBody))
+            {
+                using var doc = JsonDocument.Parse(responseBody);
+                if (doc.RootElement.TryGetProperty("login", out var loginProp) && loginProp.ValueKind == JsonValueKind.String)
+                {
+                    return loginProp.GetString();
+                }
+            }
+
+            return null;
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        {
+            LogEvents.ProviderRequestTimedOut(_logger, "GitHub API", (long)effectiveTimeout.TotalMilliseconds);
+            throw new TimeoutException(
+                $"GitHub API token verification timed out after {AiHttpClientFactory.FormatTimeout(effectiveTimeout)}.",
+                ex);
+        }
     }
 
     private (string? ActiveEnvVar, string? Value) ResolveActiveEnvVarAndValue(ProviderKeyMetadata metadata)
@@ -1570,9 +1608,15 @@ public sealed partial class ApiKeyManagementService
         AiProviderType provider,
         int? statusCode,
         bool isCustomOpenAiGateway = false,
-        string? errorDetail = null)
+        string? errorDetail = null,
+        bool isTimeout = false)
     {
         var meta = GetMetadata(provider);
+        if (isTimeout)
+        {
+            return $"Live verification timed out for '{meta.Code}'. Increase timeout with '--timeout <seconds>' / {AiHttpClientFactory.ProviderTimeoutEnvVar} or verify network connectivity.";
+        }
+
         if (AiHttpResiliencePolicy.IsPermanentQuotaOrBillingError(errorDetail))
         {
             return $"Provider quota or billing limit is exhausted for '{meta.Code}'. Check plan/billing limits at {meta.KeyPortalUrl} or switch providers.";

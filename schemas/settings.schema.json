@@ -96,6 +96,13 @@
       "type": "boolean",
       "default": false,
       "description": "When true, also maintains canonical jira-backlog-item.md (and jira-backlog-item.json when --json is active) pointing to the latest generated outcome in ./out."
+    },
+    "providerTimeoutSeconds": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "maximum": 3600,
+      "default": null,
+      "description": "Optional default per-provider HTTP/SDK request timeout in seconds (1-3600; overridden by --timeout or SBA_PROVIDER_TIMEOUT_SECONDS, defaults to 120 when null)."
     }
   }
 }

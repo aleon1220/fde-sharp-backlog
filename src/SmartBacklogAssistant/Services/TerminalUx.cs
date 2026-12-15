@@ -35,14 +35,49 @@ public static class TerminalUx
         color.WriteLine();
     }
 
+    public static void EnsureCursorVisible(TextWriter? output = null)
+    {
+        if (Console.IsOutputRedirected)
+        {
+            return;
+        }
+
+        if (output is not null && !ReferenceEquals(output, Console.Out))
+        {
+            return;
+        }
+
+        try
+        {
+            Console.CursorVisible = true;
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or System.Security.SecurityException)
+        {
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            try
+            {
+                Console.Out.Write("\x1b[?25h");
+                Console.Out.Flush();
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
     public static T RunWithSpinner<T>(
         string message,
         Func<T> work,
         ConsoleColorWriter color,
-        bool allowSpinner = true)
+        bool allowSpinner = true,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(work);
         ArgumentNullException.ThrowIfNull(color);
+        cancellationToken.ThrowIfCancellationRequested();
 
         var useLiveSpinner = allowSpinner &&
                              ReferenceEquals(color.InnerWriter, Console.Out) &&
@@ -58,20 +93,49 @@ public static class TerminalUx
             return directResult;
         }
 
+        try
+        {
+            Console.CursorVisible = false;
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or System.Security.SecurityException)
+        {
+        }
+
         var task = Task.Run(work);
         var frameIndex = 0;
         var lastLength = 0;
+        DateTimeOffset? cancelledAt = null;
 
         try
         {
             while (!task.IsCompleted)
             {
+                var displayLabel = cancellationToken.IsCancellationRequested
+                    ? "Cancelling..."
+                    : message;
                 var frame = SpinnerFrames[frameIndex % SpinnerFrames.Length];
-                var line = $"  {frame} {message} ({FormatElapsed(stopwatch.Elapsed)})";
+                var line = $"  {frame} {displayLabel} ({FormatElapsed(stopwatch.Elapsed)})";
                 lastLength = Math.Max(lastLength, line.Length);
                 color.Write($"\r{line.PadRight(lastLength)}");
                 frameIndex++;
-                Thread.Sleep(85);
+
+                if (cancellationToken.CanBeCanceled)
+                {
+                    if (cancellationToken.WaitHandle.WaitOne(85))
+                    {
+                        cancelledAt ??= DateTimeOffset.UtcNow;
+                        if (DateTimeOffset.UtcNow - cancelledAt.Value > TimeSpan.FromSeconds(5))
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                        }
+
+                        Thread.Sleep(50);
+                    }
+                }
+                else
+                {
+                    Thread.Sleep(85);
+                }
             }
 
             return task.GetAwaiter().GetResult();
@@ -83,6 +147,7 @@ public static class TerminalUx
                 color.Write($"\r{new string(' ', lastLength)}\r");
             }
 
+            EnsureCursorVisible(color.InnerWriter);
             stopwatch.Stop();
         }
     }
@@ -222,7 +287,17 @@ public static class TerminalUx
             return "Run 'backlog status' to inspect ./in paths, or pass an explicit file with '-i <path>'.";
         }
 
-        if (ex is HttpRequestException || ex is TimeoutException || ex is TaskCanceledException)
+        if (ex is TimeoutException || (ex is OperationCanceledException && ex.InnerException is TimeoutException))
+        {
+            return $"Provider request timed out. Increase timeout via '--timeout <seconds>' or {AiHttpClientFactory.ProviderTimeoutEnvVar} (default: {AiHttpClientFactory.DefaultProviderTimeoutSeconds}s), check network connectivity, or rerun with '--offline'.";
+        }
+
+        if (ex is OperationCanceledException)
+        {
+            return "Operation was cancelled. Rerun the command when ready.";
+        }
+
+        if (ex is HttpRequestException)
         {
             return "Check network/proxy connectivity or rerun with '--offline' for deterministic local drafting.";
         }

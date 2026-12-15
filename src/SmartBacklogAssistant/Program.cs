@@ -30,7 +30,9 @@ public static class Program
         "--log-format",
         "--gateway-url", "--base-url", "--openai-base-url",
         "--wire-api", "--gateway-api",
-        "--scope"
+        "--scope",
+        "--timeout",
+        "--fallback-provider"
     };
 
     private static readonly HashSet<string> OptionalBoolValueFlags = new(StringComparer.OrdinalIgnoreCase)
@@ -44,8 +46,42 @@ public static class Program
         "--latest-md"
     };
 
-    public static int Main(string[] args) =>
-        Execute(args, Console.In, Console.Out, Console.Error);
+    public static int Main(string[] args)
+    {
+        using var cts = new CancellationTokenSource();
+        var cancelRequested = 0;
+
+        ConsoleCancelEventHandler handler = (_, eventArgs) =>
+        {
+            if (Interlocked.Exchange(ref cancelRequested, 1) == 0)
+            {
+                eventArgs.Cancel = true;
+                try
+                {
+                    cts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+            else
+            {
+                eventArgs.Cancel = false;
+                TerminalUx.EnsureCursorVisible();
+            }
+        };
+
+        Console.CancelKeyPress += handler;
+        try
+        {
+            return Execute(args, Console.In, Console.Out, Console.Error, clipboardService: null, cancellationToken: cts.Token);
+        }
+        finally
+        {
+            Console.CancelKeyPress -= handler;
+            TerminalUx.EnsureCursorVisible();
+        }
+    }
 
     public static int Execute(
         string[] args,
@@ -59,7 +95,7 @@ public static class Program
         TextReader input,
         TextWriter output,
         TextWriter error,
-        IClipboardService? clipboardService,
+        IClipboardService? clipboardService = null,
         Func<string, string?>? environmentReader = null,
         OpenAiGatewayClient? openAiGatewayClient = null,
         GeminiApiClient? geminiApiClient = null,
@@ -67,7 +103,10 @@ public static class Program
         Action<string, string?, EnvironmentVariableTarget>? environmentWriter = null,
         Func<string, EnvironmentVariableTarget, string?>? scopedEnvironmentReader = null,
         HttpClient? verificationHttpClient = null,
-        DotNetUserSecretsReader? userSecretsReader = null)
+        DotNetUserSecretsReader? userSecretsReader = null,
+        CancellationToken cancellationToken = default,
+        TimeSpan? providerTimeoutOverride = null,
+        int? circuitBreakerThresholdOverride = null)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(input);
@@ -85,10 +124,16 @@ public static class Program
         secretRedactor.RegisterEnvironmentSecrets(effectiveEnvReader);
         StderrLoggerFactory? loggerFactory = null;
         ILogger? programLogger = null;
+        var currentStage = "startup";
 
         try
         {
             var options = ParseArgs(args);
+            options = options with
+            {
+                TimeoutOverride = providerTimeoutOverride,
+                CircuitBreakerThresholdOverride = circuitBreakerThresholdOverride
+            };
             secretRedactor.RegisterSecret(options.ApiKey);
 
             if (HasAnyFlag(args, "--help", "-h") || options.Subcommand == "help")
@@ -136,6 +181,8 @@ public static class Program
                 options.NonInteractive,
                 options.DryRun);
 
+            cancellationToken.ThrowIfCancellationRequested();
+
             var runtimeEnvService = new RuntimeEnvironmentService();
             var secretProvider = new GeminiSecretProvider(
                 environmentReader: effectiveEnvReader,
@@ -171,6 +218,7 @@ public static class Program
 
             if (options.ShowVersion)
             {
+                currentStage = "version";
                 LogEvents.DispatchingCommand(programLogger, "version", initialWorkspace.ProjectRoot);
                 var info = runtimeEnvService.Inspect();
                 output.WriteLine($"SmartBacklogAssistant v{info.BuildVersion} ({info.BuildConfiguration}) | {info.FrameworkDescription} | {info.OsPlatform} ({info.ProcessArchitecture})");
@@ -179,6 +227,7 @@ public static class Program
 
             if (options.Subcommand == "config")
             {
+                currentStage = "config";
                 LogEvents.DispatchingCommand(programLogger, "config", initialWorkspace.ProjectRoot);
                 return RunConfigCommand(
                     args,
@@ -193,6 +242,7 @@ public static class Program
 
             if (options.Subcommand == "keys")
             {
+                currentStage = "keys";
                 LogEvents.DispatchingCommand(programLogger, "keys", initialWorkspace.ProjectRoot);
                 return RunKeysCommand(
                     args,
@@ -204,11 +254,14 @@ public static class Program
                     apiKeyService,
                     secretRedactor,
                     input,
-                    output);
+                    output,
+                    environmentStore.Read,
+                    cancellationToken);
             }
 
             if (options.Subcommand == "preview")
             {
+                currentStage = "preview";
                 LogEvents.DispatchingCommand(programLogger, "preview", initialWorkspace.ProjectRoot);
                 return RunPreviewCommand(
                     args,
@@ -224,6 +277,7 @@ public static class Program
 
             if (options.ShowDoctorStatus)
             {
+                currentStage = "status";
                 LogEvents.DispatchingCommand(programLogger, "status", initialWorkspace.ProjectRoot);
                 return RunDoctorStatus(
                     options,
@@ -236,11 +290,13 @@ public static class Program
                     providerOrchestrator,
                     effectiveEnvReader,
                     apiKeyService,
-                    secretRedactor);
+                    secretRedactor,
+                    cancellationToken);
             }
 
             if (options.ListGeminiModels)
             {
+                currentStage = "models";
                 LogEvents.DispatchingCommand(programLogger, "models", initialWorkspace.ProjectRoot);
                 return RunModelsCommand(
                     options,
@@ -254,7 +310,8 @@ public static class Program
                     diagnosticService,
                     environmentStore,
                     input,
-                    output);
+                    output,
+                    cancellationToken);
             }
 
             var collector = new RawDataCollector(
@@ -277,6 +334,7 @@ public static class Program
 
             if (ShouldLaunchMenu(args, options))
             {
+                currentStage = "menu";
                 LogEvents.DispatchingCommand(programLogger, "menu", initialWorkspace.ProjectRoot);
                 var menuRunner = new CliMenuRunner(
                     workflow,
@@ -292,13 +350,14 @@ public static class Program
                     apiKeyService,
                     secretRedactor);
 
-                return menuRunner.Run(options, input, output);
+                return menuRunner.Run(options, input, output, cancellationToken);
             }
 
             // Direct / headless execution (uv-style one-shot subcommands or explicit flags)
-            LogEvents.DispatchingCommand(programLogger, options.Subcommand ?? "direct", initialWorkspace.ProjectRoot);
+            currentStage = options.Subcommand ?? "direct";
+            LogEvents.DispatchingCommand(programLogger, currentStage, initialWorkspace.ProjectRoot);
             var resolvedOptions = ResolveDirectExecutionOptions(args, options, workspaceService, settingsService, collector);
-            workflow.Execute(resolvedOptions, input, output);
+            workflow.Execute(resolvedOptions, input, output, cancellationToken);
 
             var copyMode = GetArgValue(args, "--copy");
             var selectInteractive = HasAnyFlag(args, "--select", "-s");
@@ -328,6 +387,19 @@ public static class Program
             }
 
             return 0;
+        }
+        catch (OperationCanceledException oce) when (cancellationToken.IsCancellationRequested || oce.InnerException is not TimeoutException)
+        {
+            TerminalUx.EnsureCursorVisible(output);
+            if (programLogger is not null)
+            {
+                LogEvents.OperationCancelled(programLogger, currentStage);
+            }
+
+            var theme = ConsoleColorWriter.ResolveTheme(GetArgValue(args, "--theme"));
+            var errorWriter = new ConsoleColorWriter(error, theme: theme);
+            errorWriter.WriteWarning("Operation cancelled by user (exit 130).");
+            return 130;
         }
         catch (Exception ex)
         {
@@ -407,6 +479,22 @@ public static class Program
         var openAiWireApi = TryGetRequiredFlagValue(args, out var parsedWireApi, "--wire-api", "--gateway-api")
             ? parsedWireApi
             : null;
+        int? timeoutSeconds = null;
+        if (TryGetRequiredFlagValue(args, out var rawTimeoutToken, "--timeout"))
+        {
+            if (!(subcommand == "config" && IsResetToken(rawTimeoutToken)))
+            {
+                timeoutSeconds = AiHttpClientFactory.ParseTimeoutSecondsOrThrow(rawTimeoutToken, "--timeout");
+            }
+        }
+
+        string? fallbackProviderInput = null;
+        if (TryGetRequiredFlagValue(args, out var rawFallbackToken, "--fallback-provider"))
+        {
+            _ = BatchCircuitBreaker.ParseFallbackTarget(rawFallbackToken);
+            fallbackProviderInput = rawFallbackToken.Trim();
+        }
+
         var showAlternatives = HasAnyFlag(args, "--alternatives", "--alts");
         var verbosityArg = GetArgValue(args, "--verbosity");
         var verbosity = HasAnyFlag(args, "--minimal", "--minimalistic")
@@ -453,7 +541,9 @@ public static class Program
             StrictEgress: strictEgress,
             AllowSensitive: allowSensitive,
             CanonicalLatestPointer: canonicalLatestPointer,
-            VerifyStatus: verifyStatus);
+            VerifyStatus: verifyStatus,
+            TimeoutSeconds: timeoutSeconds,
+            FallbackProviderInput: fallbackProviderInput);
     }
 
     public static bool ShouldLaunchMenu(string[] args, WorkflowOptions options)
@@ -501,7 +591,8 @@ public static class Program
         AiProviderOrchestrator? providerOrchestrator = null,
         Func<string, string?>? environmentReader = null,
         ApiKeyManagementService? apiKeyService = null,
-        SecretRedactor? secretRedactor = null)
+        SecretRedactor? secretRedactor = null,
+        CancellationToken cancellationToken = default)
     {
         var diagnosticService = new WorkspaceDiagnosticService(
             workspaceService,
@@ -513,7 +604,7 @@ public static class Program
             environmentReader,
             apiKeyService: apiKeyService);
 
-        return diagnosticService.RenderStatusTable(options, output, secretRedactor: secretRedactor);
+        return diagnosticService.RenderStatusTable(options, output, secretRedactor: secretRedactor, cancellationToken: cancellationToken);
     }
 
     public static int RunPreviewCommand(
@@ -1023,6 +1114,17 @@ public static class Program
                 };
                 changed = true;
             }
+
+            if (TryGetRequiredFlagValue(args, out var timeoutValue, "--timeout"))
+            {
+                updated = updated with
+                {
+                    ProviderTimeoutSeconds = IsResetToken(timeoutValue)
+                        ? null
+                        : AiHttpClientFactory.ParseTimeoutSecondsOrThrow(timeoutValue, "--timeout")
+                };
+                changed = true;
+            }
         }
 
         if (!changed)
@@ -1096,12 +1198,20 @@ public static class Program
         ApiKeyManagementService apiKeyService,
         SecretRedactor secretRedactor,
         TextReader input,
-        TextWriter output)
+        TextWriter output,
+        Func<string, string?> environmentReader,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var workspace = workspaceService.Resolve(options.WorkspaceRoot);
         var settings = settingsService.Load(workspace);
         var color = new ConsoleColorWriter(output, theme: ConsoleColorWriter.ResolveTheme(options.CliTheme, settings.Theme));
         var positionals = ExtractSubcommandPositionals(args);
+        var effectiveTimeout = AiHttpClientFactory.ResolveEffectiveTimeout(
+            options.TimeoutSeconds,
+            options.PersistedTimeoutSeconds ?? settings.ProviderTimeoutSeconds,
+            environmentReader,
+            explicitOverride: options.TimeoutOverride);
 
         // Register any positional secret argument immediately so stderr logs or errors never expose plaintext.
         if (positionals.Count >= 3 && positionals[0].Equals("set", StringComparison.OrdinalIgnoreCase))
@@ -1155,7 +1265,9 @@ public static class Program
                     secretRedactor,
                     color,
                     input,
-                    output);
+                    output,
+                    effectiveTimeout,
+                    cancellationToken);
 
             case "validate" or "check":
                 return RunKeysValidateCommand(
@@ -1166,7 +1278,9 @@ public static class Program
                     diagnosticService,
                     apiKeyService,
                     color,
-                    defaultLiveVerify: false);
+                    defaultLiveVerify: false,
+                    effectiveTimeout,
+                    cancellationToken);
 
             case "verify" or "test":
                 return RunKeysValidateCommand(
@@ -1177,7 +1291,9 @@ public static class Program
                     diagnosticService,
                     apiKeyService,
                     color,
-                    defaultLiveVerify: true);
+                    defaultLiveVerify: true,
+                    effectiveTimeout,
+                    cancellationToken);
 
             case "clear" or "remove" or "unset" or "rm" or "delete":
                 return RunKeysClearCommand(
@@ -1257,8 +1373,11 @@ public static class Program
         SecretRedactor secretRedactor,
         ConsoleColorWriter color,
         TextReader input,
-        TextWriter output)
+        TextWriter output,
+        TimeSpan effectiveTimeout,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (positionals.Count < 2)
         {
             throw new ApiKeyValidationException(
@@ -1340,9 +1459,26 @@ public static class Program
         var result = verifyLive
             ? TerminalUx.RunWithSpinner(
                 $"Validating & verifying {metadata.DisplayName} API key...",
-                () => apiKeyService.SetKey(provider, rawKey, scope, verifyLive: true, options.OpenAiBaseUrl, persistedProviderUrl),
-                color)
-            : apiKeyService.SetKey(provider, rawKey, scope, verifyLive: false, options.OpenAiBaseUrl, persistedProviderUrl);
+                () => apiKeyService.SetKey(
+                    provider,
+                    rawKey,
+                    scope,
+                    verifyLive: true,
+                    options.OpenAiBaseUrl,
+                    persistedProviderUrl,
+                    cancellationToken,
+                    effectiveTimeout),
+                color,
+                cancellationToken: cancellationToken)
+            : apiKeyService.SetKey(
+                provider,
+                rawKey,
+                scope,
+                verifyLive: false,
+                options.OpenAiBaseUrl,
+                persistedProviderUrl,
+                cancellationToken,
+                effectiveTimeout);
         sw.Stop();
 
         if (!result.Succeeded)
@@ -1372,8 +1508,11 @@ public static class Program
         WorkspaceDiagnosticService diagnosticService,
         ApiKeyManagementService apiKeyService,
         ConsoleColorWriter color,
-        bool defaultLiveVerify)
+        bool defaultLiveVerify,
+        TimeSpan effectiveTimeout,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var runLive = (defaultLiveVerify || HasFlag(args, "--verify") || options.GeminiLive == true) &&
                       options.GeminiLive != false;
         var targetToken = positionals.Count >= 2 ? positionals[1] : null;
@@ -1399,7 +1538,9 @@ public static class Program
                 options,
                 settings,
                 apiKeyService,
-                color);
+                color,
+                effectiveTimeout,
+                cancellationToken);
         }
 
         if (!string.IsNullOrWhiteSpace(candidateExplicitKey) && string.IsNullOrWhiteSpace(targetToken))
@@ -1417,7 +1558,9 @@ public static class Program
                 options,
                 settings,
                 apiKeyService,
-                color);
+                color,
+                effectiveTimeout,
+                cancellationToken);
         }
 
         // Validate all configured providers
@@ -1429,6 +1572,7 @@ public static class Program
 
         foreach (var provider in ApiKeyManagementService.SupportedProviders)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var persistedProviderUrl = provider == AiProviderType.XaiGrok
                 ? settings.XaiBaseUrl
                 : settings.OpenAiBaseUrl;
@@ -1466,8 +1610,15 @@ public static class Program
 
             var liveResult = TerminalUx.RunWithSpinner(
                 $"Verifying {status.Metadata.DisplayName} [{formatResult.MaskedKey}]...",
-                () => apiKeyService.VerifyKeyLive(provider, null, options.OpenAiBaseUrl, persistedProviderUrl),
-                color);
+                () => apiKeyService.VerifyKeyLive(
+                    provider,
+                    null,
+                    options.OpenAiBaseUrl,
+                    persistedProviderUrl,
+                    cancellationToken,
+                    effectiveTimeout),
+                color,
+                cancellationToken: cancellationToken);
             if (liveResult.Succeeded)
             {
                 color.WriteSuccess($"  [✓] {status.Metadata.Code,-12} {liveResult.Summary}");
@@ -1507,8 +1658,11 @@ public static class Program
         WorkflowOptions options,
         CliSettings settings,
         ApiKeyManagementService apiKeyService,
-        ConsoleColorWriter color)
+        ConsoleColorWriter color,
+        TimeSpan effectiveTimeout,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var metadata = ApiKeyManagementService.GetMetadata(provider);
         var persistedProviderUrl = provider == AiProviderType.XaiGrok
             ? settings.XaiBaseUrl
@@ -1549,8 +1703,15 @@ public static class Program
         var sw = Stopwatch.StartNew();
         var liveResult = TerminalUx.RunWithSpinner(
             $"Verifying {metadata.DisplayName} [{formatResult.MaskedKey}]...",
-            () => apiKeyService.VerifyKeyLive(provider, keyToCheck, options.OpenAiBaseUrl, persistedProviderUrl),
-            color);
+            () => apiKeyService.VerifyKeyLive(
+                provider,
+                keyToCheck,
+                options.OpenAiBaseUrl,
+                persistedProviderUrl,
+                cancellationToken,
+                effectiveTimeout),
+            color,
+            cancellationToken: cancellationToken);
         sw.Stop();
 
         if (!liveResult.Succeeded)
@@ -1683,20 +1844,28 @@ public static class Program
         WorkspaceDiagnosticService diagnosticService,
         SessionEnvironmentStore environmentStore,
         TextReader input,
-        TextWriter output)
+        TextWriter output,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var workspace = workspaceService.Resolve(options.WorkspaceRoot);
         var settings = settingsService.Load(workspace);
         var color = new ConsoleColorWriter(output, theme: ConsoleColorWriter.ResolveTheme(options.CliTheme, settings.Theme));
         var activeProvider = diagnosticService.ResolveEffectiveProvider(options, settings);
+        var effectiveTimeout = AiHttpClientFactory.ResolveEffectiveTimeout(
+            options.TimeoutSeconds,
+            options.PersistedTimeoutSeconds ?? settings.ProviderTimeoutSeconds,
+            environmentStore.Read,
+            explicitOverride: options.TimeoutOverride);
 
         if (activeProvider == AiProviderType.GitHubCopilot)
         {
             var sw = Stopwatch.StartNew();
             var copilotModels = TerminalUx.RunWithSpinner(
                 "Discovering GitHub Copilot SDK models...",
-                () => providerOrchestrator.CopilotGateway.ListModelsAsync(options.ApiKey).GetAwaiter().GetResult(),
-                color);
+                () => providerOrchestrator.CopilotGateway.ListModelsAsync(options.ApiKey, cancellationToken, effectiveTimeout).GetAwaiter().GetResult(),
+                color,
+                cancellationToken: cancellationToken);
             sw.Stop();
             TerminalUx.WriteStepDone(color, "Listed", $"{copilotModels.Count} GitHub Copilot SDK model(s)", sw.Elapsed);
             foreach (var model in copilotModels)
@@ -1741,8 +1910,9 @@ public static class Program
             var oaSw = Stopwatch.StartNew();
             var openAiModels = TerminalUx.RunWithSpinner(
                 $"Discovering OpenAI Gateway models ({openAiConfig.BaseUrl})...",
-                () => providerOrchestrator.OpenAiGateway.ListModels(openAiConfig),
-                color);
+                () => providerOrchestrator.OpenAiGateway.ListModels(openAiConfig, cancellationToken, effectiveTimeout),
+                color,
+                cancellationToken: cancellationToken);
             oaSw.Stop();
             TerminalUx.WriteStepDone(color, "Listed", $"{openAiModels.Count} OpenAI Gateway model(s)", oaSw.Elapsed);
             foreach (var model in openAiModels)
@@ -1789,8 +1959,9 @@ public static class Program
             var xaiSw = Stopwatch.StartNew();
             var xaiModels = TerminalUx.RunWithSpinner(
                 $"Discovering xAI Grok models ({xaiConfig.BaseUrl})...",
-                () => providerOrchestrator.OpenAiGateway.ListModels(xaiConfig),
-                color);
+                () => providerOrchestrator.OpenAiGateway.ListModels(xaiConfig, cancellationToken, effectiveTimeout),
+                color,
+                cancellationToken: cancellationToken);
             xaiSw.Stop();
             TerminalUx.WriteStepDone(color, "Listed", $"{xaiModels.Count} xAI Grok model(s)", xaiSw.Elapsed);
             foreach (var model in xaiModels)
@@ -1825,8 +1996,9 @@ public static class Program
                 var azSw = Stopwatch.StartNew();
                 var azureModels = TerminalUx.RunWithSpinner(
                     $"Discovering Azure OpenAI models ({azureConfig.BaseUrl})...",
-                    () => providerOrchestrator.OpenAiGateway.ListModels(azureConfig),
-                    color);
+                    () => providerOrchestrator.OpenAiGateway.ListModels(azureConfig, cancellationToken, effectiveTimeout),
+                    color,
+                    cancellationToken: cancellationToken);
                 azSw.Stop();
                 TerminalUx.WriteStepDone(color, "Listed", $"{azureModels.Count} Azure OpenAI model(s)", azSw.Elapsed);
                 foreach (var model in azureModels)
@@ -1866,8 +2038,9 @@ public static class Program
                 var claudeSw = Stopwatch.StartNew();
                 var claudeModels = TerminalUx.RunWithSpinner(
                     "Discovering Anthropic Claude models...",
-                    () => apiKeyService.ListAnthropicModels(anthropicKey, options.OpenAiBaseUrl),
-                    color);
+                    () => apiKeyService.ListAnthropicModels(anthropicKey, options.OpenAiBaseUrl, cancellationToken, effectiveTimeout),
+                    color,
+                    cancellationToken: cancellationToken);
                 claudeSw.Stop();
                 TerminalUx.WriteStepDone(color, "Listed", $"{claudeModels.Count} Anthropic Claude model(s)", claudeSw.Elapsed);
                 foreach (var model in claudeModels)
@@ -1908,8 +2081,9 @@ public static class Program
             environmentStore.Read);
         var models = TerminalUx.RunWithSpinner(
             "Discovering compatible Gemini models...",
-            () => geminiApiClient.ListGenerateContentModels(secret.ApiKey!),
-            color);
+            () => geminiApiClient.ListGenerateContentModels(secret.ApiKey!, cancellationToken, effectiveTimeout),
+            color,
+            cancellationToken: cancellationToken);
         gemSw.Stop();
         TerminalUx.WriteStepDone(color, "Listed", $"{models.Count} Gemini model(s)", gemSw.Elapsed);
 
@@ -1947,6 +2121,8 @@ public static class Program
                 output.WriteLine("  -m, --model <name>      Target model ID override");
                 output.WriteLine("  --gateway-url <url>     OpenAI/xAI-compatible gateway base URL override (env: OPENAI_BASE_URL / XAI_BASE_URL)");
                 output.WriteLine("  --wire-api <chat|responses> OpenAI/xAI wire API override (default: chat for openai, responses for grok)");
+                output.WriteLine("  --timeout <seconds>     Per-provider request timeout in seconds (1-3600; default: 120; env: SBA_PROVIDER_TIMEOUT_SECONDS)");
+                output.WriteLine("  --fallback-provider <target> Batch circuit-breaker failover target (offline|manual|gemini|copilot-sdk|openai|grok|azure|claude; env: SBA_CIRCUIT_BREAKER_THRESHOLD, default: 2)");
                 output.WriteLine("  --offline               Use local deterministic draft without live API calls");
                 output.WriteLine("  --strict-egress         Halt before live AI call if secrets or SBA_MAX_INPUT_BYTES truncation occur");
                 output.WriteLine("  --allow-sensitive       Acknowledge and allow live AI egress despite secret/size findings");
@@ -1956,6 +2132,7 @@ public static class Program
                 output.WriteLine("  backlog process all --dry-run");
                 output.WriteLine("  backlog process notes.txt --type both --json");
                 output.WriteLine("  backlog process all --provider openai --gateway-url https://api.openai.com/v1");
+                output.WriteLine("  backlog process all --provider gemini --timeout 45 --fallback-provider offline");
                 output.WriteLine("  backlog process all --provider grok --offline");
                 return;
 
@@ -1979,6 +2156,7 @@ public static class Program
                 output.WriteLine("  -m, --model <name>         Target model ID override");
                 output.WriteLine("  --gateway-url <url>        OpenAI/xAI-compatible gateway base URL override (env: OPENAI_BASE_URL / XAI_BASE_URL)");
                 output.WriteLine("  --wire-api <chat|responses> OpenAI/xAI wire API override (default: chat for openai, responses for grok)");
+                output.WriteLine("  --timeout <seconds>        Per-provider request timeout in seconds (1-3600; default: 120; env: SBA_PROVIDER_TIMEOUT_SECONDS)");
                 output.WriteLine("  --offline                  Draft deterministically without live API calls");
                 output.WriteLine("  --strict-egress            Halt before live AI call if secrets or SBA_MAX_INPUT_BYTES truncation occur");
                 output.WriteLine("  --allow-sensitive          Acknowledge and allow live AI egress despite secret/size findings");
@@ -2003,6 +2181,7 @@ public static class Program
                 output.WriteLine("  -m, --model <name|auto> Pin a model ID or reset to automatic selection");
                 output.WriteLine("  --gateway-url <url|default> Persist OpenAI/xAI gateway base URL (or reset to env/default)");
                 output.WriteLine("  --wire-api <chat|responses|default> Persist OpenAI/xAI Gateway wire API (default: chat for openai, responses for grok)");
+                output.WriteLine("  --timeout <seconds|default> Persist default provider request timeout (1-3600; default: 120s)");
                 output.WriteLine("  --live <on|off>         Enable/disable live AI generation by default");
                 output.WriteLine("  --theme <agy|uv|kubectl> Set interactive CLI theme palette");
                 output.WriteLine("  --verbosity <min|bal|det> Set default outcome verbosity (Minimalistic, Balanced, Detailed)");
@@ -2013,7 +2192,7 @@ public static class Program
                 output.WriteLine();
                 output.WriteLine("EXAMPLES:");
                 output.WriteLine("  backlog config --json on --in ./in --out ./out");
-                output.WriteLine("  backlog config --provider grok --model grok-4.7");
+                output.WriteLine("  backlog config --provider grok --model grok-4.7 --timeout 60");
                 output.WriteLine("  backlog config --provider openai --gateway-url https://openai.vocareum.com/v1 --model gpt-4o");
                 output.WriteLine("  backlog config --provider copilot-sdk --theme uv --log-level debug --log-format json");
                 return;
@@ -2037,6 +2216,7 @@ public static class Program
                 output.WriteLine("  --stdin                  Read API key securely from standard input");
                 output.WriteLine("  --scope <session|user|all> Storage scope (default: session; 'user' persists on Windows; 'all' for clear)");
                 output.WriteLine("  --verify                 Execute live API authentication check before saving/confirming");
+                output.WriteLine("  --timeout <seconds>      Per-provider live verification timeout (1-3600; default: 120)");
                 output.WriteLine("  --offline                Skip live API verification (format validation only)");
                 output.WriteLine("  --gateway-url <url>      Custom OpenAI/xAI Gateway or Azure OpenAI endpoint URL (e.g. https://openai.vocareum.com/v1)");
                 output.WriteLine("  --json                   Emit masked key readiness as JSON (never includes plaintext)");
@@ -2048,7 +2228,7 @@ public static class Program
                 output.WriteLine("  backlog keys set openai --api-key sk-proj-... --scope user");
                 output.WriteLine("  backlog keys set openai --gateway-url https://openai.vocareum.com/v1 --verify");
                 output.WriteLine("  backlog keys validate all");
-                output.WriteLine("  backlog keys verify claude");
+                output.WriteLine("  backlog keys verify claude --timeout 30");
                 output.WriteLine("  backlog keys clear openai --scope all");
                 return;
 
@@ -2065,6 +2245,7 @@ public static class Program
                 output.WriteLine("  --provider <name>       Inspect readiness with a specific provider selected");
                 output.WriteLine("  --gateway-url <url>     Inspect readiness with a custom OpenAI/xAI Gateway base URL");
                 output.WriteLine("  --wire-api <chat|responses> Inspect readiness with a specific OpenAI/xAI wire API");
+                output.WriteLine("  --timeout <seconds>     Per-provider probe timeout when using '--verify' (default: 120)");
                 output.WriteLine("  --verify                Verify configured provider key(s) live against remote endpoints");
                 output.WriteLine("  --log-level <level>     Override effective log level for inspection");
                 output.WriteLine("  --theme <agy|uv|kubectl> Override table color palette");
@@ -2072,7 +2253,7 @@ public static class Program
 
             case "models":
                 color.WriteHeader("List Supported AI Models");
-                color.WriteMuted("USAGE: backlog models [--provider <gemini|copilot-sdk|openai|grok|azure|claude>]");
+                color.WriteMuted("USAGE: backlog models [--provider <gemini|copilot-sdk|openai|grok|azure|claude>] [--timeout <seconds>]");
                 output.WriteLine();
                 output.WriteLine("Lists models available to your active provider (Google Gemini, GitHub Copilot SDK, OpenAI Gateway, xAI Grok, Azure OpenAI, or Anthropic Claude).");
                 return;
@@ -2109,7 +2290,7 @@ public static class Program
         output.WriteLine("  preview [<file>|latest]  Preview a saved ./out/*.md or *.json file (alias: view)");
         output.WriteLine("  status [--verify]        Show WSL2/Windows paths, queued files, & AI readiness table (alias: doctor)");
         output.WriteLine("  keys [status|set|verify|clear] Manage & validate AI provider API keys securely (masked, never in settings.json)");
-        output.WriteLine("  config                   Configure persisted settings (--json, --in, --out, --provider, --gateway-url, --log-level, --theme)");
+        output.WriteLine("  config                   Configure persisted settings (--json, --in, --out, --provider, --timeout, --gateway-url, --log-level, --theme)");
         output.WriteLine("  models                   List available models for the active AI provider");
         output.WriteLine("  menu | tui               Launch interactive Gemini Agy REPL/TUI (default when no args given)");
         output.WriteLine("  version                  Print build, .NET runtime, and architecture information");
@@ -2131,6 +2312,8 @@ public static class Program
         output.WriteLine("  -m, --model <name>           Model ID override");
         output.WriteLine("  --gateway-url <url>          OpenAI/xAI-compatible gateway base URL (env: OPENAI_BASE_URL / XAI_BASE_URL)");
         output.WriteLine("  --wire-api <chat|responses>  Wire API: chat (default for openai) or responses (default for grok; env: OPENAI_WIRE_API / XAI_WIRE_API)");
+        output.WriteLine("  --timeout <seconds>          Per-provider request timeout in seconds (1-3600; default: 120; env: SBA_PROVIDER_TIMEOUT_SECONDS)");
+        output.WriteLine("  --fallback-provider <target> Batch failover target when circuit breaker trips (offline|manual|gemini|copilot-sdk|openai|grok|azure|claude; env: SBA_CIRCUIT_BREAKER_THRESHOLD)");
         output.WriteLine("  -d, --details <text>         Additional context/requirements for goal drafts");
         output.WriteLine("  --search, --web              Run Google Search grounding on goal drafts (Gemini Live)");
         output.WriteLine("  --offline / --live           Toggle live AI generation vs local deterministic drafting");
@@ -2150,6 +2333,7 @@ public static class Program
         output.WriteLine("  backlog                                              # Launch Gemini/Agy interactive REPL");
         output.WriteLine("  backlog keys set gemini --verify                     # Securely enter & verify Gemini API key");
         output.WriteLine("  backlog process all --dry-run --log-level debug      # Preview all ./in files with stderr diagnostics");
+        output.WriteLine("  backlog process all --timeout 45 --fallback-provider offline  # Fail over after consecutive outages");
         output.WriteLine("  backlog draft \"OAuth2 PKCE Login\" -t 01 --preview    # Quick-draft without disk write");
         output.WriteLine("  backlog draft \"OAuth2 PKCE\" --provider openai --gateway-url https://api.openai.com/v1");
         output.WriteLine("  backlog config --json on --log-level info            # Persist workspace & logging overrides");
@@ -2359,7 +2543,8 @@ public static class Program
                 : persistedSettings.DefaultVerbosity ?? options.Verbosity,
             PersistedOpenAiBaseUrl = persistedSettings.OpenAiBaseUrl,
             PersistedOpenAiWireApi = persistedSettings.OpenAiWireApi,
-            PersistedXaiBaseUrl = persistedSettings.XaiBaseUrl
+            PersistedXaiBaseUrl = persistedSettings.XaiBaseUrl,
+            PersistedTimeoutSeconds = persistedSettings.ProviderTimeoutSeconds
         };
     }
 

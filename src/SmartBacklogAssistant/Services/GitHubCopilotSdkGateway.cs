@@ -43,6 +43,12 @@ public interface ICopilotSdkGateway
         string? gitHubToken = null,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<CopilotModelDescriptor>> ListModelsAsync(
+        string? gitHubToken,
+        CancellationToken cancellationToken,
+        TimeSpan? requestTimeout) =>
+        ListModelsAsync(gitHubToken, cancellationToken);
+
     Task<string> GenerateContentAsync(
         CopilotGenerationRequest request,
         CancellationToken cancellationToken = default);
@@ -250,9 +256,15 @@ public sealed class GitHubCopilotSdkGateway : ICopilotSdkGateway
             Summary: "Copilot runtime not found (set COPILOT_CLI_PATH, COPILOT_CLI_URL, install 'copilot', or build with -p:CopilotSkipCliDownload=false)");
     }
 
-    public async Task<IReadOnlyList<CopilotModelDescriptor>> ListModelsAsync(
+    public Task<IReadOnlyList<CopilotModelDescriptor>> ListModelsAsync(
         string? gitHubToken = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ListModelsAsync(gitHubToken, cancellationToken, requestTimeout: null);
+
+    public async Task<IReadOnlyList<CopilotModelDescriptor>> ListModelsAsync(
+        string? gitHubToken,
+        CancellationToken cancellationToken,
+        TimeSpan? requestTimeout)
     {
         var diagnostics = InspectDiagnostics();
         if (!diagnostics.RuntimeAvailable)
@@ -260,11 +272,14 @@ public sealed class GitHubCopilotSdkGateway : ICopilotSdkGateway
             throw CreateUnavailableRuntimeException(diagnostics);
         }
 
+        var effectiveTimeout = ResolveTimeout(requestTimeout);
+        using var timeoutCts = AiHttpClientFactory.CreateTimeoutLinkedTokenSource(cancellationToken, effectiveTimeout);
+
         await using var client = CreateClient(gitHubToken, workingDirectory: null, diagnostics);
-        await client.StartAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var models = await client.ListModelsAsync(cancellationToken).ConfigureAwait(false);
+            await client.StartAsync(timeoutCts.Token).ConfigureAwait(false);
+            var models = await client.ListModelsAsync(timeoutCts.Token).ConfigureAwait(false);
             return models
                 .Select(m => new CopilotModelDescriptor(
                     Id: m.Id,
@@ -273,9 +288,16 @@ public sealed class GitHubCopilotSdkGateway : ICopilotSdkGateway
                 .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
         }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        {
+            LogEvents.ProviderRequestTimedOut(_logger, "GitHub Copilot SDK", (long)effectiveTimeout.TotalMilliseconds);
+            throw new TimeoutException(
+                $"GitHub Copilot SDK model discovery timed out after {AiHttpClientFactory.FormatTimeout(effectiveTimeout)}.",
+                ex);
+        }
         finally
         {
-            await client.StopAsync().ConfigureAwait(false);
+            await StopWithFallbackAsync(() => client.StopAsync(), () => client.ForceStopAsync(), _logger).ConfigureAwait(false);
         }
     }
 
@@ -303,6 +325,7 @@ public sealed class GitHubCopilotSdkGateway : ICopilotSdkGateway
         var modelId = string.IsNullOrWhiteSpace(request.ModelId)
             ? RuntimeEnvironmentService.DefaultCopilotModel
             : request.ModelId.Trim();
+        var effectiveTimeout = ResolveTimeout(request.Timeout);
 
         LogEvents.CopilotGenerationStarting(
             _logger,
@@ -311,32 +334,141 @@ public sealed class GitHubCopilotSdkGateway : ICopilotSdkGateway
             effectiveByok?.Type ?? "native");
 
         var sw = Stopwatch.StartNew();
+        using var timeoutCts = AiHttpClientFactory.CreateTimeoutLinkedTokenSource(cancellationToken, effectiveTimeout);
         await using var client = CreateClient(request.GitHubToken, request.WorkingDirectory, diagnostics);
-        await client.StartAsync(cancellationToken).ConfigureAwait(false);
+        CopilotSession? session = null;
 
         try
         {
+            await client.StartAsync(timeoutCts.Token).ConfigureAwait(false);
             var sessionOptions = BuildSessionOptions(request, modelId, effectiveByok, diagnostics);
 
-            await using var session = await client.CreateSessionAsync(sessionOptions, cancellationToken).ConfigureAwait(false);
-            var response = await session.SendAndWaitAsync(
-                new MessageOptions { Prompt = request.Prompt },
-                timeout: request.Timeout ?? TimeSpan.FromMinutes(2),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-
-            var content = response?.Data.Content;
-            if (string.IsNullOrWhiteSpace(content))
+            session = await client.CreateSessionAsync(sessionOptions, timeoutCts.Token).ConfigureAwait(false);
+            try
             {
-                throw new InvalidOperationException("Microsoft Copilot SDK returned an empty response.");
-            }
+                var response = await session.SendAndWaitAsync(
+                    new MessageOptions { Prompt = request.Prompt },
+                    timeout: effectiveTimeout,
+                    cancellationToken: timeoutCts.Token).ConfigureAwait(false);
 
-            sw.Stop();
-            LogEvents.CopilotGenerationCompleted(_logger, modelId, request.Prompt.Length, content.Length, sw.ElapsedMilliseconds);
-            return content;
+                var content = response?.Data.Content;
+                if (string.IsNullOrWhiteSpace(content))
+                {
+                    throw new InvalidOperationException("Microsoft Copilot SDK returned an empty response.");
+                }
+
+                sw.Stop();
+                LogEvents.CopilotGenerationCompleted(_logger, modelId, request.Prompt.Length, content.Length, sw.ElapsedMilliseconds);
+                return content;
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+            {
+                await AbortSessionSafelyAsync(session, _logger).ConfigureAwait(false);
+                if (!cancellationToken.IsCancellationRequested &&
+                    (timeoutCts.IsCancellationRequested || ex is TimeoutException))
+                {
+                    LogEvents.ProviderRequestTimedOut(_logger, "GitHub Copilot SDK", (long)effectiveTimeout.TotalMilliseconds);
+                    throw new TimeoutException(
+                        $"GitHub Copilot SDK request timed out after {AiHttpClientFactory.FormatTimeout(effectiveTimeout)}.",
+                        ex);
+                }
+
+                throw;
+            }
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        {
+            LogEvents.ProviderRequestTimedOut(_logger, "GitHub Copilot SDK", (long)effectiveTimeout.TotalMilliseconds);
+            throw new TimeoutException(
+                $"GitHub Copilot SDK request timed out after {AiHttpClientFactory.FormatTimeout(effectiveTimeout)}.",
+                ex);
         }
         finally
         {
-            await client.StopAsync().ConfigureAwait(false);
+            if (session is not null)
+            {
+                try
+                {
+                    await session.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                }
+            }
+
+            await StopWithFallbackAsync(() => client.StopAsync(), () => client.ForceStopAsync(), _logger).ConfigureAwait(false);
+        }
+    }
+
+    private TimeSpan ResolveTimeout(TimeSpan? explicitTimeout) =>
+        explicitTimeout is { } t && t > TimeSpan.Zero
+            ? t
+            : AiHttpClientFactory.ResolveEffectiveTimeout(null, null, _environmentReader);
+
+    internal static async Task StopWithFallbackAsync(
+        Func<Task> gracefulStop,
+        Func<Task> forceStop,
+        ILogger logger,
+        TimeSpan? gracePeriod = null)
+    {
+        ArgumentNullException.ThrowIfNull(gracefulStop);
+        ArgumentNullException.ThrowIfNull(forceStop);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        var effectiveGrace = gracePeriod ?? TimeSpan.FromSeconds(3);
+        try
+        {
+            var stopTask = gracefulStop();
+            if (!stopTask.IsCompleted)
+            {
+                var completed = await Task.WhenAny(stopTask, Task.Delay(effectiveGrace)).ConfigureAwait(false);
+                if (completed != stopTask)
+                {
+                    _ = stopTask.ContinueWith(
+                        static t => _ = t.Exception,
+                        TaskContinuationOptions.OnlyOnFaulted);
+                    LogEvents.CopilotForceStopTriggered(logger, $"StopAsync exceeded {AiHttpClientFactory.FormatTimeout(effectiveGrace)}");
+                    await SafeInvokeAsync(forceStop).ConfigureAwait(false);
+                    return;
+                }
+            }
+
+            await stopTask.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LogEvents.CopilotForceStopTriggered(logger, ex.GetType().Name);
+            await SafeInvokeAsync(forceStop).ConfigureAwait(false);
+        }
+    }
+
+    internal static async Task AbortSessionSafelyAsync(
+        CopilotSession session,
+        ILogger logger,
+        TimeSpan? gracePeriod = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        using var abortCts = new CancellationTokenSource(gracePeriod ?? TimeSpan.FromSeconds(2));
+        try
+        {
+            await session.AbortAsync(abortCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LogEvents.CopilotForceStopTriggered(logger, $"Session.AbortAsync:{ex.GetType().Name}");
+        }
+    }
+
+    private static async Task SafeInvokeAsync(Func<Task> action)
+    {
+        try
+        {
+            await action().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
         }
     }
 

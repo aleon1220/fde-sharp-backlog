@@ -63,6 +63,7 @@ public sealed class CliMenuRunner
     private string _lastSelectedProcessKey = "1";
     private string _lastSelectedSettingsKey = "1";
     private string _lastSelectedAiProvidersKey = "1";
+    private CancellationToken _cancellationToken;
 
     public CliMenuRunner(
         AiUserStoryWorkItemFlow workflow,
@@ -126,12 +127,27 @@ public sealed class CliMenuRunner
             apiKeyService: _apiKeyService);
     }
 
-    public int Run(WorkflowOptions baseOptions, TextReader input, TextWriter output)
+    private TimeSpan ResolveSessionTimeout(WorkflowOptions sessionOptions, CliSettings currentSettings) =>
+        AiHttpClientFactory.ResolveEffectiveTimeout(
+            sessionOptions.TimeoutSeconds,
+            sessionOptions.PersistedTimeoutSeconds ?? currentSettings.ProviderTimeoutSeconds,
+            _environmentReader);
+
+    public int Run(
+        WorkflowOptions baseOptions,
+        TextReader input,
+        TextWriter output,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(baseOptions);
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
+        cancellationToken.ThrowIfCancellationRequested();
 
+        var previousToken = _cancellationToken;
+        _cancellationToken = cancellationToken;
+        try
+        {
         var baseWorkspace = _workspaceService.Resolve(baseOptions.WorkspaceRoot);
         _workspaceService.EnsureDirectoriesExist(baseWorkspace);
 
@@ -192,7 +208,8 @@ public sealed class CliMenuRunner
             Verbosity = resolvedVerbosity,
             PersistedOpenAiBaseUrl = currentSettings.OpenAiBaseUrl,
             PersistedOpenAiWireApi = currentSettings.OpenAiWireApi,
-            PersistedXaiBaseUrl = currentSettings.XaiBaseUrl
+            PersistedXaiBaseUrl = currentSettings.XaiBaseUrl,
+            PersistedTimeoutSeconds = currentSettings.ProviderTimeoutSeconds
         };
 
         SyncActiveLogging(sessionOptions, currentSettings);
@@ -200,6 +217,7 @@ public sealed class CliMenuRunner
         var state = MenuState.Main;
         while (state != MenuState.Exit)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             state = state switch
             {
                 MenuState.Main => ShowMainMenu(baseWorkspace, ref workspace, ref sessionOptions, ref currentSettings, input, output, color),
@@ -222,6 +240,11 @@ public sealed class CliMenuRunner
         color.WriteLine();
         color.WriteSuccess("Goodbye! Backlog artifacts are ready in: " + sessionOptions.OutputDirectory);
         return 0;
+        }
+        finally
+        {
+            _cancellationToken = previousToken;
+        }
     }
 
     private MenuState ShowMainMenu(
@@ -513,7 +536,7 @@ public sealed class CliMenuRunner
             case "6" or "status" or "doctor":
                 _lastSelectedOrchestratorKey = "6";
                 color.WriteLine();
-                _diagnosticService.RenderStatusTable(sessionOptions, output, currentSettings, _secretRedactor);
+                _diagnosticService.RenderStatusTable(sessionOptions, output, currentSettings, _secretRedactor, _cancellationToken);
                 return MenuState.BacklogOrchestrator;
             case "?" or "h" or "help":
                 WriteReplHelp(color);
@@ -708,7 +731,8 @@ public sealed class CliMenuRunner
                         sessionOptions with { VerifyStatus = verifyLive },
                         output,
                         currentSettings,
-                        _secretRedactor);
+                        _secretRedactor,
+                        _cancellationToken);
                     return returnState;
 
                 case "/process" or "/run":
@@ -991,7 +1015,7 @@ public sealed class CliMenuRunner
                     return returnState;
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             TerminalUx.WriteActionableError(color, ex, _secretRedactor);
             return returnState;
@@ -1099,7 +1123,8 @@ public sealed class CliMenuRunner
                 ShowAlternatives = showAlternatives || sessionOptions.ShowAlternatives
             },
             input: input,
-            output: output);
+            output: output,
+            cancellationToken: _cancellationToken);
 
         CacheResolvedWorkflowOptions(ref sessionOptions, ref currentSettings, baseWorkspace);
         var label = combinedOutput ? "Type01 and Type02 items" : $"{ticket.BacklogType} item";
@@ -1215,14 +1240,15 @@ public sealed class CliMenuRunner
                     WebSearchGrounding = parsedInline.EnableWebSearch
                 },
                 input: input,
-                output: output);
+                output: output,
+                cancellationToken: _cancellationToken);
 
             CacheResolvedWorkflowOptions(ref sessionOptions, ref currentSettings, baseWorkspace);
             color.WriteSuccess(dryRun
                 ? $"[Preview] '{ticket.Title}' generated from @context. No files written."
                 : $"[✓] Completed '{ticket.Title}' from @context in '{sessionOptions.OutputDirectory}'.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             TerminalUx.WriteActionableError(color, ex, _secretRedactor);
         }
@@ -1623,6 +1649,7 @@ public sealed class CliMenuRunner
         var batchStopwatch = Stopwatch.StartNew();
         foreach (var filePath in files)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             var previewOnly = dryRun || sessionOptions.DryRun;
             color.WriteLine();
             color.WriteSubHeader($">>> {(previewOnly ? "Previewing" : "Processing")} '{Path.GetFileName(filePath)}'...");
@@ -1634,7 +1661,7 @@ public sealed class CliMenuRunner
                 DryRun = previewOnly
             };
 
-            var ticket = _workflow.Execute(fileOptions, input, output);
+            var ticket = _workflow.Execute(fileOptions, input, output, _cancellationToken);
             CacheResolvedWorkflowOptions(ref sessionOptions, ref currentSettings, baseWorkspace);
             if (previewOnly)
             {
@@ -1894,7 +1921,7 @@ public sealed class CliMenuRunner
                     ShowAlternatives = verbosity != OutcomeVerbosity.Minimalistic
                 };
 
-                _workflow.ExecuteDraftPreview(draftOptions, input, output, out var outcome);
+                _workflow.ExecuteDraftPreview(draftOptions, input, output, out var outcome, _cancellationToken);
                 baseFullDescription = outcome.Description;
                 latestOutcome = outcome with
                 {
@@ -3181,14 +3208,18 @@ public sealed class CliMenuRunner
             {
                 var verifyBaseUrl = sessionOptions.OpenAiBaseUrl;
                 var persistedOpenAiUrl = currentSettings.OpenAiBaseUrl;
+                var verifyTimeout = ResolveSessionTimeout(sessionOptions, currentSettings);
                 var verifyResult = TerminalUx.RunWithSpinner(
                     $"Verifying {status.Metadata.DisplayName} key [{status.MaskedKey}]...",
                     () => _apiKeyService.VerifyKeyLive(
                         provider,
                         rawKey: null,
                         explicitOpenAiBaseUrl: verifyBaseUrl,
-                        persistedOpenAiBaseUrl: persistedOpenAiUrl),
-                    color);
+                        persistedOpenAiBaseUrl: persistedOpenAiUrl,
+                        cancellationToken: _cancellationToken,
+                        requestTimeout: verifyTimeout),
+                    color,
+                    cancellationToken: _cancellationToken);
                 if (verifyResult.Succeeded)
                 {
                     color.WriteSuccess($"  ✓ {verifyResult.Summary}");
@@ -3473,14 +3504,18 @@ public sealed class CliMenuRunner
 
                 var verifyBaseUrl = sessionOptions.OpenAiBaseUrl;
                 var persistedOpenAiUrl = currentSettings.OpenAiBaseUrl;
+                var verifyTimeout = ResolveSessionTimeout(sessionOptions, currentSettings);
                 var verifyResult = TerminalUx.RunWithSpinner(
                     $"Verifying {metadata.DisplayName} key [{formatResult.MaskedKey}]...",
                     () => _apiKeyService.VerifyKeyLive(
                         provider,
                         formatResult.NormalizedKey,
                         verifyBaseUrl,
-                        persistedOpenAiUrl),
-                    color);
+                        persistedOpenAiUrl,
+                        _cancellationToken,
+                        verifyTimeout),
+                    color,
+                    cancellationToken: _cancellationToken);
 
                 if (verifyResult.Succeeded)
                 {
@@ -3543,13 +3578,16 @@ public sealed class CliMenuRunner
                 chosenScope = scopeChoice.Value;
             }
 
+            var saveTimeout = ResolveSessionTimeout(sessionOptions, currentSettings);
             var saveResult = _apiKeyService.SetKey(
                 provider,
                 formatResult.NormalizedKey,
                 chosenScope.Value,
                 verifyLive: false,
                 explicitOpenAiBaseUrl: sessionOptions.OpenAiBaseUrl,
-                persistedOpenAiBaseUrl: currentSettings.OpenAiBaseUrl);
+                persistedOpenAiBaseUrl: currentSettings.OpenAiBaseUrl,
+                cancellationToken: _cancellationToken,
+                requestTimeout: saveTimeout);
 
             if (!saveResult.Succeeded)
             {
@@ -3673,16 +3711,21 @@ public sealed class CliMenuRunner
 
         color.WriteLine();
         color.WriteSubHeader($"--- Verifying {configured.Length} Configured Provider Key(s) ---");
+        var verifyTimeout = ResolveSessionTimeout(sessionOptions, currentSettings);
         foreach (var status in configured)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             var verifyResult = TerminalUx.RunWithSpinner(
                 $"Verifying {status.Metadata.DisplayName} [{status.MaskedKey}]...",
                 () => _apiKeyService.VerifyKeyLive(
                     status.Metadata.Provider,
                     rawKey: null,
                     explicitOpenAiBaseUrl: sessionOptions.OpenAiBaseUrl,
-                    persistedOpenAiBaseUrl: currentSettings.OpenAiBaseUrl),
-                color);
+                    persistedOpenAiBaseUrl: currentSettings.OpenAiBaseUrl,
+                    cancellationToken: _cancellationToken,
+                    requestTimeout: verifyTimeout),
+                color,
+                cancellationToken: _cancellationToken);
 
             if (verifyResult.Succeeded)
             {
@@ -4014,13 +4057,16 @@ public sealed class CliMenuRunner
                 return nextState == MenuState.Exit ? MenuState.Exit : returnState;
             }
 
+            var keyTimeout = ResolveSessionTimeout(sessionOptions, currentSettings);
             var mutation = _apiKeyService.SetKey(
                 provider,
                 rawKey,
                 setScope,
                 verifyLive: verifyFlag,
                 explicitOpenAiBaseUrl: sessionOptions.OpenAiBaseUrl,
-                persistedOpenAiBaseUrl: currentSettings.OpenAiBaseUrl);
+                persistedOpenAiBaseUrl: currentSettings.OpenAiBaseUrl,
+                cancellationToken: _cancellationToken,
+                requestTimeout: keyTimeout);
 
             if (!mutation.Succeeded)
             {
@@ -4110,14 +4156,18 @@ public sealed class CliMenuRunner
             var keyOverride = inlineApiKey ?? (positional.Count > 2 ? positional[2] : null);
             var verifyBaseUrl = sessionOptions.OpenAiBaseUrl;
             var persistedOpenAiUrl = currentSettings.OpenAiBaseUrl;
+            var verifyTimeout = ResolveSessionTimeout(sessionOptions, currentSettings);
             var verifyResult = TerminalUx.RunWithSpinner(
                 $"Verifying {meta.DisplayName} key...",
                 () => _apiKeyService.VerifyKeyLive(
                     provider,
                     rawKey: keyOverride,
                     explicitOpenAiBaseUrl: verifyBaseUrl,
-                    persistedOpenAiBaseUrl: persistedOpenAiUrl),
-                color);
+                    persistedOpenAiBaseUrl: persistedOpenAiUrl,
+                    cancellationToken: _cancellationToken,
+                    requestTimeout: verifyTimeout),
+                color,
+                cancellationToken: _cancellationToken);
             if (verifyResult.Succeeded)
             {
                 color.WriteSuccess($"  ✓ {verifyResult.Summary}");
@@ -4943,10 +4993,12 @@ public sealed class CliMenuRunner
             {
                 try
                 {
+                    var requestTimeout = ResolveSessionTimeout(sessionOptions, currentSettings);
                     var catalog = TerminalUx.RunWithSpinner(
                         "Discovering compatible Gemini models...",
-                        () => _workflow.ListGeminiModelCatalog(secret.ApiKey!),
-                        color);
+                        () => _workflow.ListGeminiModelCatalog(secret.ApiKey!, _cancellationToken, requestTimeout),
+                        color,
+                        cancellationToken: _cancellationToken);
                     unsupportedHints = catalog.UnsupportedModelMethods;
                     (liveModelIds, discoveryNote) = MergeLiveDiscoveryEntries(
                         catalogEntries,
@@ -4957,7 +5009,7 @@ public sealed class CliMenuRunner
                             string.IsNullOrWhiteSpace(m.Description) ? m.DisplayName : m.Description)),
                         providerCode);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     discoveryNote = $"Could not query live Gemini models ({_secretRedactor.Redact(ex.Message)}); showing curated recommendations.";
                 }
@@ -4975,10 +5027,12 @@ public sealed class CliMenuRunner
                 try
                 {
                     var explicitApiKey = sessionOptions.ApiKey;
+                    var requestTimeout = ResolveSessionTimeout(sessionOptions, currentSettings);
                     var copilotModels = TerminalUx.RunWithSpinner(
                         "Querying GitHub Copilot SDK models...",
-                        () => _workflow.ListCopilotModels(explicitApiKey),
-                        color);
+                        () => _workflow.ListCopilotModels(explicitApiKey, _cancellationToken, requestTimeout),
+                        color,
+                        cancellationToken: _cancellationToken);
                     (liveModelIds, discoveryNote) = MergeLiveDiscoveryEntries(
                         catalogEntries,
                         copilotModels.Select(m => new ModelRecommendation(
@@ -4988,7 +5042,7 @@ public sealed class CliMenuRunner
                             "Available on your GitHub Copilot subscription")),
                         providerCode);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     discoveryNote = $"Could not query live Copilot models ({_secretRedactor.Redact(ex.Message)}); showing curated recommendations.";
                 }
@@ -5018,13 +5072,17 @@ public sealed class CliMenuRunner
                     var explicitApiKey = sessionOptions.ApiKey;
                     var explicitBaseUrl = sessionOptions.OpenAiBaseUrl;
                     var persistedBaseUrl = currentSettings.OpenAiBaseUrl;
+                    var requestTimeout = ResolveSessionTimeout(sessionOptions, currentSettings);
                     var catalog = TerminalUx.RunWithSpinner(
                         $"Discovering OpenAI Gateway models ({gatewayConfig.BaseUrl})...",
                         () => _workflow.ListOpenAiModelCatalog(
                             explicitApiKey,
                             explicitBaseUrl,
-                            persistedBaseUrl),
-                        color);
+                            persistedBaseUrl,
+                            _cancellationToken,
+                            requestTimeout),
+                        color,
+                        cancellationToken: _cancellationToken);
                     unsupportedHints = catalog.UnsupportedModelCapabilities;
                     (liveModelIds, discoveryNote) = MergeLiveDiscoveryEntries(
                         catalogEntries,
@@ -5037,7 +5095,7 @@ public sealed class CliMenuRunner
                                 : $"Available via OpenAI Gateway ({m.OwnedBy})")),
                         providerCode);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     discoveryNote = $"Could not query live OpenAI Gateway models ({_secretRedactor.Redact(ex.Message)}); showing curated recommendations.";
                 }
@@ -5067,13 +5125,17 @@ public sealed class CliMenuRunner
                     var explicitApiKey = sessionOptions.ApiKey;
                     var explicitBaseUrl = sessionOptions.OpenAiBaseUrl;
                     var persistedXaiUrl = currentSettings.XaiBaseUrl;
+                    var requestTimeout = ResolveSessionTimeout(sessionOptions, currentSettings);
                     var catalog = TerminalUx.RunWithSpinner(
                         $"Discovering xAI Grok models ({xaiConfig.BaseUrl})...",
                         () => _workflow.ListXaiModelCatalog(
                             explicitApiKey,
                             explicitBaseUrl,
-                            persistedXaiUrl),
-                        color);
+                            persistedXaiUrl,
+                            _cancellationToken,
+                            requestTimeout),
+                        color,
+                        cancellationToken: _cancellationToken);
                     unsupportedHints = catalog.UnsupportedModelCapabilities;
                     (liveModelIds, discoveryNote) = MergeLiveDiscoveryEntries(
                         catalogEntries,
@@ -5086,7 +5148,7 @@ public sealed class CliMenuRunner
                                 : $"Available via xAI ({m.OwnedBy})")),
                         providerCode);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     discoveryNote = $"Could not query live xAI Grok models ({_secretRedactor.Redact(ex.Message)}); showing curated recommendations.";
                 }
@@ -5544,7 +5606,7 @@ public sealed class CliMenuRunner
         var secret = _secretProvider.Resolve(sessionOptions.ApiKey);
         color.WriteMuted(_runtimeEnvService.FormatRuntimeBanner(runtimeInfo, secret).TrimEnd());
         color.WriteLine();
-        _diagnosticService.RenderStatusTable(sessionOptions, color.InnerWriter, currentSettings, _secretRedactor);
+        _diagnosticService.RenderStatusTable(sessionOptions, color.InnerWriter, currentSettings, _secretRedactor, _cancellationToken);
     }
 
     private void DisplayPersistedSettingsJson(
@@ -5561,13 +5623,16 @@ public sealed class CliMenuRunner
         TextReader input,
         ConsoleColorWriter color)
     {
+        _cancellationToken.ThrowIfCancellationRequested();
+        var requestTimeout = ResolveSessionTimeout(sessionOptions, currentSettings);
         var provider = _diagnosticService.ResolveEffectiveProvider(sessionOptions, currentSettings);
         if (provider == AiProviderType.GitHubCopilot)
         {
             var copilotModels = TerminalUx.RunWithSpinner(
                 "Querying GitHub Copilot SDK models...",
-                () => _workflow.ListCopilotModels(sessionOptions.ApiKey),
-                color);
+                () => _workflow.ListCopilotModels(sessionOptions.ApiKey, _cancellationToken, requestTimeout),
+                color,
+                cancellationToken: _cancellationToken);
             color.WriteHeader("Available GitHub Copilot SDK Models:");
             foreach (var model in copilotModels)
             {
@@ -5599,8 +5664,11 @@ public sealed class CliMenuRunner
                         () => _workflow.ListOpenAiModelCatalog(
                             sessionOptions.ApiKey,
                             sessionOptions.OpenAiBaseUrl,
-                            currentSettings.OpenAiBaseUrl),
-                        color);
+                            currentSettings.OpenAiBaseUrl,
+                            _cancellationToken,
+                            requestTimeout),
+                        color,
+                        cancellationToken: _cancellationToken);
                     if (catalog.SupportedModels.Count > 0)
                     {
                         color.WriteHeader($"Available OpenAI Gateway Models ({gatewayConfig.BaseUrl}):");
@@ -5615,7 +5683,7 @@ public sealed class CliMenuRunner
 
                     color.WriteWarning("  [i] Gateway returned no compatible chat/responses models; showing curated recommendations.");
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     color.WriteWarning($"  [!] Could not query live OpenAI Gateway models ({_secretRedactor.Redact(ex.Message)}); showing curated recommendations.");
                 }
@@ -5657,8 +5725,11 @@ public sealed class CliMenuRunner
                         () => _workflow.ListXaiModelCatalog(
                             sessionOptions.ApiKey,
                             sessionOptions.OpenAiBaseUrl,
-                            currentSettings.XaiBaseUrl),
-                        color);
+                            currentSettings.XaiBaseUrl,
+                            _cancellationToken,
+                            requestTimeout),
+                        color,
+                        cancellationToken: _cancellationToken);
                     if (catalog.SupportedModels.Count > 0)
                     {
                         color.WriteHeader($"Available xAI Grok Models ({xaiConfig.BaseUrl}):");
@@ -5673,7 +5744,7 @@ public sealed class CliMenuRunner
 
                     color.WriteWarning("  [i] xAI API returned no compatible chat/responses models; showing curated recommendations.");
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     color.WriteWarning($"  [!] Could not query live xAI Grok models ({_secretRedactor.Redact(ex.Message)}); showing curated recommendations.");
                 }
@@ -5714,8 +5785,12 @@ public sealed class CliMenuRunner
                 {
                     var catalog = TerminalUx.RunWithSpinner(
                         $"Discovering Azure OpenAI / Foundry models ({azureConfig.BaseUrl})...",
-                        () => _workflow.ProviderOrchestrator.OpenAiGateway.ListModelCatalog(azureConfig),
-                        color);
+                        () => _workflow.ProviderOrchestrator.OpenAiGateway.ListModelCatalog(
+                            azureConfig,
+                            _cancellationToken,
+                            requestTimeout),
+                        color,
+                        cancellationToken: _cancellationToken);
                     if (catalog.SupportedModels.Count > 0)
                     {
                         color.WriteHeader($"Available Azure OpenAI Models ({azureConfig.BaseUrl}):");
@@ -5730,7 +5805,7 @@ public sealed class CliMenuRunner
 
                     color.WriteWarning("  [i] Azure endpoint returned no models; showing curated recommendations.");
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     var safeMsg = _secretRedactor.Redact(SecretRedactor.RedactPatterns(ex.Message));
                     color.WriteWarning($"  [!] Could not query live Azure OpenAI models ({safeMsg}); showing curated recommendations.");
@@ -5762,8 +5837,13 @@ public sealed class CliMenuRunner
                 {
                     var anthropicModels = TerminalUx.RunWithSpinner(
                         "Discovering Anthropic Claude models...",
-                        () => _apiKeyService.ListAnthropicModels(anthropicKey, sessionOptions.OpenAiBaseUrl),
-                        color);
+                        () => _apiKeyService.ListAnthropicModels(
+                            anthropicKey,
+                            sessionOptions.OpenAiBaseUrl,
+                            _cancellationToken,
+                            requestTimeout),
+                        color,
+                        cancellationToken: _cancellationToken);
                     if (anthropicModels.Count > 0)
                     {
                         color.WriteHeader("Available Anthropic Claude Models:");
@@ -5777,7 +5857,7 @@ public sealed class CliMenuRunner
 
                     color.WriteWarning("  [i] Anthropic API returned no models; showing curated recommendations.");
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     var safeMsg = _secretRedactor.Redact(SecretRedactor.RedactPatterns(ex.Message));
                     color.WriteWarning($"  [!] Could not query live Anthropic Claude models ({safeMsg}); showing curated recommendations.");
@@ -5814,8 +5894,9 @@ public sealed class CliMenuRunner
             {
                 var models = TerminalUx.RunWithSpinner(
                     "Querying Gemini models...",
-                    () => _workflow.ListGeminiModels(secret.ApiKey!),
-                    color);
+                    () => _workflow.ListGeminiModels(secret.ApiKey!, _cancellationToken, requestTimeout),
+                    color,
+                    cancellationToken: _cancellationToken);
                 if (models.Count > 0)
                 {
                     color.WriteHeader("Available Gemini Models (generateContent):");
@@ -5829,7 +5910,7 @@ public sealed class CliMenuRunner
 
                 color.WriteWarning("  [i] Gemini API returned no models; showing curated recommendations.");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 var safeMsg = _secretRedactor.Redact(SecretRedactor.RedactPatterns(ex.Message));
                 color.WriteWarning($"  [!] Could not query live Gemini models ({safeMsg}); showing curated recommendations.");
