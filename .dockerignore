@@ -1,0 +1,30 @@
+# Version control, CI, editor, docs, manifests, scripts, and tests
+.git
+.github
+.vscode
+docs
+k8s
+schemas
+scripts
+tests
+README.md
+LICENSE
+
+# Build outputs, caches, and test results
+**/bin
+**/obj
+artifacts
+output
+.nuget
+TestResults
+CodeCoverage
+*.binlog
+*.trx
+*.nupkg
+*.snupkg
+
+# Local secrets and runtime settings (never bake into image layers)
+.env
+.env.*
+settings.json
+**/smart-backlog-assistant/settings.json

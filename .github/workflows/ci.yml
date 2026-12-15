@@ -122,3 +122,88 @@ jobs:
           } finally {
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $ciWorkspace
           }
+
+  container-smoke:
+    name: Container Build & Smoke (ubuntu-latest)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build hardened OCI image
+        shell: bash
+        env:
+          IMAGE_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker build \
+            -f Containerfile \
+            --build-arg COPILOT_SKIP_CLI_DOWNLOAD=true \
+            --build-arg IMAGE_VERSION=1.2.0-ci \
+            --build-arg IMAGE_REVISION="$IMAGE_REVISION" \
+            --build-arg IMAGE_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -t localhost/smart-backlog-assistant:ci \
+            .
+
+      - name: Verify non-root image metadata and headless offline smoke run
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE_TAG="localhost/smart-backlog-assistant:ci"
+
+          docker image inspect --format '{{json .Config.Labels}}' "$IMAGE_TAG"
+          CONTAINER_ENV="$(docker image inspect --format '{{join .Config.Env "\n"}}' "$IMAGE_TAG")"
+          printf '%s\n' "$CONTAINER_ENV"
+          printf '%s\n' "$CONTAINER_ENV" | grep -Fx "SBA_WORKSPACE_ROOT=/workspace"
+
+          TITLE_LABEL="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.title"}}' "$IMAGE_TAG")"
+          SOURCE_LABEL="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$IMAGE_TAG")"
+          LICENSE_LABEL="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.licenses"}}' "$IMAGE_TAG")"
+          [[ "$TITLE_LABEL" == "SmartBacklogAssistant" ]]
+          [[ "$SOURCE_LABEL" == "https://github.com/aleon1220/fde-sharp-backlog" ]]
+          [[ "$LICENSE_LABEL" == "MIT" ]]
+
+          CONTAINER_UID="$(docker run --rm --entrypoint id "$IMAGE_TAG" -u)"
+          CONTAINER_USER="$(docker run --rm --entrypoint id "$IMAGE_TAG" -un)"
+          echo "Container runtime user: $CONTAINER_USER ($CONTAINER_UID)"
+          [[ "$CONTAINER_UID" == "1654" ]]
+          [[ "$CONTAINER_UID" != "0" ]]
+          [[ "$CONTAINER_USER" == "app" ]]
+
+          # Verify default CMD works cleanly without external mounts under dropped capabilities
+          docker run --rm \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            -e NO_COLOR=1 \
+            "$IMAGE_TAG"
+
+          SMOKE_ROOT="${{ runner.temp }}/sba-container-smoke"
+          SMOKE_IN="$SMOKE_ROOT/in"
+          SMOKE_OUT="$SMOKE_ROOT/out"
+          mkdir -p "$SMOKE_IN" "$SMOKE_OUT"
+          chmod 0777 "$SMOKE_IN" "$SMOKE_OUT"
+          trap 'rm -rf "$SMOKE_ROOT"' EXIT
+
+          COMMON_FLAGS=(
+            --rm
+            --read-only
+            --cap-drop ALL
+            --security-opt no-new-privileges:true
+            --tmpfs /tmp
+            -e NO_COLOR=1
+            -v "$SMOKE_IN:/workspace/smart-backlog-assistant/in"
+            -v "$SMOKE_OUT:/workspace/smart-backlog-assistant/out"
+          )
+
+          docker run "${COMMON_FLAGS[@]}" "$IMAGE_TAG" status
+          docker run "${COMMON_FLAGS[@]}" "$IMAGE_TAG" draft "Verify Hardened Container Smoke" --type 01 --offline --non-interactive
+          docker run "${COMMON_FLAGS[@]}" "$IMAGE_TAG" process all --type 02 --offline --non-interactive
+
+          [[ -f "$SMOKE_IN/raw-notes.txt" ]]
+          MD_COUNT="$(find "$SMOKE_OUT" -maxdepth 1 -name '*.md' | wc -l)"
+          echo "Generated Markdown outputs in mounted /out: $MD_COUNT"
+          [[ "$MD_COUNT" -ge 2 ]]
+          ls -la "$SMOKE_OUT"
