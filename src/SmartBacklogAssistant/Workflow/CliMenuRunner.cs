@@ -1061,9 +1061,29 @@ public sealed class CliMenuRunner
     {
         var dryRun = args.Any(a => a.Equals("--dry-run", StringComparison.OrdinalIgnoreCase) || a.Equals("--preview", StringComparison.OrdinalIgnoreCase));
         var multiStory = args.Any(a => a.Equals("--multi", StringComparison.OrdinalIgnoreCase));
+        var refreshPrompts = args.Any(a => a.Equals("--refresh-prompts", StringComparison.OrdinalIgnoreCase));
         var jsonFlag = ParseOptionalJsonFlag(args);
         var typeInput = GetInlineFlagValue(args, "--type", "-t") ?? sessionOptions.BacklogTypeInput ?? "Type01";
-        var positional = ExtractPositionalTokens(args, "--type", "-t", "--json");
+        var promptSourceMode = GetInlineFlagValue(args, "--prompt-source");
+        if (!string.IsNullOrWhiteSpace(promptSourceMode))
+        {
+            _ = DynamicUserStoryPromptComposer.ParsePromptSourceMode(promptSourceMode);
+        }
+
+        var promptRef = GetInlineFlagValue(args, "--prompt-ref");
+        var promptRepo = GetInlineFlagValue(args, "--prompt-repo");
+        if (!string.IsNullOrWhiteSpace(promptRepo))
+        {
+            promptRepo = ExternalPromptRepositoryService.ValidateRepositorySlug(promptRepo);
+        }
+
+        var promptBranch = GetInlineFlagValue(args, "--prompt-branch");
+        if (!string.IsNullOrWhiteSpace(promptBranch))
+        {
+            promptBranch = ExternalPromptRepositoryService.ValidateBranchName(promptBranch);
+        }
+
+        var positional = ExtractPositionalTokens(args, "--type", "-t", "--json", "--prompt-source", "--prompt-ref", "--prompt-repo", "--prompt-branch");
         var target = positional.Count > 0 ? positional[0] : "all";
 
         var resolvedTarget = _workspaceService.ResolveInputTarget(target, workspace);
@@ -1082,7 +1102,12 @@ public sealed class CliMenuRunner
             JsonFileOut = jsonFlag ?? sessionOptions.JsonFileOut,
             BacklogTypeInput = typeInput,
             CombinedOutput = string.Equals(typeInput, "both", StringComparison.OrdinalIgnoreCase),
-            MultiStory = multiStory || sessionOptions.MultiStory
+            MultiStory = multiStory || sessionOptions.MultiStory,
+            PromptSourceMode = promptSourceMode ?? sessionOptions.PromptSourceMode,
+            PromptReference = promptRef ?? sessionOptions.PromptReference,
+            PromptRepository = promptRepo ?? sessionOptions.PromptRepository,
+            PromptBranch = promptBranch ?? sessionOptions.PromptBranch,
+            RefreshPrompts = refreshPrompts || sessionOptions.RefreshPrompts
         };
 
         ProcessFiles(filesToProcess, dryRun, baseWorkspace, ref effectiveOptions, ref currentSettings, input, output, color);
@@ -1090,7 +1115,12 @@ public sealed class CliMenuRunner
         {
             BacklogTypeInput = sessionOptions.BacklogTypeInput,
             JsonFileOut = sessionOptions.JsonFileOut,
-            MultiStory = sessionOptions.MultiStory
+            MultiStory = sessionOptions.MultiStory,
+            PromptSourceMode = sessionOptions.PromptSourceMode,
+            PromptReference = sessionOptions.PromptReference,
+            PromptRepository = sessionOptions.PromptRepository,
+            PromptBranch = sessionOptions.PromptBranch,
+            RefreshPrompts = false
         };
     }
 
@@ -1108,10 +1138,33 @@ public sealed class CliMenuRunner
         var webSearch = args.Any(a => a.Equals("--search", StringComparison.OrdinalIgnoreCase) || a.Equals("--web", StringComparison.OrdinalIgnoreCase));
         var showAlternatives = args.Any(a => a.Equals("--alternatives", StringComparison.OrdinalIgnoreCase) || a.Equals("--alts", StringComparison.OrdinalIgnoreCase));
         var multiStory = args.Any(a => a.Equals("--multi", StringComparison.OrdinalIgnoreCase));
+        var refreshPrompts = args.Any(a => a.Equals("--refresh-prompts", StringComparison.OrdinalIgnoreCase));
         var jsonFlag = ParseOptionalJsonFlag(args);
         var typeInput = GetInlineFlagValue(args, "--type", "-t") ?? "Type01";
         var explicitDetails = GetInlineFlagValue(args, "--details", "-d", "--context", "-c");
-        var positional = ExtractPositionalTokens(args, "--type", "-t", "--json", "--details", "-d", "--context", "-c");
+        var promptSourceMode = GetInlineFlagValue(args, "--prompt-source");
+        if (!string.IsNullOrWhiteSpace(promptSourceMode))
+        {
+            _ = DynamicUserStoryPromptComposer.ParsePromptSourceMode(promptSourceMode);
+        }
+
+        var promptRef = GetInlineFlagValue(args, "--prompt-ref");
+        var promptRepo = GetInlineFlagValue(args, "--prompt-repo");
+        if (!string.IsNullOrWhiteSpace(promptRepo))
+        {
+            promptRepo = ExternalPromptRepositoryService.ValidateRepositorySlug(promptRepo);
+        }
+
+        var promptBranch = GetInlineFlagValue(args, "--prompt-branch");
+        if (!string.IsNullOrWhiteSpace(promptBranch))
+        {
+            promptBranch = ExternalPromptRepositoryService.ValidateBranchName(promptBranch);
+        }
+
+        var positional = ExtractPositionalTokens(
+            args,
+            "--type", "-t", "--json", "--details", "-d", "--context", "-c",
+            "--prompt-source", "--prompt-ref", "--prompt-repo", "--prompt-branch");
 
         if (positional.Count == 0)
         {
@@ -1152,7 +1205,12 @@ public sealed class CliMenuRunner
                 GoalContext = effectiveDetails,
                 WebSearchGrounding = effectiveSearch,
                 ShowAlternatives = showAlternatives || sessionOptions.ShowAlternatives,
-                MultiStory = multiStory || sessionOptions.MultiStory
+                MultiStory = multiStory || sessionOptions.MultiStory,
+                PromptSourceMode = promptSourceMode ?? sessionOptions.PromptSourceMode,
+                PromptReference = promptRef ?? sessionOptions.PromptReference,
+                PromptRepository = promptRepo ?? sessionOptions.PromptRepository,
+                PromptBranch = promptBranch ?? sessionOptions.PromptBranch,
+                RefreshPrompts = refreshPrompts || sessionOptions.RefreshPrompts
             },
             input: input,
             output: output,

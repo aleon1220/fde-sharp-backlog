@@ -62,7 +62,7 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
 
 ## `/slash` Commands & `@filename` Context Mentions
 
-* **Core Workflow Commands:** `/wizard` (`/orchestrator`, `/bao`), `/generate`, `/process [all|<file>] [--dry-run]`, `/draft "<goal>" [-t 01|02|both] [--details "..."] [--search] [--preview]`, `/preview [--json] [file]`, `/copy [simple|clean|raw|md|title|story|desc|ac|alt1]`.
+* **Core Workflow Commands:** `/wizard` (`/orchestrator`, `/bao`), `/generate`, `/process [all|<file>] [--dry-run] [--multi] [--prompt-source <local|remote|auto>] [--prompt-ref <path>] [--refresh-prompts]`, `/draft "<goal>" [-t 01|02|both] [--details "..."] [--search] [--preview] [--multi] [--prompt-source <local|remote|auto>] [--prompt-ref <path>]`, `/preview [--json] [file]`, `/copy [simple|clean|raw|md|title|story|desc|ac|alt1]`.
 * **Configuration & Key Commands:** `/settings`, `/providers` (opens **AI Providers Management**), `/keys [status|set|validate|verify|clear|endpoint]`, `/status`, `/config [--show] [--json on|off] [--latest-pointer on|off] [--in <dir>] [--out <dir>] [--gateway-url <url>] [--wire-api <chat|responses>]`, `/provider [<name>]`, `/models`, `/verbosity <min|bal|det>`, `/log-level <level>`, `/log-format <text|json>`, `/verbose`, `/theme <agy|uv|kubectl>`, `/json [on|off]`, `/live [on|off]`.
 * **Session & Context Mentions:** `/help`, `/clear`, `/exit`, plus `@` or `@?` to list context files and `@raw-notes.txt` to process or attach discovery notes directly.
 
@@ -73,6 +73,7 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
 /provider grok
 /models
 /draft "Harden Linux Container Healthcheck" -t 02 -d "Include liveness probe intervals" --preview
+/process teams-transcript.txt --prompt-source auto --multi --preview
 /copy simple
 @raw-notes.txt Implement Async Audit CSV Export --preview
 /exit

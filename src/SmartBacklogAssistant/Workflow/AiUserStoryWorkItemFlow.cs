@@ -58,7 +58,9 @@ public sealed record WorkflowOptions(
     bool MultiStory = false,
     string? PromptRepository = null,
     string? PromptBranch = null,
-    bool RefreshPrompts = false);
+    bool RefreshPrompts = false,
+    string? PromptSourceMode = null,
+    string? PromptReference = null);
 
 public sealed class AiUserStoryWorkItemFlow
 {
@@ -107,6 +109,7 @@ public sealed class AiUserStoryWorkItemFlow
     private readonly ILogger<AiUserStoryWorkItemFlow> _logger;
     private readonly SecretRedactor? _secretRedactor;
     private readonly TimeProvider _timeProvider;
+    private readonly ExternalPromptRepositoryService _externalPromptRepositoryService;
 
     public AiUserStoryWorkItemFlow(
         RawDataCollector collector,
@@ -119,7 +122,8 @@ public sealed class AiUserStoryWorkItemFlow
         AiProviderOrchestrator? providerOrchestrator = null,
         ILoggerFactory? loggerFactory = null,
         OpenAiGatewayClient? openAiGatewayClient = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        ExternalPromptRepositoryService? externalPromptRepositoryService = null)
     {
         _collector = collector ?? throw new ArgumentNullException(nameof(collector));
         _promptService = promptService ?? throw new ArgumentNullException(nameof(promptService));
@@ -136,6 +140,10 @@ public sealed class AiUserStoryWorkItemFlow
             loggerFactory: _loggerFactory,
             openAiGatewayClient: openAiGatewayClient);
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _externalPromptRepositoryService = externalPromptRepositoryService ?? new ExternalPromptRepositoryService(
+            timeProvider: _timeProvider,
+            secretRedactor: _secretRedactor,
+            logger: _loggerFactory.CreateLogger<ExternalPromptRepositoryService>());
     }
 
     public string? LastSelectedModel { get; private set; }
@@ -143,6 +151,10 @@ public sealed class AiUserStoryWorkItemFlow
     public string? LastResolvedApiKey { get; private set; }
 
     public string? LastWebResearchFindings { get; private set; }
+
+    public string? LastComposedPrompt { get; private set; }
+
+    public string? LastPromptSource { get; private set; }
 
     public ProcessedOutcome? LastOutcome { get; private set; }
 
@@ -930,32 +942,93 @@ public sealed class AiUserStoryWorkItemFlow
 
         string promptSourceName;
         string renderedPrompt;
-        if (_promptService.TryLoadTemplate(selectedPromptPath, out var selectedTemplate, out var selectedSource))
+        var dynamicPromptMode = !string.IsNullOrWhiteSpace(options.PromptSourceMode)
+            ? DynamicUserStoryPromptComposer.ParsePromptSourceMode(options.PromptSourceMode)
+            : !string.IsNullOrWhiteSpace(options.PromptReference)
+                ? PromptSourceMode.Remote
+                : PromptSourceMode.Local;
+
+        DynamicComposedPrompt? composedDynamic = null;
+        if (dynamicPromptMode is PromptSourceMode.Remote or PromptSourceMode.Auto)
         {
-            promptSourceName = selectedSource;
-            auditPromptHashSource = selectedTemplate;
-            renderedPrompt = _promptService.RenderPromptFromTemplate(selectedTemplate, rawData);
+            var effectiveWorkspace = new WorkspacePathService(_providerOrchestrator.EnvironmentReader).Resolve(options.WorkspaceRoot);
+            var githubToken = _providerOrchestrator.EnvironmentReader("GITHUB_TOKEN")
+                ?? _providerOrchestrator.EnvironmentReader("GH_TOKEN");
+            var loadResult = _externalPromptRepositoryService.LoadPrompts(
+                effectiveWorkspace,
+                repository: options.PromptRepository,
+                branch: options.PromptBranch,
+                refresh: options.RefreshPrompts,
+                offline: options.GeminiLive == false,
+                githubToken: githubToken,
+                cancellationToken: cancellationToken);
+
+            var matched = DynamicUserStoryPromptComposer.SelectMatchingPrompt(
+                loadResult.Prompts,
+                dynamicPromptMode,
+                options.PromptReference,
+                rawData,
+                options.InputFilePath,
+                out var selectionReason);
+
+            if (matched is not null)
+            {
+                composedDynamic = DynamicUserStoryPromptComposer.Compose(
+                    matched,
+                    loadResult.Repository,
+                    loadResult.Branch,
+                    promptType,
+                    options.Verbosity,
+                    rawData,
+                    multiStory: options.MultiStory);
+                LogEvents.ExternalPromptComposed(_logger, dynamicPromptMode.ToString(), composedDynamic.PromptSourceId, selectionReason);
+                colorWriter.WriteMuted($"  [prompt] Dynamic '{composedDynamic.PromptSourceId}' ({loadResult.Status}; {selectionReason})");
+            }
+            else
+            {
+                colorWriter.WriteMuted($"  [prompt] {selectionReason} Falling back to built-in template.");
+            }
         }
-        else if (_promptService.TryLoadTemplate(options.PromptFilePath, out var fallbackTemplate, out var fallbackSource))
+
+        if (composedDynamic is not null)
         {
-            promptSourceName = fallbackSource;
-            auditPromptHashSource = fallbackTemplate;
-            renderedPrompt = _promptService.RenderPromptFromTemplate(fallbackTemplate, rawData);
+            promptSourceName = composedDynamic.PromptSourceId;
+            auditPromptHashSource = composedDynamic.TemplateWithoutRawData;
+            auditPromptSource = composedDynamic.PromptSourceId;
+            renderedPrompt = composedDynamic.RenderedPrompt;
         }
         else
         {
-            promptSourceName = "built-in-fallback";
-            auditPromptHashSource = "# AI User Story Work Item Flow\nAnalyze the following raw notes:\n{{RAW_DATA}}";
-            renderedPrompt = _promptService.RenderPromptFromTemplate(auditPromptHashSource, rawData);
+            if (_promptService.TryLoadTemplate(selectedPromptPath, out var selectedTemplate, out var selectedSource))
+            {
+                promptSourceName = selectedSource;
+                auditPromptHashSource = selectedTemplate;
+                renderedPrompt = _promptService.RenderPromptFromTemplate(selectedTemplate, rawData);
+            }
+            else if (_promptService.TryLoadTemplate(options.PromptFilePath, out var fallbackTemplate, out var fallbackSource))
+            {
+                promptSourceName = fallbackSource;
+                auditPromptHashSource = fallbackTemplate;
+                renderedPrompt = _promptService.RenderPromptFromTemplate(fallbackTemplate, rawData);
+            }
+            else
+            {
+                promptSourceName = "built-in-fallback";
+                auditPromptHashSource = "# AI User Story Work Item Flow\nAnalyze the following raw notes:\n{{RAW_DATA}}";
+                renderedPrompt = _promptService.RenderPromptFromTemplate(auditPromptHashSource, rawData);
+            }
+
+            if (options.MultiStory)
+            {
+                renderedPrompt = PromptTemplateService.AppendMultiStoryInstructions(renderedPrompt, promptType);
+            }
+
+            auditPromptSource = SanitizePromptSource(existingSelectedPrompt ?? selectedPromptPath);
         }
 
-        if (options.MultiStory)
-        {
-            renderedPrompt = PromptTemplateService.AppendMultiStoryInstructions(renderedPrompt, promptType);
-        }
-
-        auditPromptSource = SanitizePromptSource(existingSelectedPrompt ?? selectedPromptPath);
         auditPromptCharLength = renderedPrompt.Length;
+        LastComposedPrompt = renderedPrompt;
+        LastPromptSource = auditPromptSource;
         LogEvents.PromptRendered(_logger, promptSourceName, promptType.ToString(), renderedPrompt.Length);
 
         if (provider == AiProviderType.ManualPrompt)
@@ -1320,7 +1393,8 @@ public sealed class AiUserStoryWorkItemFlow
         var ticketMetadata = BuildTicketMetadata(
             provider,
             modelName ?? runtimeInfo.EnabledAiModel,
-            existingSelectedPrompt ?? selectedPromptPath);
+            auditPromptSource,
+            auditPromptHashSource);
 
         var formattedTickets = new List<JiraBacklogTicket>(outcomes.Count * (isCombinedType ? 2 : 1));
         foreach (var extracted in outcomes)
@@ -1771,6 +1845,7 @@ public sealed class AiUserStoryWorkItemFlow
 
                         currentOptions = currentOptions with
                         {
+                            RefreshPrompts = false,
                             BacklogTypeInput = currentOptions.BacklogTypeInput ?? (lastTicket.BacklogType == BacklogType.Type02 ? "Type02" : "Type01")
                         };
                         continue;
@@ -1795,6 +1870,7 @@ public sealed class AiUserStoryWorkItemFlow
                         circuitBreaker.RecordSuccess();
                         currentOptions = currentOptions with
                         {
+                            RefreshPrompts = false,
                             ApiKey = LastResolvedApiKey ?? currentOptions.ApiKey,
                             ModelName = LastSelectedModel ?? currentOptions.ModelName,
                             BacklogTypeInput = currentOptions.BacklogTypeInput ?? (lastTicket.BacklogType == BacklogType.Type02 ? "Type02" : "Type01")
@@ -2404,11 +2480,17 @@ public sealed class AiUserStoryWorkItemFlow
     private TicketMetadata BuildTicketMetadata(
         AiProviderType provider,
         string? resolvedModel,
-        string promptPath)
+        string? promptPath,
+        string? promptTemplateOverride = null)
     {
-        var promptHashSource = _promptService.TryLoadTemplate(promptPath, out var rawTemplate, out _)
-            ? rawTemplate
+        var fallbackPath = string.IsNullOrWhiteSpace(promptPath)
+            ? PromptTemplateService.DefaultPromptFilePath
             : promptPath;
+        var promptHashSource = !string.IsNullOrWhiteSpace(promptTemplateOverride)
+            ? promptTemplateOverride
+            : _promptService.TryLoadTemplate(fallbackPath, out var rawTemplate, out _)
+                ? rawTemplate
+                : fallbackPath;
         var promptHash = TicketMetadata.ComputePromptHash(promptHashSource);
         var sanitizedPromptSource = SanitizePromptSource(promptPath);
         if (_secretRedactor is not null)
@@ -2449,7 +2531,13 @@ public sealed class AiUserStoryWorkItemFlow
             return PromptTemplateService.DefaultPromptFilePath;
         }
 
-        var slashNormalized = promptPath.Trim().Replace('\\', '/');
+        var trimmed = promptPath.Trim();
+        if (trimmed.StartsWith("remote:", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        var slashNormalized = trimmed.Replace('\\', '/');
         var promptsMarker = "/prompts/";
         var markerIndex = slashNormalized.LastIndexOf(promptsMarker, StringComparison.OrdinalIgnoreCase);
         if (markerIndex >= 0)
