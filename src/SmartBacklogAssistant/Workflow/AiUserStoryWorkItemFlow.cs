@@ -55,7 +55,10 @@ public sealed record WorkflowOptions(
     TimeSpan? TimeoutOverride = null,
     bool ShowMetrics = false,
     string? AuditOutputPath = null,
-    bool MultiStory = false);
+    bool MultiStory = false,
+    string? PromptRepository = null,
+    string? PromptBranch = null,
+    bool RefreshPrompts = false);
 
 public sealed class AiUserStoryWorkItemFlow
 {

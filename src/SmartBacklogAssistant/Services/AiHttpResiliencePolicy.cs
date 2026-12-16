@@ -9,7 +9,8 @@ public readonly record struct AiHttpResponseSnapshot(
     HttpStatusCode StatusCode,
     string ReasonPhrase,
     string Body,
-    TimeSpan? RetryAfter)
+    TimeSpan? RetryAfter,
+    string? ETag = null)
 {
     public int StatusCodeValue => (int)StatusCode;
 
@@ -189,7 +190,8 @@ public sealed class AiHttpResiliencePolicy
                     response.StatusCode,
                     response.ReasonPhrase ?? string.Empty,
                     body,
-                    retryAfter);
+                    retryAfter,
+                    ExtractETag(response.Headers));
             }
             catch (HttpRequestException ex) when (!cancellationToken.IsCancellationRequested && attempt < MaxRetries)
             {
@@ -267,7 +269,8 @@ public sealed class AiHttpResiliencePolicy
                     response.StatusCode,
                     response.ReasonPhrase ?? string.Empty,
                     body,
-                    retryAfter);
+                    retryAfter,
+                    ExtractETag(response.Headers));
             }
             catch (HttpRequestException ex) when (!cancellationToken.IsCancellationRequested && attempt < MaxRetries)
             {
@@ -334,5 +337,26 @@ public sealed class AiHttpResiliencePolicy
         }
 
         return Task.Delay(delay, cancellationToken);
+    }
+
+    private static string? ExtractETag(HttpResponseHeaders headers)
+    {
+        if (headers.ETag is { } etag)
+        {
+            return etag.ToString();
+        }
+
+        if (headers.TryGetValues("ETag", out var values))
+        {
+            foreach (var value in values)
+            {
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    return value.Trim();
+                }
+            }
+        }
+
+        return null;
     }
 }
