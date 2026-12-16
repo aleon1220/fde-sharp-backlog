@@ -102,4 +102,12 @@ backlog process all --strict-egress --offline
 SBA_MAX_INPUT_BYTES=512KB backlog process discovery.txt --provider openai --strict-egress --allow-sensitive
 ```
 
+## SRE Telemetry, Token Usage & Run Audit Manifests ([Issue #46](https://github.com/aleon1220/fde-sharp-backlog/issues/46))
+
+Operational runs can capture machine-readable latency, provider token usage, and secret-free provenance without polluting default terminal output:
+
+* **Per-Stage Timings & Quiet Defaults (`--metrics` / `--verbose`):** Tracks UTC timestamps, duration in milliseconds, and status (`ok`, `skipped`, `fallback`, `failed`, `cancelled`) across `Collect`, `Ground`, `Expand`, `Generate`, and `FormatSave`.
+* **Provider-Reported Token Usage (Zero Local Estimation):** Extracts `usageMetadata` in [`GeminiApiClient`](../../src/SmartBacklogAssistant/Services/GeminiApiClient.cs) and `usage` (Chat Completions + Responses API) in [`OpenAiGatewayClient`](../../src/SmartBacklogAssistant/Services/OpenAiGatewayClient.cs); leaves `tokenUsage` and `estimatedCostUsd` as `null` when omitted by a backend or in offline runs.
+* **Correlated `runId` & Redacted JSON Manifest (`--audit-out <path>`):** Shares the same `runId` across `stderr` diagnostic logs (`EventId = 4025` / `4026`) and the JSON manifest validated against [`schemas/run-audit.schema.json`](../../schemas/run-audit.schema.json). Manifests record only sanitized prompt paths, SHA-256 `promptHash`, and character lengths—never plaintext credentials, prompt bodies, or discovery notes—and are also persisted on runtime failures (`exit 1`) or `Ctrl+C` cancellations (`exit 130`).
+
 See also: [providers.md](providers.md) · [environment-variables.md](environment-variables.md) · [workspace.md](workspace.md) · [containers.md](../operations/containers.md) · [engineering-principles.md](../project/engineering-principles.md) · [archive.md](../archive.md)

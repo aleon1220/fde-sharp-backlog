@@ -24,7 +24,9 @@ public sealed record MultiProviderGenerationResult(
     string? GeneratedContent,
     string? ResolvedModel,
     string? ResolvedApiKey,
-    bool UsedLiveProvider);
+    bool UsedLiveProvider,
+    TokenUsageMetrics? TokenUsage = null,
+    long? ProviderDurationMs = null);
 
 /// <summary>
 /// Coordinates multi-provider AI execution across Google Gemini, GitHub Copilot SDK
@@ -179,7 +181,7 @@ public sealed class AiProviderOrchestrator
             result.UsedLiveProvider,
             result.GeneratedContent?.Length ?? 0,
             sw.ElapsedMilliseconds);
-        return result;
+        return result with { ProviderDurationMs = sw.ElapsedMilliseconds };
     }
 
     private MultiProviderGenerationResult ExecuteProviderCallCore(
@@ -273,7 +275,7 @@ public sealed class AiProviderOrchestrator
                     persistedBaseUrl: request.PersistedGatewayBaseUrl,
                     sourceDetail: gatewayConfig.ApiKeySourceDetail);
 
-                var content = _openAiGatewayClient.GenerateContent(
+                var payload = _openAiGatewayClient.GenerateContentWithUsage(
                     new OpenAiGatewayGenerationRequest(
                         ModelId: modelId,
                         Prompt: promptText,
@@ -287,10 +289,11 @@ public sealed class AiProviderOrchestrator
 
                 return new MultiProviderGenerationResult(
                     ProviderUsed: AiProviderType.OpenAiGateway,
-                    GeneratedContent: content,
+                    GeneratedContent: payload.Text,
                     ResolvedModel: modelId,
                     ResolvedApiKey: gatewayConfig.ApiKey,
-                    UsedLiveProvider: true);
+                    UsedLiveProvider: true,
+                    TokenUsage: payload.TokenUsage);
             }
 
             case AiProviderType.XaiGrok:
@@ -339,7 +342,7 @@ public sealed class AiProviderOrchestrator
                     persistedBaseUrl: request.PersistedGatewayBaseUrl,
                     sourceDetail: xaiConfig.ApiKeySourceDetail);
 
-                var content = _openAiGatewayClient.GenerateContent(
+                var payload = _openAiGatewayClient.GenerateContentWithUsage(
                     new OpenAiGatewayGenerationRequest(
                         ModelId: modelId,
                         Prompt: promptText,
@@ -354,10 +357,11 @@ public sealed class AiProviderOrchestrator
 
                 return new MultiProviderGenerationResult(
                     ProviderUsed: AiProviderType.XaiGrok,
-                    GeneratedContent: content,
+                    GeneratedContent: payload.Text,
                     ResolvedModel: modelId,
                     ResolvedApiKey: xaiConfig.ApiKey,
-                    UsedLiveProvider: true);
+                    UsedLiveProvider: true,
+                    TokenUsage: payload.TokenUsage);
             }
 
             case AiProviderType.AzureOpenAi:
@@ -432,7 +436,7 @@ public sealed class AiProviderOrchestrator
                             ? _environmentReader("AZURE_OPENAI_DEPLOYMENT")?.Trim() ?? "gpt-4o"
                             : request.ModelName.Trim();
 
-                        var content = _openAiGatewayClient.GenerateContent(
+                        var payload = _openAiGatewayClient.GenerateContentWithUsage(
                             new OpenAiGatewayGenerationRequest(
                                 ModelId: modelId,
                                 Prompt: promptText,
@@ -446,10 +450,11 @@ public sealed class AiProviderOrchestrator
 
                         return new MultiProviderGenerationResult(
                             ProviderUsed: AiProviderType.AzureOpenAi,
-                            GeneratedContent: content,
+                            GeneratedContent: payload.Text,
                             ResolvedModel: modelId,
                             ResolvedApiKey: azureGatewayConfig.ApiKey,
-                            UsedLiveProvider: true);
+                            UsedLiveProvider: true,
+                            TokenUsage: payload.TokenUsage);
                     }
                 }
 
@@ -526,7 +531,7 @@ public sealed class AiProviderOrchestrator
                 var modelId = string.IsNullOrWhiteSpace(request.ModelName)
                     ? RuntimeEnvironmentService.DefaultGeminiModel
                     : request.ModelName.Trim();
-                var content = _geminiApiClient.GenerateContent(
+                var payload = _geminiApiClient.GenerateContentWithUsage(
                     request.ApiKey!,
                     modelId,
                     promptText,
@@ -535,10 +540,11 @@ public sealed class AiProviderOrchestrator
 
                 return new MultiProviderGenerationResult(
                     ProviderUsed: AiProviderType.GoogleGemini,
-                    GeneratedContent: content,
+                    GeneratedContent: payload.Text,
                     ResolvedModel: modelId,
                     ResolvedApiKey: request.ApiKey,
-                    UsedLiveProvider: true);
+                    UsedLiveProvider: true,
+                    TokenUsage: payload.TokenUsage);
             }
 
             default:

@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/aleon1220/fde-sharp-backlog/blob/main/schemas/run-audit.schema.json",
+  "title": "SmartBacklogAssistant Run Audit Manifest",
+  "description": "Secret-free operational audit manifest generated via '--audit-out <path>' capturing run correlation ID, stage latency breakdown, provider-reported token usage, and outcome metadata without persisting raw inputs, prompts, or credentials (Issue #46).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "runId",
+    "timestampUtc",
+    "buildVersion",
+    "provider",
+    "model",
+    "promptSource",
+    "promptHash",
+    "promptCharLength",
+    "inputCharLength",
+    "usedLiveProvider",
+    "offlineFallback",
+    "latencySamplingPolicy",
+    "stages",
+    "tokenUsage",
+    "estimatedCostUsd",
+    "costEstimateBasis",
+    "generatedArtifacts",
+    "exitCode",
+    "outcome",
+    "errorSummary"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "runId": {
+      "type": "string",
+      "minLength": 8
+    },
+    "timestampUtc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "buildVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "provider": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model": {
+      "type": ["string", "null"]
+    },
+    "promptSource": {
+      "type": "string",
+      "minLength": 1
+    },
+    "promptHash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "promptCharLength": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "inputCharLength": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "usedLiveProvider": {
+      "type": "boolean"
+    },
+    "offlineFallback": {
+      "type": "boolean"
+    },
+    "latencySamplingPolicy": {
+      "type": "string",
+      "enum": ["per-run-full-capture"]
+    },
+    "stages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stage", "startedAtUtc", "endedAtUtc", "durationMs", "status"],
+        "properties": {
+          "stage": { "type": "string", "minLength": 1 },
+          "startedAtUtc": { "type": "string", "format": "date-time" },
+          "endedAtUtc": { "type": "string", "format": "date-time" },
+          "durationMs": { "type": "integer", "minimum": 0 },
+          "status": {
+            "type": "string",
+            "enum": ["ok", "skipped", "fallback", "failed", "cancelled"]
+          }
+        }
+      }
+    },
+    "tokenUsage": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "inputTokens": { "type": ["integer", "null"], "minimum": 0 },
+        "outputTokens": { "type": ["integer", "null"], "minimum": 0 },
+        "cacheReadTokens": { "type": ["integer", "null"], "minimum": 0 },
+        "reasoningTokens": { "type": ["integer", "null"], "minimum": 0 },
+        "totalTokens": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "estimatedCostUsd": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "costEstimateBasis": {
+      "type": ["string", "null"]
+    },
+    "generatedArtifacts": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "exitCode": {
+      "type": "integer"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": ["succeeded", "fallback", "failed", "cancelled"]
+    },
+    "errorSummary": {
+      "type": ["string", "null"]
+    }
+  }
+}

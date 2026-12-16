@@ -39,6 +39,10 @@ public sealed record OpenAiGatewayModel(
     string ModelId,
     string? OwnedBy = null);
 
+public sealed record OpenAiGenerationPayload(
+    string Text,
+    TokenUsageMetrics? TokenUsage);
+
 public sealed record OpenAiModelCatalogResult(
     IReadOnlyList<OpenAiGatewayModel> SupportedModels,
     IReadOnlyDictionary<string, IReadOnlyList<string>> UnsupportedModelCapabilities);
@@ -662,6 +666,12 @@ public sealed class OpenAiGatewayClient
     public string GenerateContent(
         OpenAiGatewayGenerationRequest request,
         OpenAiGatewayConfiguration? resolvedConfig = null,
+        CancellationToken cancellationToken = default) =>
+        GenerateContentWithUsage(request, resolvedConfig, cancellationToken).Text;
+
+    public OpenAiGenerationPayload GenerateContentWithUsage(
+        OpenAiGatewayGenerationRequest request,
+        OpenAiGatewayConfiguration? resolvedConfig = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -731,7 +741,9 @@ public sealed class OpenAiGatewayClient
 
         if (!string.IsNullOrWhiteSpace(text))
         {
-            return text;
+            return new OpenAiGenerationPayload(
+                text,
+                ExtractTokenUsage(document.RootElement));
         }
 
         throw new InvalidOperationException(
@@ -1316,6 +1328,50 @@ public sealed class OpenAiGatewayClient
 
     private static bool IsNonChatModelId(string modelId) =>
         NonChatModelTokens.Any(token => modelId.Contains(token, StringComparison.OrdinalIgnoreCase));
+
+    internal static TokenUsageMetrics? ExtractTokenUsage(JsonElement root)
+    {
+        JsonElement usage;
+        if (!root.TryGetProperty("usage", out usage) || usage.ValueKind != JsonValueKind.Object)
+        {
+            if (!root.TryGetProperty("response", out var responseElement) ||
+                responseElement.ValueKind != JsonValueKind.Object ||
+                !responseElement.TryGetProperty("usage", out usage) ||
+                usage.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+        }
+
+        var inputTokens = TryGetInt32(usage, "prompt_tokens") ?? TryGetInt32(usage, "input_tokens");
+        var outputTokens = TryGetInt32(usage, "completion_tokens") ?? TryGetInt32(usage, "output_tokens");
+        var cacheReadTokens = TryGetNestedInt32(usage, "prompt_tokens_details", "cached_tokens")
+                              ?? TryGetNestedInt32(usage, "input_tokens_details", "cached_tokens");
+        var reasoningTokens = TryGetNestedInt32(usage, "completion_tokens_details", "reasoning_tokens")
+                              ?? TryGetNestedInt32(usage, "output_tokens_details", "reasoning_tokens");
+        var totalTokens = TryGetInt32(usage, "total_tokens");
+
+        var metrics = new TokenUsageMetrics(
+            InputTokens: inputTokens,
+            OutputTokens: outputTokens,
+            CacheReadTokens: cacheReadTokens,
+            ReasoningTokens: reasoningTokens,
+            TotalTokens: totalTokens);
+
+        return metrics.HasAnyCount ? metrics : null;
+    }
+
+    private static int? TryGetInt32(JsonElement element, string propertyName) =>
+        element.TryGetProperty(propertyName, out var value) &&
+        value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt32(out var parsed)
+            ? parsed
+            : null;
+
+    private static int? TryGetNestedInt32(JsonElement element, string childObjectName, string propertyName) =>
+        element.TryGetProperty(childObjectName, out var child) && child.ValueKind == JsonValueKind.Object
+            ? TryGetInt32(child, propertyName)
+            : null;
 
     private static string GetString(JsonElement element, string propertyName) =>
         element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.String

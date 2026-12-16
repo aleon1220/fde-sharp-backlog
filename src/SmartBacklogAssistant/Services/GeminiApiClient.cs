@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using SmartBacklogAssistant.Domain;
 
 namespace SmartBacklogAssistant.Services;
 
@@ -25,6 +26,10 @@ public sealed record GeminiWebGroundingResult(
     IReadOnlyList<GeminiWebSource> Sources,
     bool Succeeded,
     string? Warning = null);
+
+public sealed record GeminiGenerationPayload(
+    string Text,
+    TokenUsageMetrics? TokenUsage);
 
 public sealed class GeminiApiClient
 {
@@ -124,6 +129,14 @@ public sealed class GeminiApiClient
         string modelId,
         string prompt,
         CancellationToken cancellationToken = default,
+        TimeSpan? requestTimeout = null) =>
+        GenerateContentWithUsage(apiKey, modelId, prompt, cancellationToken, requestTimeout).Text;
+
+    public GeminiGenerationPayload GenerateContentWithUsage(
+        string apiKey,
+        string modelId,
+        string prompt,
+        CancellationToken cancellationToken = default,
         TimeSpan? requestTimeout = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
@@ -152,7 +165,7 @@ public sealed class GeminiApiClient
         var text = ExtractCandidateText(document.RootElement);
         if (!string.IsNullOrWhiteSpace(text))
         {
-            return text;
+            return new GeminiGenerationPayload(text, ExtractUsageMetadata(document.RootElement));
         }
 
         throw new InvalidOperationException("Gemini returned no text candidate. Check the prompt and model response feedback.");
@@ -274,6 +287,38 @@ public sealed class GeminiApiClient
             {
                 return text;
             }
+        }
+
+        return null;
+    }
+
+    internal static TokenUsageMetrics? ExtractUsageMetadata(JsonElement root)
+    {
+        if (!root.TryGetProperty("usageMetadata", out var usage) || usage.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var metrics = new TokenUsageMetrics(
+            InputTokens: TryGetInt32(usage, "promptTokenCount"),
+            OutputTokens: TryGetInt32(usage, "candidatesTokenCount"),
+            CacheReadTokens: TryGetInt32(usage, "cachedContentTokenCount"),
+            ReasoningTokens: TryGetInt32(usage, "thoughtsTokenCount"),
+            TotalTokens: TryGetInt32(usage, "totalTokenCount"));
+
+        return metrics.HasAnyCount ? metrics : null;
+    }
+
+    private static int? TryGetInt32(JsonElement element, string propertyName)
+    {
+        if (!element.TryGetProperty(propertyName, out var value))
+        {
+            return null;
+        }
+
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var parsed))
+        {
+            return parsed;
         }
 
         return null;
