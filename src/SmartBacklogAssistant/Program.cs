@@ -49,7 +49,9 @@ public static class Program
         "--fallback-provider",
         "--audit-out",
         "--prompt-repo",
-        "--prompt-branch"
+        "--prompt-branch",
+        "--prompt-source",
+        "--prompt-ref"
     };
 
     private static readonly HashSet<string> OptionalBoolValueFlags = new(StringComparer.OrdinalIgnoreCase)
@@ -372,13 +374,14 @@ public static class Program
                     cancellationToken);
             }
 
+            var promptRepoService = externalPromptRepositoryService ?? new ExternalPromptRepositoryService(
+                secretRedactor: secretRedactor,
+                logger: loggerFactory.CreateLogger<ExternalPromptRepositoryService>());
+
             if (options.Subcommand == "prompts")
             {
                 currentStage = "prompts";
                 LogEvents.DispatchingCommand(programLogger, "prompts", initialWorkspace.ProjectRoot);
-                var promptRepoService = externalPromptRepositoryService ?? new ExternalPromptRepositoryService(
-                    secretRedactor: secretRedactor,
-                    logger: loggerFactory.CreateLogger<ExternalPromptRepositoryService>());
                 return RunPromptsCommand(
                     args,
                     options,
@@ -407,7 +410,8 @@ public static class Program
                 effectiveGeminiClient,
                 providerOrchestrator,
                 loggerFactory,
-                effectiveOpenAiGateway);
+                effectiveOpenAiGateway,
+                externalPromptRepositoryService: promptRepoService);
 
             if (ShouldLaunchMenu(args, options))
             {
@@ -715,6 +719,16 @@ public static class Program
         }
 
         var refreshPrompts = HasFlag(args, "--refresh-prompts");
+        string? promptSourceMode = null;
+        if (TryGetRequiredFlagValue(args, out var rawPromptSourceMode, "--prompt-source"))
+        {
+            _ = DynamicUserStoryPromptComposer.ParsePromptSourceMode(rawPromptSourceMode);
+            promptSourceMode = rawPromptSourceMode.Trim().ToLowerInvariant();
+        }
+
+        var promptReference = TryGetRequiredFlagValue(args, out var rawPromptRef, "--prompt-ref")
+            ? rawPromptRef.Trim()
+            : null;
 
         var showAlternatives = HasAnyFlag(args, "--alternatives", "--alts");
         var verbosityArg = GetArgValue(args, "--verbosity");
@@ -770,7 +784,9 @@ public static class Program
             MultiStory: multiStory,
             PromptRepository: promptRepository,
             PromptBranch: promptBranch,
-            RefreshPrompts: refreshPrompts);
+            RefreshPrompts: refreshPrompts,
+            PromptSourceMode: promptSourceMode,
+            PromptReference: promptReference);
     }
 
     public static bool ShouldLaunchMenu(string[] args, WorkflowOptions options)
@@ -2484,6 +2500,9 @@ public static class Program
                 output.WriteLine("  --metrics               Display per-stage latency, token usage, and reference cost telemetry");
                 output.WriteLine("  --audit-out <path>      Write secret-redacted JSON run audit manifest to file");
                 output.WriteLine("  --multi                 Extract multiple prioritized (P0-P3) stories from transcripts or specs");
+                output.WriteLine("  --prompt-source <mode>  Prompt origin: local (default), remote (fde-AI-prompts), or auto");
+                output.WriteLine("  --prompt-ref <path>     Explicit upstream prompt file/title (e.g. pdf-ops.md)");
+                output.WriteLine("  --refresh-prompts       Bypass upstream prompt TTL cache before processing");
                 output.WriteLine("  --offline               Use local deterministic draft without live API calls");
                 output.WriteLine("  --strict-egress         Halt before live AI call if secrets or SBA_MAX_INPUT_BYTES truncation occur");
                 output.WriteLine("  --allow-sensitive       Acknowledge and allow live AI egress despite secret/size findings");
@@ -2521,6 +2540,9 @@ public static class Program
                 output.WriteLine("  --metrics                  Display per-stage latency, token usage, and reference cost telemetry");
                 output.WriteLine("  --audit-out <path>         Write secret-redacted JSON run audit manifest to file");
                 output.WriteLine("  --multi                    Extract multiple prioritized (P0-P3) stories from input text");
+                output.WriteLine("  --prompt-source <mode>     Prompt origin: local (default), remote (fde-AI-prompts), or auto");
+                output.WriteLine("  --prompt-ref <path>        Explicit upstream prompt file/title (e.g. pdf-ops.md)");
+                output.WriteLine("  --refresh-prompts          Bypass upstream prompt TTL cache before drafting");
                 output.WriteLine("  --offline                  Draft deterministically without live API calls");
                 output.WriteLine("  --strict-egress            Halt before live AI call if secrets or SBA_MAX_INPUT_BYTES truncation occur");
                 output.WriteLine("  --allow-sensitive          Acknowledge and allow live AI egress despite secret/size findings");
@@ -2692,6 +2714,8 @@ public static class Program
         output.WriteLine("  --prompt-repo <owner/repo>   Upstream prompt repository override (default: aleon1220/fde-AI-prompts)");
         output.WriteLine("  --prompt-branch <ref>        Upstream prompt repository branch/ref override (default: main)");
         output.WriteLine("  --refresh-prompts            Bypass prompt TTL cache and revalidate upstream");
+        output.WriteLine("  --prompt-source <mode>       Dynamic prompt mode: local (default), remote, or auto");
+        output.WriteLine("  --prompt-ref <path>          Explicit upstream prompt file/title (e.g. pdf-ops.md)");
         output.WriteLine("  --api-key <key>              Provider API key or GitHub token");
         output.WriteLine("  -m, --model <name>           Model ID override");
         output.WriteLine("  --gateway-url <url>          OpenAI/xAI-compatible gateway base URL (env: OPENAI_BASE_URL / XAI_BASE_URL)");

@@ -624,4 +624,14 @@ internal static partial class LogEvents
         string branch,
         int entryCount,
         int skippedStubs);
+
+    [LoggerMessage(
+        EventId = 4029,
+        Level = LogLevel.Information,
+        Message = "Dynamic prompt composed [mode={Mode}]: source='{PromptSource}', reason='{Reason}'.")]
+    public static partial void ExternalPromptComposed(
+        ILogger logger,
+        string mode,
+        string promptSource,
+        string reason);
 }
