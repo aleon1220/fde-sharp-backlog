@@ -28,19 +28,23 @@ public sealed class JiraBacklogFormatter
     public JiraBacklogTicket Format(
         ProcessedOutcome outcome,
         BacklogType backlogType,
-        OutcomeVerbosity verbosity = OutcomeVerbosity.Balanced)
+        OutcomeVerbosity verbosity = OutcomeVerbosity.Balanced,
+        TicketMetadata? metadata = null)
     {
         ArgumentNullException.ThrowIfNull(outcome);
 
         return backlogType switch
         {
-            BacklogType.Type01 => FormatType01Complete(outcome, verbosity),
-            BacklogType.Type02 => FormatType02Schedule(outcome, verbosity),
+            BacklogType.Type01 => FormatType01Complete(outcome, verbosity, metadata),
+            BacklogType.Type02 => FormatType02Schedule(outcome, verbosity, metadata),
             _ => throw new ArgumentOutOfRangeException(nameof(backlogType), backlogType, "Unsupported backlog type.")
         };
     }
 
-    private static JiraBacklogTicket FormatType01Complete(ProcessedOutcome outcome, OutcomeVerbosity verbosity)
+    private static JiraBacklogTicket FormatType01Complete(
+        ProcessedOutcome outcome,
+        OutcomeVerbosity verbosity,
+        TicketMetadata? metadata)
     {
         var normalizedDescription = ResolveType01Description(outcome, verbosity);
         var sb = new StringBuilder();
@@ -78,7 +82,9 @@ public sealed class JiraBacklogFormatter
             UserStory: outcome.UserStory,
             AcceptanceCriteria: outcome.Scenarios,
             FormattedMarkdown: sb.ToString().TrimEnd().Replace("\r\n", "\n"),
-            Alternatives: outcome.Alternatives);
+            Alternatives: outcome.Alternatives,
+            Priority: outcome.Priority,
+            Metadata: metadata);
     }
 
     private static string? ResolveType01Description(ProcessedOutcome outcome, OutcomeVerbosity verbosity)
@@ -99,7 +105,10 @@ public sealed class JiraBacklogFormatter
         return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
     }
 
-    private static JiraBacklogTicket FormatType02Schedule(ProcessedOutcome outcome, OutcomeVerbosity verbosity)
+    private static JiraBacklogTicket FormatType02Schedule(
+        ProcessedOutcome outcome,
+        OutcomeVerbosity verbosity,
+        TicketMetadata? metadata)
     {
         var description = DescriptionFormatter.FormatWithVerbosity(outcome.Description, verbosity);
         var sb = new StringBuilder();
@@ -118,7 +127,9 @@ public sealed class JiraBacklogFormatter
             UserStory: null,
             AcceptanceCriteria: [],
             FormattedMarkdown: sb.ToString().TrimEnd().Replace("\r\n", "\n"),
-            Alternatives: outcome.Alternatives);
+            Alternatives: outcome.Alternatives,
+            Priority: outcome.Priority,
+            Metadata: metadata);
     }
 
     private static void AppendAlternativesSection(StringBuilder sb, IReadOnlyList<DraftAlternative>? alternatives)

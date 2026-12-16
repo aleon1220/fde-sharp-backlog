@@ -1,4 +1,7 @@
 using System.ComponentModel;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Serialization;
 
 namespace SmartBacklogAssistant.Domain;
 
@@ -155,6 +158,38 @@ public sealed record DraftAlternative(
     string Description);
 
 /// <summary>
+/// Standardized engineering triage priority level (<c>P0</c>–<c>P3</c>).
+/// </summary>
+public enum TicketPriority
+{
+    P0 = 0,
+    P1 = 1,
+    P2 = 2,
+    P3 = 3
+}
+
+/// <summary>
+/// Versioned provenance metadata envelope persisted alongside serialized Jira ticket JSON artifacts.
+/// </summary>
+public sealed record TicketMetadata(
+    [property: JsonPropertyName("schemaVersion")] string SchemaVersion,
+    [property: JsonPropertyName("generatedAtUtc")] DateTimeOffset GeneratedAtUtc,
+    [property: JsonPropertyName("provider")] string Provider,
+    [property: JsonPropertyName("model")] string? Model,
+    [property: JsonPropertyName("promptSource")] string PromptSource,
+    [property: JsonPropertyName("promptHash")] string PromptHash)
+{
+    public const string CurrentSchemaVersion = "1.0.0";
+
+    public static string ComputePromptHash(string content)
+    {
+        var normalized = (content ?? string.Empty).Replace("\r\n", "\n");
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        return Convert.ToHexString(hashBytes).ToLowerInvariant();
+    }
+}
+
+/// <summary>
 /// Outcome produced after collecting raw data, applying the prompt, and validating the result.
 /// </summary>
 public sealed record ProcessedOutcome(
@@ -165,7 +200,8 @@ public sealed record ProcessedOutcome(
     string Description,
     string UserStory,
     IReadOnlyList<GherkinScenario> Scenarios,
-    IReadOnlyList<DraftAlternative>? Alternatives = null);
+    IReadOnlyList<DraftAlternative>? Alternatives = null,
+    TicketPriority? Priority = null);
 
 /// <summary>
 /// Final Jira-ready artifact after human review and backlog type decision.
@@ -178,7 +214,9 @@ public sealed record JiraBacklogTicket(
     string? UserStory,
     IReadOnlyList<GherkinScenario> AcceptanceCriteria,
     string FormattedMarkdown,
-    IReadOnlyList<DraftAlternative>? Alternatives = null);
+    IReadOnlyList<DraftAlternative>? Alternatives = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TicketPriority? Priority = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TicketMetadata? Metadata = null);
 
 /// <summary>
 /// Ergonomic terminal theme styles inspired by contemporary CLI tools (Issue #3 &amp; Issue #5).
