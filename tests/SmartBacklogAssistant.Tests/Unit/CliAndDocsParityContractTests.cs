@@ -186,7 +186,7 @@ public sealed class CliAndDocsParityContractTests : IDisposable
             Assert.Contains(subcommand, combinedCliDocs);
         }
 
-        foreach (var documentedSubcommandHelp in new[] { "process", "draft", "preview", "status", "keys", "config", "models" })
+        foreach (var documentedSubcommandHelp in new[] { "process", "draft", "preview", "status", "keys", "config", "models", "prompts" })
         {
             var (subHelpCode, subHelpOut, _) = RunCli([documentedSubcommandHelp, "--help"]);
             Assert.Equal(CliExitCodes.Success, subHelpCode);

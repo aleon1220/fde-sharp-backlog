@@ -602,4 +602,26 @@ internal static partial class LogEvents
         ILogger logger,
         string runId,
         string auditPath);
+
+    [LoggerMessage(
+        EventId = 4027,
+        Level = LogLevel.Information,
+        Message = "External prompt cache hit [{Repo}@{Branch}]: entries={EntryCount}, mode={Mode}.")]
+    public static partial void ExternalPromptCacheHit(
+        ILogger logger,
+        string repo,
+        string branch,
+        int entryCount,
+        string mode);
+
+    [LoggerMessage(
+        EventId = 4028,
+        Level = LogLevel.Information,
+        Message = "External prompt repository synced [{Repo}@{Branch}]: entries={EntryCount}, skippedStubs={SkippedStubs}.")]
+    public static partial void ExternalPromptSynced(
+        ILogger logger,
+        string repo,
+        string branch,
+        int entryCount,
+        int skippedStubs);
 }
