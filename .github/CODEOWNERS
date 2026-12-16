@@ -1,0 +1,13 @@
+# Default ownership across all source files, docs, and scripts
+* @aleon1220
+
+# CI/CD workflows, security configs, Dependabot, and PR templates
+/.github/ @aleon1220
+
+# Contracts, prompt templates, container runtime, Kubernetes manifests, and deterministic NuGet supply chain
+/schemas/ @aleon1220
+/prompts/ @aleon1220
+/Containerfile @aleon1220
+/k8s/ @aleon1220
+/nuget.config @aleon1220
+/Directory.Build.props @aleon1220

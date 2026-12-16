@@ -33,4 +33,47 @@ gh run list --workflow release-binaries.yml --limit 3
 gh release view "$NEW_VERSION"
 ```
 
-See also: [install-binary.md](../getting-started/install-binary.md) · [containers.md](containers.md) · [Issue #59](https://github.com/aleon1220/fde-sharp-backlog/issues/59)
+## Milestone Cadence & Release Waves ([Issue #52](https://github.com/aleon1220/fde-sharp-backlog/issues/52))
+
+* **Sequenced Milestone Rhythm:** Scope is delivered in focused waves mapped to semver milestones and tagged GitHub Releases:
+  * **Milestone #1 (`release-fde-version`, closed):** Baseline CLI/TUI delivery, pre-production NuGet lockfile hardening, logging levels, OpenAI gateway support, and release packaging (`v1.0.0`).
+  * **Milestone #5 (`Tweaks 1.5`, closed):** Interactive orchestrator polish, workflow telemetry refinements, and grouped test runner output.
+  * **Milestone #2 (`v1.1.0-core-capabilities-and-polish`, closed):** 7-provider orchestration (`Copilot SDK`, Gemini, OpenAI, Grok, Azure, Claude, Manual), secret hygiene, interactive copy/picker flows, and Linux RAM key storage.
+  * **Milestone #4 (`v1.2.0-sre-hardening-and-batch-intelligence`, active):** Multi-provider redaction & `--verify`, `CancellationToken` & batch circuit-breaker, hardened non-root containers, exit-code/docs parity contracts, SRE telemetry & run audits, multi-story extraction (`P0`–`P3`), dynamic `fde-AI-prompts` composition, and release governance.
+  * **Milestone #3 (`v2.0.0-managed-fde-backlog`, planned):** Deeper SDLC/TDLC scanners, PDF/Docling ingestion, and managed FDE backlog automation.
+
+## Recommended `main` Branch Protection Ruleset
+
+* **Pull Request & Linear History Policy:** Configure a GitHub branch protection ruleset targeting `main` with:
+  * Require a pull request before merging (at least `1` approving review) and require review from [`.github/CODEOWNERS`](../../.github/CODEOWNERS).
+  * Require conversation resolution and linear commit history (squash merges recommended so each stacked or standalone PR links cleanly to `Closes #<n>` and [`.github/workflows/project-sync.yml`](../../.github/workflows/project-sync.yml)).
+  * Block force pushes and branch deletions on `main`.
+* **Required CI Status Checks ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) & [`.github/workflows/preprod-nuget-uat.yml`](../../.github/workflows/preprod-nuget-uat.yml)):**
+  * `Build, Test & Smoke (ubuntu-latest)`
+  * `Build, Test & Smoke (windows-latest)`
+  * `Container Build & Smoke (ubuntu-latest)`
+  * `NuGet Restore & UAT (ubuntu-latest)`
+  * `NuGet Restore & UAT (windows-latest)`
+  * `Analyze (csharp)`
+  * `Analyze (actions)`
+  * `GitGuardian Security Checks`
+
+## Automated Dependency Hygiene (Dependabot & Locked NuGet Restores)
+
+* **Weekly Automated PRs ([`.github/dependabot.yml`](../../.github/dependabot.yml)):** Opens up to `5` scoped PRs every Monday (`09:00 UTC`) across `nuget` (`Microsoft.Copilot.SDK`, `Microsoft.NET.Test.Sdk`, `xunit`, `xunit.runner.visualstudio`, `coverlet.collector`) and `github-actions` workflows (`chore(deps)` / `chore(ci)`).
+* **Locked-Mode Verification ([`Directory.Build.props`](../../Directory.Build.props)):** Because `RestoreLockedMode=true` is enforced on CI builds, every `nuget` Dependabot update must refresh both [`src/SmartBacklogAssistant/packages.lock.json`](../../src/SmartBacklogAssistant/packages.lock.json) and [`tests/SmartBacklogAssistant.Tests/packages.lock.json`](../../tests/SmartBacklogAssistant.Tests/packages.lock.json) cleanly before merging:
+
+```bash
+# Re-evaluate NuGet lockfiles cleanly after approving a Dependabot NuGet bump
+dotnet restore SmartBacklogAssistant.slnx --force-evaluate
+dotnet restore SmartBacklogAssistant.slnx --locked-mode
+dotnet build SmartBacklogAssistant.slnx -c Release -p:TreatWarningsAsErrors=true --no-restore
+./scripts/test.sh -c Release --no-build
+```
+
+## Companion `aleon1220/fde-AI-prompts` Pinning & Contract Compatibility
+
+* **Ref & Branch Pinning:** Production pipelines consuming remote prompts via `backlog process --prompt-source auto` or `backlog draft --prompt-ref ...` should pin verified upstream tags or release branches with `--prompt-branch <tag|branch>` rather than relying blindly on mutable refs.
+* **Cache Resilience & Contract Gates:** Upstream changes are bounded by ETag (`304 Not Modified`) / 60-minute TTL caching under `<workspace>/smart-backlog-assistant/prompt-cache/` with `--offline` fallback, and validated against [`ExternalPromptRepositoryTests`](../../tests/SmartBacklogAssistant.Tests/Unit/ExternalPromptRepositoryTests.cs) plus [`DynamicPromptComposerTests`](../../tests/SmartBacklogAssistant.Tests/Unit/DynamicPromptComposerTests.cs) to catch heterogeneous Markdown or JSON schema drift prior to release.
+
+See also: [install-binary.md](../getting-started/install-binary.md) · [containers.md](containers.md) · [github-project.md](github-project.md) · [Issue #52](https://github.com/aleon1220/fde-sharp-backlog/issues/52) · [Issue #59](https://github.com/aleon1220/fde-sharp-backlog/issues/59)
