@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using SmartBacklogAssistant.Domain;
@@ -12,6 +13,18 @@ namespace SmartBacklogAssistant.Services;
 /// </summary>
 public sealed class AiModelOrchestrator
 {
+    private static readonly Regex ExplicitPriorityRegex = new(
+        @"\bP([0-3])\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex NumberedListStartRegex = new(
+        @"^\d{1,2}[\.\)]\s+\S+",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex NamedSegmentHeaderRegex = new(
+        @"^(?:Decision|Story|Feature|Workstream|Topic|Requirement|Constraint|Action\s+Item)\s*(?:[A-Za-z0-9#\-]+)?\s*[:\-–]\s*\S+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
     private readonly ILogger<AiModelOrchestrator> _logger;
 
     public AiModelOrchestrator(ILogger<AiModelOrchestrator>? logger = null)
@@ -59,7 +72,7 @@ public sealed class AiModelOrchestrator
         }
 
         var guidanceMessage = BuildGuidanceMessage(provider, apiKey, generatedContent is not null, modelName);
-        var (title, description, userStory, scenarios, alternatives) = generatedContent is null
+        var (title, description, userStory, scenarios, alternatives, priority) = generatedContent is null
             ? ToDraft(ExtractStructuredDraft(rawData))
             : ParseGeneratedDraft(generatedContent);
 
@@ -73,7 +86,8 @@ public sealed class AiModelOrchestrator
             Description: description,
             UserStory: userStory,
             Scenarios: scenarios,
-            Alternatives: alternatives);
+            Alternatives: alternatives,
+            Priority: priority);
 
         ValidateOutcome(outcome, backlogType);
         LogEvents.OutcomeOrchestrated(
@@ -84,6 +98,246 @@ public sealed class AiModelOrchestrator
             outcome.Scenarios.Count,
             verbosity.ToString());
         return outcome;
+    }
+
+    public IReadOnlyList<ProcessedOutcome> ProcessMulti(
+        string rawData,
+        string renderedPrompt,
+        AiProviderType provider = AiProviderType.ManualPrompt,
+        string? apiKey = null,
+        string? generatedContent = null,
+        string? modelName = null,
+        BacklogType backlogType = BacklogType.Type01,
+        OutcomeVerbosity verbosity = OutcomeVerbosity.Balanced)
+    {
+        if (string.IsNullOrWhiteSpace(rawData))
+        {
+            throw new ArgumentException("Raw data is required for processing.", nameof(rawData));
+        }
+
+        if (string.IsNullOrWhiteSpace(renderedPrompt))
+        {
+            throw new ArgumentException("Rendered prompt is required for processing.", nameof(renderedPrompt));
+        }
+
+        var guidanceMessage = BuildGuidanceMessage(provider, apiKey, generatedContent is not null, modelName);
+        var results = new List<ProcessedOutcome>();
+
+        if (generatedContent is not null)
+        {
+            var sanitizedJson = ExtractJsonPayload(generatedContent);
+            using var document = System.Text.Json.JsonDocument.Parse(sanitizedJson);
+            var root = document.RootElement;
+
+            var itemElements = new List<System.Text.Json.JsonElement>();
+            if (root.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var element in root.EnumerateArray())
+                {
+                    if (element.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        itemElements.Add(element);
+                    }
+                }
+            }
+            else if (root.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                if (TryGetPropertyIgnoreCase(root, out var itemsArray, "stories", "Stories", "items", "Items", "tickets", "Tickets", "backlogItems") &&
+                    itemsArray.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    foreach (var element in itemsArray.EnumerateArray())
+                    {
+                        if (element.ValueKind == System.Text.Json.JsonValueKind.Object)
+                        {
+                            itemElements.Add(element);
+                        }
+                    }
+                }
+                else
+                {
+                    itemElements.Add(root);
+                }
+            }
+
+            foreach (var element in itemElements)
+            {
+                var (title, description, userStory, scenarios, alternatives, explicitPriority) = ParseGeneratedDraftElement(element);
+                if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(description))
+                {
+                    continue;
+                }
+
+                var effectiveTitle = string.IsNullOrWhiteSpace(title) ? "Extracted Backlog Item" : title.Trim();
+                var rawDesc = string.IsNullOrWhiteSpace(description)
+                    ? (!string.IsNullOrWhiteSpace(userStory) ? userStory : effectiveTitle)
+                    : description;
+                var effectiveDesc = DescriptionFormatter.FormatWithVerbosity(rawDesc, verbosity);
+                var effectiveStory = string.IsNullOrWhiteSpace(userStory)
+                    ? (backlogType == BacklogType.Type02 ? "Not specified in discovery notes." : $"As a stakeholder, I want {effectiveTitle}, so that team objectives are delivered.")
+                    : userStory;
+                var effectiveScenarios = scenarios.Count > 0 || backlogType == BacklogType.Type02
+                    ? scenarios
+                    : new[]
+                    {
+                        new GherkinScenario(
+                            "Discovery requirements for this item are active",
+                            "the team delivers the specified capability",
+                            "expected behavior and acceptance criteria are verified")
+                    };
+                var effectivePriority = explicitPriority ?? InferPriorityFromText(effectiveTitle, effectiveDesc, element.GetRawText());
+
+                var itemOutcome = new ProcessedOutcome(
+                    ProviderUsed: provider,
+                    RenderedPrompt: renderedPrompt,
+                    GuidanceMessage: guidanceMessage,
+                    Title: effectiveTitle,
+                    Description: effectiveDesc,
+                    UserStory: effectiveStory,
+                    Scenarios: effectiveScenarios,
+                    Alternatives: alternatives,
+                    Priority: effectivePriority);
+
+                ValidateOutcome(itemOutcome, backlogType);
+                LogEvents.OutcomeOrchestrated(
+                    _logger,
+                    itemOutcome.Title,
+                    provider.ToString(),
+                    backlogType.ToString(),
+                    itemOutcome.Scenarios.Count,
+                    verbosity.ToString());
+                results.Add(itemOutcome);
+            }
+        }
+        else
+        {
+            var segments = SplitRawDataForMultiStory(rawData);
+            foreach (var segment in segments)
+            {
+                var (rawTitle, rawDesc, userStory, scenario) = ExtractStructuredDraft(segment);
+                var cleanTitle = CleanMultiStorySegmentTitle(rawTitle);
+                var formattedDesc = DescriptionFormatter.FormatWithVerbosity(rawDesc, verbosity);
+                var priority = TryParsePriorityFromSegmentPrefix(segment)
+                    ?? InferPriorityFromText(cleanTitle, formattedDesc, segment);
+
+                var itemOutcome = new ProcessedOutcome(
+                    ProviderUsed: provider,
+                    RenderedPrompt: renderedPrompt,
+                    GuidanceMessage: guidanceMessage,
+                    Title: cleanTitle,
+                    Description: formattedDesc,
+                    UserStory: userStory,
+                    Scenarios: [scenario],
+                    Alternatives: null,
+                    Priority: priority);
+
+                ValidateOutcome(itemOutcome, backlogType);
+                LogEvents.OutcomeOrchestrated(
+                    _logger,
+                    itemOutcome.Title,
+                    provider.ToString(),
+                    backlogType.ToString(),
+                    itemOutcome.Scenarios.Count,
+                    verbosity.ToString());
+                results.Add(itemOutcome);
+            }
+        }
+
+        if (results.Count == 0)
+        {
+            throw new InvalidOperationException("Multi-story extraction did not produce any valid backlog items.");
+        }
+
+        return results;
+    }
+
+    public static TicketPriority? TryParsePriority(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var normalized = raw.Trim().ToLowerInvariant();
+        if (normalized.StartsWith("p0", StringComparison.Ordinal))
+        {
+            return TicketPriority.P0;
+        }
+
+        if (normalized.StartsWith("p1", StringComparison.Ordinal))
+        {
+            return TicketPriority.P1;
+        }
+
+        if (normalized.StartsWith("p2", StringComparison.Ordinal))
+        {
+            return TicketPriority.P2;
+        }
+
+        if (normalized.StartsWith("p3", StringComparison.Ordinal))
+        {
+            return TicketPriority.P3;
+        }
+
+        return normalized switch
+        {
+            "critical" or "blocker" or "sev0" or "sev-0" or "urgent" or "emergency" => TicketPriority.P0,
+            "high" or "sev1" or "sev-1" or "major" => TicketPriority.P1,
+            "medium" or "moderate" or "normal" or "sev2" or "sev-2" => TicketPriority.P2,
+            "low" or "minor" or "trivial" or "sev3" or "sev-3" => TicketPriority.P3,
+            _ => null
+        };
+    }
+
+    public static TicketPriority InferPriorityFromText(string? title, string? description, string? sourceBlock = null)
+    {
+        var combined = $"{title}\n{description}\n{sourceBlock}";
+        var match = ExplicitPriorityRegex.Match(combined);
+        if (match.Success)
+        {
+            return match.Groups[1].Value switch
+            {
+                "0" => TicketPriority.P0,
+                "1" => TicketPriority.P1,
+                "2" => TicketPriority.P2,
+                _ => TicketPriority.P3
+            };
+        }
+
+        var lower = combined.ToLowerInvariant();
+        if (lower.Contains("critical", StringComparison.Ordinal) ||
+            lower.Contains("blocker", StringComparison.Ordinal) ||
+            lower.Contains("security", StringComparison.Ordinal) ||
+            lower.Contains("vulnerability", StringComparison.Ordinal) ||
+            lower.Contains("outage", StringComparison.Ordinal) ||
+            lower.Contains("breach", StringComparison.Ordinal) ||
+            lower.Contains("credential", StringComparison.Ordinal) ||
+            lower.Contains("sev0", StringComparison.Ordinal))
+        {
+            return TicketPriority.P0;
+        }
+
+        if (lower.Contains("high priority", StringComparison.Ordinal) ||
+            lower.Contains("deadline", StringComparison.Ordinal) ||
+            lower.Contains("sla", StringComparison.Ordinal) ||
+            lower.Contains("failover", StringComparison.Ordinal) ||
+            lower.Contains("must ", StringComparison.Ordinal) ||
+            lower.Contains("migration", StringComparison.Ordinal) ||
+            lower.Contains("required", StringComparison.Ordinal))
+        {
+            return TicketPriority.P1;
+        }
+
+        if (lower.Contains("low priority", StringComparison.Ordinal) ||
+            lower.Contains("polish", StringComparison.Ordinal) ||
+            lower.Contains("cleanup", StringComparison.Ordinal) ||
+            lower.Contains("nice to have", StringComparison.Ordinal) ||
+            lower.Contains("minor", StringComparison.Ordinal) ||
+            lower.Contains("typo", StringComparison.Ordinal))
+        {
+            return TicketPriority.P3;
+        }
+
+        return TicketPriority.P2;
     }
 
     public GoalExpansionResult ParseGoalExpansionResponse(string generatedContent, string fallbackGoalTitle, OutcomeVerbosity verbosity = OutcomeVerbosity.Balanced)
@@ -229,11 +483,11 @@ public sealed class AiModelOrchestrator
         };
     }
 
-    private static (string Title, string Description, string UserStory, IReadOnlyList<GherkinScenario> Scenarios, IReadOnlyList<DraftAlternative>? Alternatives) ToDraft(
+    private static (string Title, string Description, string UserStory, IReadOnlyList<GherkinScenario> Scenarios, IReadOnlyList<DraftAlternative>? Alternatives, TicketPriority? Priority) ToDraft(
         (string Title, string Description, string UserStory, GherkinScenario Scenario) draft) =>
-        (draft.Title, draft.Description, draft.UserStory, [draft.Scenario], null);
+        (draft.Title, draft.Description, draft.UserStory, [draft.Scenario], null, null);
 
-    private static (string Title, string Description, string UserStory, IReadOnlyList<GherkinScenario> Scenarios, IReadOnlyList<DraftAlternative>? Alternatives) ParseGeneratedDraft(
+    private static (string Title, string Description, string UserStory, IReadOnlyList<GherkinScenario> Scenarios, IReadOnlyList<DraftAlternative>? Alternatives, TicketPriority? Priority) ParseGeneratedDraft(
         string generatedContent)
     {
         var sanitizedJson = ExtractJsonPayload(generatedContent);
@@ -244,9 +498,16 @@ public sealed class AiModelOrchestrator
             root = root[0];
         }
 
+        return ParseGeneratedDraftElement(root);
+    }
+
+    private static (string Title, string Description, string UserStory, IReadOnlyList<GherkinScenario> Scenarios, IReadOnlyList<DraftAlternative>? Alternatives, TicketPriority? Priority) ParseGeneratedDraftElement(
+        System.Text.Json.JsonElement root)
+    {
         var title = ReadFlexibleText(root, "title", "Title", "summary", "Summary", "headline");
         var description = ReadFlexibleText(root, "description", "Description", "details", "Details", "body", "Body");
         var userStory = ReadFlexibleText(root, "userStory", "UserStory", "user_story");
+        var priority = TryParsePriority(ReadFlexibleText(root, "priority", "Priority", "severity", "Severity"));
         var scenarios = new List<GherkinScenario>();
 
         if (TryGetPropertyIgnoreCase(root, out var scenarioElements, "scenarios", "Scenarios", "acceptanceCriteria", "AcceptanceCriteria") &&
@@ -274,7 +535,167 @@ public sealed class AiModelOrchestrator
         }
 
         var alternatives = ParseAlternativesFromJson(root);
-        return (title, description, userStory, scenarios, alternatives);
+        return (title, description, userStory, scenarios, alternatives, priority);
+    }
+
+    internal static IReadOnlyList<string> SplitRawDataForMultiStory(string rawData)
+    {
+        var rawLines = rawData.Replace("\r\n", "\n").Split('\n');
+        var explicitBoundaryCount = 0;
+        var topLevelNumberedCount = 0;
+
+        foreach (var rawLine in rawLines)
+        {
+            var trimmed = rawLine.Trim();
+            if (string.IsNullOrWhiteSpace(trimmed))
+            {
+                continue;
+            }
+
+            if (IsExplicitMultiStoryBoundary(trimmed))
+            {
+                explicitBoundaryCount++;
+            }
+            else if (!rawLine.StartsWith(' ') && !rawLine.StartsWith('\t') && NumberedListStartRegex.IsMatch(trimmed))
+            {
+                topLevelNumberedCount++;
+            }
+        }
+
+        var splitOnExplicit = explicitBoundaryCount >= 2;
+        var splitOnNumbered = !splitOnExplicit && topLevelNumberedCount >= 2;
+        if (!splitOnExplicit && !splitOnNumbered)
+        {
+            return [rawData];
+        }
+
+        var segments = new List<string>();
+        var current = new List<string>();
+
+        void FlushSegment()
+        {
+            while (current.Count > 0 && string.IsNullOrWhiteSpace(current[0]))
+            {
+                current.RemoveAt(0);
+            }
+
+            while (current.Count > 0 && string.IsNullOrWhiteSpace(current[^1]))
+            {
+                current.RemoveAt(current.Count - 1);
+            }
+
+            if (current.Count == 0)
+            {
+                return;
+            }
+
+            // Skip short transcript/file preamble headers when real boundary segments exist.
+            if (segments.Count == 0 && IsTranscriptPreambleOnly(current))
+            {
+                current.Clear();
+                return;
+            }
+
+            segments.Add(string.Join('\n', current));
+            current.Clear();
+        }
+
+        foreach (var rawLine in rawLines)
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed is "---" or "----")
+            {
+                FlushSegment();
+                continue;
+            }
+
+            var isBoundary = splitOnExplicit
+                ? IsExplicitMultiStoryBoundary(trimmed)
+                : (!rawLine.StartsWith(' ') && !rawLine.StartsWith('\t') && NumberedListStartRegex.IsMatch(trimmed));
+
+            if (isBoundary && current.Any(l => !string.IsNullOrWhiteSpace(l)))
+            {
+                FlushSegment();
+            }
+
+            current.Add(trimmed);
+        }
+
+        FlushSegment();
+        return segments.Count > 0 ? segments : [rawData];
+    }
+
+    private static bool IsExplicitMultiStoryBoundary(string trimmed)
+    {
+        if (trimmed.StartsWith("--- Context", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (trimmed.StartsWith("## ", StringComparison.Ordinal) ||
+            trimmed.StartsWith("### ", StringComparison.Ordinal))
+        {
+            var headingText = trimmed.TrimStart('#', ' ');
+            return !headingText.StartsWith("Suggested Actions", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return NamedSegmentHeaderRegex.IsMatch(trimmed);
+    }
+
+    private static bool IsTranscriptPreambleOnly(IReadOnlyList<string> lines)
+    {
+        if (lines.Count > 2)
+        {
+            return false;
+        }
+
+        return lines.All(l =>
+            l.StartsWith("Discovery Note", StringComparison.OrdinalIgnoreCase) ||
+            l.EndsWith(':') ||
+            l.Contains("transcript", StringComparison.OrdinalIgnoreCase) ||
+            l.Contains("notes", StringComparison.OrdinalIgnoreCase) ||
+            l.StartsWith("# ", StringComparison.Ordinal));
+    }
+
+    private static string CleanMultiStorySegmentTitle(string rawTitle)
+    {
+        var title = rawTitle.Trim();
+        while (title.StartsWith('#'))
+        {
+            title = title[1..].TrimStart();
+        }
+
+        var numberedMatch = Regex.Match(title, @"^\d{1,2}[\.\)]\s+(.+)$", RegexOptions.CultureInvariant);
+        if (numberedMatch.Success)
+        {
+            title = numberedMatch.Groups[1].Value.Trim();
+        }
+
+        var namedPrefixMatch = Regex.Match(
+            title,
+            @"^(?:Decision|Story|Feature|Workstream|Topic|Requirement|Constraint|Action\s+Item)\s*(?:[A-Za-z0-9#\-]+)?\s*[:\-–]\s*(.+)$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (namedPrefixMatch.Success)
+        {
+            title = namedPrefixMatch.Groups[1].Value.Trim();
+        }
+
+        title = Regex.Replace(title, @"\s*\[P[0-3]\]|\s*\(P[0-3]\)", string.Empty, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Trim();
+        return string.IsNullOrWhiteSpace(title) ? rawTitle.Trim() : title;
+    }
+
+    private static TicketPriority? TryParsePriorityFromSegmentPrefix(string segment)
+    {
+        var firstLine = segment
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(firstLine))
+        {
+            return null;
+        }
+
+        var match = ExplicitPriorityRegex.Match(firstLine);
+        return match.Success ? TryParsePriority(match.Value) : null;
     }
 
     private static IReadOnlyList<DraftAlternative>? ParseAlternativesFromJson(System.Text.Json.JsonElement root)

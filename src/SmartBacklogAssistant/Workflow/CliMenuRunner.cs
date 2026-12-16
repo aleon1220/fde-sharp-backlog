@@ -1060,6 +1060,7 @@ public sealed class CliMenuRunner
         ConsoleColorWriter color)
     {
         var dryRun = args.Any(a => a.Equals("--dry-run", StringComparison.OrdinalIgnoreCase) || a.Equals("--preview", StringComparison.OrdinalIgnoreCase));
+        var multiStory = args.Any(a => a.Equals("--multi", StringComparison.OrdinalIgnoreCase));
         var jsonFlag = ParseOptionalJsonFlag(args);
         var typeInput = GetInlineFlagValue(args, "--type", "-t") ?? sessionOptions.BacklogTypeInput ?? "Type01";
         var positional = ExtractPositionalTokens(args, "--type", "-t", "--json");
@@ -1080,14 +1081,16 @@ public sealed class CliMenuRunner
         {
             JsonFileOut = jsonFlag ?? sessionOptions.JsonFileOut,
             BacklogTypeInput = typeInput,
-            CombinedOutput = string.Equals(typeInput, "both", StringComparison.OrdinalIgnoreCase)
+            CombinedOutput = string.Equals(typeInput, "both", StringComparison.OrdinalIgnoreCase),
+            MultiStory = multiStory || sessionOptions.MultiStory
         };
 
         ProcessFiles(filesToProcess, dryRun, baseWorkspace, ref effectiveOptions, ref currentSettings, input, output, color);
         sessionOptions = effectiveOptions with
         {
             BacklogTypeInput = sessionOptions.BacklogTypeInput,
-            JsonFileOut = sessionOptions.JsonFileOut
+            JsonFileOut = sessionOptions.JsonFileOut,
+            MultiStory = sessionOptions.MultiStory
         };
     }
 
@@ -1104,6 +1107,7 @@ public sealed class CliMenuRunner
         var preview = args.Any(a => a.Equals("--preview", StringComparison.OrdinalIgnoreCase) || a.Equals("--dry-run", StringComparison.OrdinalIgnoreCase));
         var webSearch = args.Any(a => a.Equals("--search", StringComparison.OrdinalIgnoreCase) || a.Equals("--web", StringComparison.OrdinalIgnoreCase));
         var showAlternatives = args.Any(a => a.Equals("--alternatives", StringComparison.OrdinalIgnoreCase) || a.Equals("--alts", StringComparison.OrdinalIgnoreCase));
+        var multiStory = args.Any(a => a.Equals("--multi", StringComparison.OrdinalIgnoreCase));
         var jsonFlag = ParseOptionalJsonFlag(args);
         var typeInput = GetInlineFlagValue(args, "--type", "-t") ?? "Type01";
         var explicitDetails = GetInlineFlagValue(args, "--details", "-d", "--context", "-c");
@@ -1147,7 +1151,8 @@ public sealed class CliMenuRunner
                 OutputDirectory = preview ? null : sessionOptions.OutputDirectory,
                 GoalContext = effectiveDetails,
                 WebSearchGrounding = effectiveSearch,
-                ShowAlternatives = showAlternatives || sessionOptions.ShowAlternatives
+                ShowAlternatives = showAlternatives || sessionOptions.ShowAlternatives,
+                MultiStory = multiStory || sessionOptions.MultiStory
             },
             input: input,
             output: output,
@@ -1539,6 +1544,7 @@ public sealed class CliMenuRunner
             new("1", "Process All Files", $"{files.Count} queued", valueBadgeFg, valueBadgeBg, "Batch run all queued ./in files", IsSelectedValue: string.Equals(_lastSelectedProcessKey, "1", StringComparison.Ordinal)),
             new("2", "Select Single File (Orchestrator Review)", null, null, null, "Pick one file -> Preview, Verbosity, Refine & Copy", IsSelectedValue: string.Equals(_lastSelectedProcessKey, "2", StringComparison.Ordinal)),
             new("3", "Dry Run (Preview Only)", null, null, null, "Preview all files without writing", IsSelectedValue: string.Equals(_lastSelectedProcessKey, "3", StringComparison.Ordinal)),
+            new("4", "Multi-Story Extract (P0-P3 Review)", null, null, null, "Decompose transcript/spec into prioritized items to accept/re-type/skip", IsSelectedValue: string.Equals(_lastSelectedProcessKey, "4", StringComparison.Ordinal)),
             new("0", BackToLabel(returnState))
         };
 
@@ -1546,7 +1552,7 @@ public sealed class CliMenuRunner
         var choice = InteractiveSelector.SelectMenuOptionWithHighlight(
             options,
             initialIndex,
-            "Select an option (0-3, ↑/↓, b=back, q=quit, or @filename): ",
+            "Select an option (0-4, ↑/↓, b=back, q=quit, or @filename): ",
             input,
             color);
         if (choice is null)
@@ -1615,9 +1621,182 @@ public sealed class CliMenuRunner
                 _lastSelectedProcessKey = "3";
                 ProcessFiles(files, true, baseWorkspace, ref sessionOptions, ref currentSettings, input, output, color);
                 return MenuState.ProcessFiles;
+            case "4" or "m" or "multi":
+                _lastSelectedProcessKey = "4";
+                var targetFile = files.Count == 1 ? files[0] : SelectSingleFile(files, input, color);
+                if (targetFile is not null)
+                {
+                    return RunMultiStoryReviewLoop(
+                        targetFile,
+                        workspace,
+                        ref sessionOptions,
+                        ref currentSettings,
+                        baseWorkspace,
+                        input,
+                        output,
+                        color,
+                        returnState: MenuState.ProcessFiles);
+                }
+
+                return MenuState.ProcessFiles;
             default:
-                return WarnAndStay(color, choice, "0-3, b=back, q=quit, or @filename", MenuState.ProcessFiles);
+                return WarnAndStay(color, choice, "0-4, b=back, q=quit, or @filename", MenuState.ProcessFiles);
         }
+    }
+
+    private MenuState RunMultiStoryReviewLoop(
+        string filePath,
+        WorkspaceDirectories workspace,
+        ref WorkflowOptions sessionOptions,
+        ref CliSettings currentSettings,
+        WorkspaceDirectories baseWorkspace,
+        TextReader input,
+        TextWriter output,
+        ConsoleColorWriter color,
+        MenuState returnState)
+    {
+        color.WriteLine();
+        color.WriteSubHeader($"--- Multi-Story Extract & Priority Triage: '{Path.GetFileName(filePath)}' ---");
+        color.WriteColored("Format ([1] Type01 Story, [2] Type02 Schedule, [3] Both; optional 'min|bal|det') [default: 1]: ", ConsoleColor.Yellow);
+        var formatChoice = input.ReadLine();
+        if (formatChoice is null)
+        {
+            return MenuState.Exit;
+        }
+
+        var normalizedFormat = formatChoice.Trim().ToLowerInvariant();
+        if (normalizedFormat is "0" or "b" or "back" or "/back")
+        {
+            return returnState;
+        }
+
+        if (normalizedFormat is "q" or "quit" or "/exit" or "/quit")
+        {
+            return MenuState.Exit;
+        }
+
+        var (backlogType, combinedOutput, verbosity) = ParseGuidedFormatAndVerbosity(formatChoice, sessionOptions.Verbosity);
+        var extractOptions = sessionOptions with
+        {
+            InputFilePath = filePath,
+            GoalTitle = null,
+            BacklogTypeInput = backlogType,
+            CombinedOutput = combinedOutput,
+            Verbosity = verbosity,
+            DryRun = true,
+            OutputDirectory = null,
+            MultiStory = true
+        };
+
+        _workflow.Execute(extractOptions, input, output, _cancellationToken);
+        CacheResolvedWorkflowOptions(ref sessionOptions, ref currentSettings, baseWorkspace);
+
+        var extracted = _workflow.LastExtractedOutcomes;
+        if (extracted.Count == 0)
+        {
+            color.WriteWarning("  [!] No backlog items were extracted from this input.");
+            return returnState;
+        }
+
+        var acceptedTickets = new List<JiraBacklogTicket>();
+        for (var index = 0; index < extracted.Count; index++)
+        {
+            var item = extracted[index];
+            var itemBacklogType = backlogType;
+            var itemCombined = combinedOutput;
+
+            while (true)
+            {
+                var formatLabel = itemCombined ? "Both (Type01+Type02)" : itemBacklogType;
+                var priorityLabel = item.Priority?.ToString() ?? "P2";
+                color.WriteLine();
+                color.WriteSubHeader($"  [{index + 1}/{extracted.Count}] [{priorityLabel}] {item.Title} ({formatLabel})");
+                color.WriteMuted($"  Description: {item.Description}");
+                color.WriteColored($"Action for item {index + 1}/{extracted.Count} ([a]ccept, [r]e-type Type01/Type02, [s]kip, [b]ack) [default: a]: ", ConsoleColor.Yellow);
+
+                var actionLine = input.ReadLine();
+                if (actionLine is null)
+                {
+                    return MenuState.Exit;
+                }
+
+                var action = actionLine.Trim().ToLowerInvariant();
+                if (action is "b" or "back" or "/back")
+                {
+                    color.WriteMuted("  [i] Cancelled multi-story save; no additional files written.");
+                    return returnState;
+                }
+
+                if (action is "q" or "quit" or "/exit" or "/quit")
+                {
+                    return MenuState.Exit;
+                }
+
+                if (action is "s" or "skip")
+                {
+                    color.WriteMuted($"  [-] Skipped '{item.Title}'.");
+                    break;
+                }
+
+                if (action is "r" or "retype" or "t" or "type" or "1" or "01" or "type01" or "2" or "02" or "type02")
+                {
+                    itemCombined = false;
+                    itemBacklogType = action switch
+                    {
+                        "1" or "01" or "type01" => "Type01",
+                        "2" or "02" or "type02" => "Type02",
+                        _ => string.Equals(itemBacklogType, "Type02", StringComparison.OrdinalIgnoreCase)
+                            ? "Type01"
+                            : "Type02"
+                    };
+                    if (string.Equals(itemBacklogType, "Type01", StringComparison.OrdinalIgnoreCase) &&
+                        item.Scenarios.Count == 0)
+                    {
+                        item = item with
+                        {
+                            Scenarios =
+                            [
+                                new GherkinScenario(
+                                    "The requirement is scheduled for delivery",
+                                    "the implementation is deployed",
+                                    "acceptance criteria for this story are satisfied")
+                            ]
+                        };
+                    }
+
+                    continue;
+                }
+
+                if (action is "" or "a" or "accept")
+                {
+                    var formatted = _workflow.ReformatOutcome(item, itemBacklogType, itemCombined, verbosity);
+                    acceptedTickets.AddRange(formatted);
+                    color.WriteSuccess($"  [✓] Queued '{item.Title}' ({formatted.Count} artifact(s), priority={priorityLabel}).");
+                    break;
+                }
+
+                color.WriteWarning($"  [!] Unknown option '{actionLine.Trim()}'. Choose [a]ccept, [r]e-type, [s]kip, or [b]ack.");
+            }
+        }
+
+        if (acceptedTickets.Count == 0)
+        {
+            color.WriteMuted("  [i] No items accepted; no files written.");
+            return returnState;
+        }
+
+        var outputDir = sessionOptions.OutputDirectory ?? workspace.OutputDirectory;
+        var jsonFileOut = sessionOptions.JsonFileOut ?? currentSettings.JsonFileOut;
+        var canonicalPointer = sessionOptions.CanonicalLatestPointer ?? currentSettings.CanonicalLatestPointer;
+        var saved = _workflow.PersistTickets(
+            acceptedTickets,
+            outputDir,
+            jsonFileOut,
+            output,
+            ConsoleColorWriter.GetThemeCode(currentSettings.Theme),
+            canonicalPointer);
+        color.WriteSuccess($"Saved {saved.Count} multi-story ticket(s) to '{outputDir}'.");
+        return returnState;
     }
 
     private string? SelectSingleFile(IReadOnlyList<string> files, TextReader input, ConsoleColorWriter color)
@@ -1690,13 +1869,20 @@ public sealed class CliMenuRunner
 
             var ticket = _workflow.Execute(fileOptions, input, output, _cancellationToken);
             CacheResolvedWorkflowOptions(ref sessionOptions, ref currentSettings, baseWorkspace);
+            var ticketCount = Math.Max(1, _workflow.LastGeneratedTickets.Count);
             if (previewOnly)
             {
-                color.WriteSuccess($"[Preview] '{ticket.Title}' ({ticket.BacklogType} -> {ticket.JiraStage}). No files written.");
+                color.WriteSuccess(
+                    ticketCount == 1
+                        ? $"[Preview] '{ticket.Title}' ({ticket.BacklogType} -> {ticket.JiraStage}). No files written."
+                        : $"[Preview] Extracted {ticketCount} item(s) (first: '{ticket.Title}'). No files written.");
             }
             else
             {
-                color.WriteSuccess($"[✓] Completed '{ticket.Title}' ({ticket.BacklogType} -> {ticket.JiraStage}).");
+                color.WriteSuccess(
+                    ticketCount == 1
+                        ? $"[✓] Completed '{ticket.Title}' ({ticket.BacklogType} -> {ticket.JiraStage})."
+                        : $"[✓] Completed {ticketCount} item(s) (first: '{ticket.Title}').");
             }
         }
 

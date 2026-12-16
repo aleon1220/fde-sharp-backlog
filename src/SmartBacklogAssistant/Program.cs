@@ -77,6 +77,7 @@ public static class Program
         "--verbose", "-V",
         "--quiet", "-q",
         "--metrics",
+        "--multi",
         "--alternatives", "--alts",
         "--minimal", "--minimalistic", "--detailed",
         "--strict-egress",
@@ -673,6 +674,7 @@ public static class Program
         }
 
         var showMetrics = HasFlag(args, "--metrics");
+        var multiStory = HasFlag(args, "--multi");
         var auditOutputPath = TryGetRequiredFlagValue(args, out var parsedAuditOut, "--audit-out")
             ? parsedAuditOut.Trim()
             : null;
@@ -727,7 +729,8 @@ public static class Program
             TimeoutSeconds: timeoutSeconds,
             FallbackProviderInput: fallbackProviderInput,
             ShowMetrics: showMetrics,
-            AuditOutputPath: auditOutputPath);
+            AuditOutputPath: auditOutputPath,
+            MultiStory: multiStory);
     }
 
     public static bool ShouldLaunchMenu(string[] args, WorkflowOptions options)
@@ -758,7 +761,7 @@ public static class Program
             HasAnyFlag(args, "--goal", "--title") ||
             HasAnyFlag(args, "--details", "-d", "--context", "-c", "--search", "--web") ||
             HasAnyFlag(args, "--gemini-live", "--live", "--offline") ||
-            HasAnyFlag(args, "--list-models", "--dry-run", "--preview", "--combined") ||
+            HasAnyFlag(args, "--list-models", "--dry-run", "--preview", "--combined", "--multi") ||
             HasAnyFlag(args, "--json", "--json-out", "--no-json", "--no-json-out");
 
         return !hasDirectWorkflowFlag;
@@ -2331,6 +2334,7 @@ public static class Program
                 output.WriteLine("  --fallback-provider <target> Batch circuit-breaker failover target (offline|manual|gemini|copilot-sdk|openai|grok|azure|claude; env: SBA_CIRCUIT_BREAKER_THRESHOLD, default: 2)");
                 output.WriteLine("  --metrics               Display per-stage latency, token usage, and reference cost telemetry");
                 output.WriteLine("  --audit-out <path>      Write secret-redacted JSON run audit manifest to file");
+                output.WriteLine("  --multi                 Extract multiple prioritized (P0-P3) stories from transcripts or specs");
                 output.WriteLine("  --offline               Use local deterministic draft without live API calls");
                 output.WriteLine("  --strict-egress         Halt before live AI call if secrets or SBA_MAX_INPUT_BYTES truncation occur");
                 output.WriteLine("  --allow-sensitive       Acknowledge and allow live AI egress despite secret/size findings");
@@ -2367,6 +2371,7 @@ public static class Program
                 output.WriteLine("  --timeout <seconds>        Per-provider request timeout in seconds (1-3600; default: 120; env: SBA_PROVIDER_TIMEOUT_SECONDS)");
                 output.WriteLine("  --metrics                  Display per-stage latency, token usage, and reference cost telemetry");
                 output.WriteLine("  --audit-out <path>         Write secret-redacted JSON run audit manifest to file");
+                output.WriteLine("  --multi                    Extract multiple prioritized (P0-P3) stories from input text");
                 output.WriteLine("  --offline                  Draft deterministically without live API calls");
                 output.WriteLine("  --strict-egress            Halt before live AI call if secrets or SBA_MAX_INPUT_BYTES truncation occur");
                 output.WriteLine("  --allow-sensitive          Acknowledge and allow live AI egress despite secret/size findings");
@@ -2526,6 +2531,7 @@ public static class Program
         output.WriteLine("  --fallback-provider <target> Batch failover target when circuit breaker trips (offline|manual|gemini|copilot-sdk|openai|grok|azure|claude; env: SBA_CIRCUIT_BREAKER_THRESHOLD)");
         output.WriteLine("  --metrics                    Display per-stage latency, token usage, and reference cost telemetry");
         output.WriteLine("  --audit-out <path>           Write secret-redacted JSON run audit manifest to file");
+        output.WriteLine("  --multi                      Extract multiple prioritized (P0-P3) stories from transcripts or specs");
         output.WriteLine("  -d, --details <text>         Additional context/requirements for goal drafts");
         output.WriteLine("  --search, --web              Run Google Search grounding on goal drafts (Gemini Live)");
         output.WriteLine("  --offline / --live           Toggle live AI generation vs local deterministic drafting");

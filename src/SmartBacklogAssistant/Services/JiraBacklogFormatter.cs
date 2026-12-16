@@ -49,6 +49,12 @@ public sealed class JiraBacklogFormatter
         var normalizedDescription = ResolveType01Description(outcome, verbosity);
         var sb = new StringBuilder();
         sb.AppendLine($"# [Jira - complete (Type01)] {outcome.Title}");
+        if (outcome.Priority is { } priority)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"**Priority:** {priority}");
+        }
+
         sb.AppendLine();
         sb.AppendLine("## User Story");
         sb.AppendLine(outcome.UserStory);
@@ -113,6 +119,12 @@ public sealed class JiraBacklogFormatter
         var description = DescriptionFormatter.FormatWithVerbosity(outcome.Description, verbosity);
         var sb = new StringBuilder();
         sb.AppendLine($"# [Jira - schedule (Type02)] {outcome.Title}");
+        if (outcome.Priority is { } priority)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"**Priority:** {priority}");
+        }
+
         sb.AppendLine();
         sb.AppendLine("## Description");
         sb.AppendLine(description);

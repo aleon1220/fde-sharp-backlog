@@ -54,7 +54,8 @@ public sealed record WorkflowOptions(
     int? CircuitBreakerThresholdOverride = null,
     TimeSpan? TimeoutOverride = null,
     bool ShowMetrics = false,
-    string? AuditOutputPath = null);
+    string? AuditOutputPath = null,
+    bool MultiStory = false);
 
 public sealed class AiUserStoryWorkItemFlow
 {
@@ -141,6 +142,8 @@ public sealed class AiUserStoryWorkItemFlow
     public string? LastWebResearchFindings { get; private set; }
 
     public ProcessedOutcome? LastOutcome { get; private set; }
+
+    public IReadOnlyList<ProcessedOutcome> LastExtractedOutcomes { get; private set; } = [];
 
     public BatchCircuitBreakerSummary? LastBatchCircuitBreakerSummary { get; private set; }
 
@@ -943,6 +946,11 @@ public sealed class AiUserStoryWorkItemFlow
             renderedPrompt = _promptService.RenderPromptFromTemplate(auditPromptHashSource, rawData);
         }
 
+        if (options.MultiStory)
+        {
+            renderedPrompt = PromptTemplateService.AppendMultiStoryInstructions(renderedPrompt, promptType);
+        }
+
         auditPromptSource = SanitizePromptSource(existingSelectedPrompt ?? selectedPromptPath);
         auditPromptCharLength = renderedPrompt.Length;
         LogEvents.PromptRendered(_logger, promptSourceName, promptType.ToString(), renderedPrompt.Length);
@@ -1211,15 +1219,28 @@ public sealed class AiUserStoryWorkItemFlow
             generatedContent = InputSanitizer.StripUnsafeControlCharacters(generatedContent).Text;
         }
 
-        outcome = _orchestrator.Process(
-            rawData,
-            renderedPrompt,
-            provider,
-            apiKey,
-            generatedContent,
-            modelName,
-            promptType,
-            options.Verbosity);
+        IReadOnlyList<ProcessedOutcome> outcomes = options.MultiStory
+            ? _orchestrator.ProcessMulti(
+                rawData,
+                renderedPrompt,
+                provider,
+                apiKey,
+                generatedContent,
+                modelName,
+                promptType,
+                options.Verbosity)
+            : [
+                _orchestrator.Process(
+                    rawData,
+                    renderedPrompt,
+                    provider,
+                    apiKey,
+                    generatedContent,
+                    modelName,
+                    promptType,
+                    options.Verbosity)
+            ];
+        outcome = outcomes[0];
         processSw.Stop();
         activeStageStopwatch.Stop();
         stageMetrics.Add(new StageLatencyMetric(
@@ -1252,6 +1273,17 @@ public sealed class AiUserStoryWorkItemFlow
             };
         }
 
+        if (outcomes.Count == 1)
+        {
+            outcomes = [outcome];
+        }
+        else if (!ReferenceEquals(outcomes[0], outcome))
+        {
+            outcomes = [outcome, .. outcomes.Skip(1)];
+        }
+
+        LastExtractedOutcomes = outcomes;
+
         if (!loggedLiveGenerationStep)
         {
             var keyStatusDetail = provider == AiProviderType.GoogleGemini && initialSecret.IsConfigured
@@ -1262,7 +1294,9 @@ public sealed class AiUserStoryWorkItemFlow
             TerminalUx.WriteStepDone(
                 colorWriter,
                 "Generated",
-                $"deterministic {promptType} draft ({runtimeInfo.EnabledAiModel} · {keyStatusDetail})",
+                outcomes.Count > 1
+                    ? $"{outcomes.Count} prioritized {promptType} stories ({runtimeInfo.EnabledAiModel} · {keyStatusDetail})"
+                    : $"deterministic {promptType} draft ({runtimeInfo.EnabledAiModel} · {keyStatusDetail})",
                 processSw.Elapsed);
         }
 
@@ -1285,12 +1319,21 @@ public sealed class AiUserStoryWorkItemFlow
             modelName ?? runtimeInfo.EnabledAiModel,
             existingSelectedPrompt ?? selectedPromptPath);
 
-        IReadOnlyList<JiraBacklogTicket> tickets = isCombinedType
-            ? [
-                _formatter.Format(outcome, BacklogType.Type01, options.Verbosity, ticketMetadata),
-                _formatter.Format(outcome, BacklogType.Type02, options.Verbosity, ticketMetadata)
-            ]
-            : [_formatter.Format(outcome, backlogType, options.Verbosity, ticketMetadata)];
+        var formattedTickets = new List<JiraBacklogTicket>(outcomes.Count * (isCombinedType ? 2 : 1));
+        foreach (var extracted in outcomes)
+        {
+            if (isCombinedType)
+            {
+                formattedTickets.Add(_formatter.Format(extracted, BacklogType.Type01, options.Verbosity, ticketMetadata));
+                formattedTickets.Add(_formatter.Format(extracted, BacklogType.Type02, options.Verbosity, ticketMetadata));
+            }
+            else
+            {
+                formattedTickets.Add(_formatter.Format(extracted, backlogType, options.Verbosity, ticketMetadata));
+            }
+        }
+
+        IReadOnlyList<JiraBacklogTicket> tickets = formattedTickets;
 
         IReadOnlyList<string> markdownDocuments;
         if (options.DryRun || string.IsNullOrWhiteSpace(options.OutputDirectory))
@@ -1345,7 +1388,10 @@ public sealed class AiUserStoryWorkItemFlow
         if (options.DryRun && !simplifiedInteractivePreview)
         {
             output.WriteLine();
-            colorWriter.WriteSuccess($"[Preview / Dry Run] Validated '{tickets[0].Title}' ({tickets[0].BacklogType} -> {tickets[0].JiraStage}). No files written.");
+            colorWriter.WriteSuccess(
+                tickets.Count == 1
+                    ? $"[Preview / Dry Run] Validated '{tickets[0].Title}' ({tickets[0].BacklogType} -> {tickets[0].JiraStage}). No files written."
+                    : $"[Preview / Dry Run] Validated {tickets.Count} Jira item(s) (first: '{tickets[0].Title}'). No files written.");
         }
 
         formatSw.Stop();
