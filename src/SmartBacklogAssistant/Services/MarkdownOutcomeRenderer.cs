@@ -14,7 +14,8 @@ public static class MarkdownOutcomeRenderer
     public sealed record ParsedMarkdownOutcome(
         string? StageLabel,
         string? TitleLine,
-        IReadOnlyList<(string Section, string Content)> Sections);
+        IReadOnlyList<(string Section, string Content)> Sections,
+        string? Priority = null);
 
     public sealed record OutcomeTableRow(
         string Section,
@@ -41,6 +42,7 @@ public static class MarkdownOutcomeRenderer
         var lines = markdown.Replace("\r\n", "\n").Split('\n');
         string? titleLine = null;
         string? stageLabel = null;
+        string? priority = null;
         var sections = new List<(string Section, string Content)>();
         var currentSection = string.Empty;
         var currentLines = new List<string>();
@@ -72,6 +74,17 @@ public static class MarkdownOutcomeRenderer
 
             if (string.IsNullOrEmpty(currentSection))
             {
+                var trimmedHeaderLine = line.Replace("**", string.Empty, StringComparison.Ordinal).Trim();
+                if (priority is null && trimmedHeaderLine.StartsWith("Priority:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var rawPriority = trimmedHeaderLine["Priority:".Length..].Trim();
+                    if (!string.IsNullOrWhiteSpace(rawPriority))
+                    {
+                        priority = rawPriority.ToUpperInvariant();
+                        continue;
+                    }
+                }
+
                 if (!string.IsNullOrWhiteSpace(line) || bodyLinesBeforeHeading.Count > 0)
                 {
                     bodyLinesBeforeHeading.Add(line);
@@ -94,7 +107,7 @@ public static class MarkdownOutcomeRenderer
             }
         }
 
-        return new ParsedMarkdownOutcome(stageLabel, titleLine, sections);
+        return new ParsedMarkdownOutcome(stageLabel, titleLine, sections, priority);
     }
 
     private static bool IsSuggestedActionsHeaderLine(string text) =>
@@ -165,7 +178,8 @@ public static class MarkdownOutcomeRenderer
             Description: description,
             UserStory: userStory,
             Scenarios: scenarios,
-            Alternatives: alternatives is { Length: > 0 } ? alternatives : null);
+            Alternatives: alternatives is { Length: > 0 } ? alternatives : null,
+            Priority: AiModelOrchestrator.TryParsePriority(parsed.Priority));
 
         return (backlogType, outcome);
     }
@@ -289,6 +303,18 @@ public static class MarkdownOutcomeRenderer
                     cleanTitle,
                     DividerBefore: !isFirstDoc,
                     OverrideTextColor: ConsoleColor.Cyan));
+            }
+
+            if (!string.IsNullOrWhiteSpace(parsed.Priority))
+            {
+                var priorityColor = parsed.Priority.Trim().ToUpperInvariant() switch
+                {
+                    "P0" => ConsoleColor.Red,
+                    "P1" => ConsoleColor.Yellow,
+                    "P2" => ConsoleColor.Cyan,
+                    _ => ConsoleColor.DarkGray
+                };
+                rows.Add(new OutcomeTableRow("Priority", parsed.Priority.Trim().ToUpperInvariant(), OverrideTextColor: priorityColor));
             }
 
             var hasUserStorySection = parsed.Sections.Any(s => s.Section.Equals("User Story", StringComparison.OrdinalIgnoreCase));
