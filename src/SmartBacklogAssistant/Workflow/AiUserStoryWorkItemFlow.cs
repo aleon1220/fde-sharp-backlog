@@ -584,6 +584,48 @@ public sealed class AiUserStoryWorkItemFlow
             }
         }
 
+        if (provider != AiProviderType.ManualPrompt &&
+            provider != AiProviderType.GoogleGemini &&
+            provider != AiProviderType.GitHubCopilot &&
+            options.NonInteractive &&
+            options.GeminiLive == true &&
+            string.IsNullOrWhiteSpace(apiKey))
+        {
+            var hasValidEndpoint = provider switch
+            {
+                AiProviderType.OpenAiGateway => _providerOrchestrator.ResolveOpenAiGatewayConfig(
+                    options.ApiKey,
+                    options.OpenAiBaseUrl,
+                    options.PersistedOpenAiBaseUrl,
+                    options.OpenAiWireApi,
+                    options.PersistedOpenAiWireApi).IsValidBaseUrl,
+                AiProviderType.XaiGrok => _providerOrchestrator.ResolveXaiGrokConfig(
+                    options.ApiKey,
+                    options.OpenAiBaseUrl,
+                    options.PersistedXaiBaseUrl,
+                    options.OpenAiWireApi,
+                    options.PersistedOpenAiWireApi).IsValidBaseUrl,
+                AiProviderType.AzureOpenAi => _providerOrchestrator.ResolveOpenAiGatewayConfig(
+                    options.ApiKey,
+                    options.OpenAiBaseUrl,
+                    options.PersistedOpenAiBaseUrl,
+                    options.OpenAiWireApi,
+                    options.PersistedOpenAiWireApi,
+                    preferAzureEnvironment: true).IsValidBaseUrl,
+                _ => true
+            };
+
+            if (hasValidEndpoint)
+            {
+                var metadata = ApiKeyManagementService.GetMetadata(provider);
+                throw new MissingCredentialsException(
+                    $"{metadata.DisplayName} API key is required in --non-interactive mode. Set {metadata.PrimaryEnvVar}, " +
+                    $"pass --api-key <key>, or pass --offline for deterministic drafting.",
+                    providerCode: metadata.Code,
+                    actionableHint: $"Set {metadata.PrimaryEnvVar} (obtain key from {metadata.KeyPortalUrl}), run 'backlog keys set {metadata.Code}', or pass '--offline'.");
+            }
+        }
+
         var liveEnabled = options.GeminiLive ?? (provider is AiProviderType.GitHubCopilot or AiProviderType.OpenAiGateway or AiProviderType.XaiGrok);
         var isProviderLiveForGeneration = provider switch
         {

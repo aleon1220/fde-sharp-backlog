@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using SmartBacklogAssistant.Domain;
 
 namespace SmartBacklogAssistant.Services;
 
@@ -250,6 +251,11 @@ public static class TerminalUx
 
     public static string? ResolveActionableHint(Exception ex)
     {
+        if (ex is MissingCredentialsException missingCredEx && !string.IsNullOrWhiteSpace(missingCredEx.ActionableHint))
+        {
+            return missingCredEx.ActionableHint;
+        }
+
         if (ex is ApiKeyValidationException keyEx && !string.IsNullOrWhiteSpace(keyEx.ActionableHint))
         {
             return keyEx.ActionableHint;

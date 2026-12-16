@@ -127,9 +127,32 @@ backlog draft "Audit OAuth2 Flows" --preview --offline --log-level debug --log-f
 SBA_LOG_LEVEL=debug SBA_LOG_FORMAT=json backlog status 2>> sba-debug.jsonl
 ```
 
-## Aliases & Per-Command Help
+## 7. Semantic Exit Codes (CI/CD Automation)
 
-* **Aliases:** `run` (`process`), `add` (`draft`), `doctor` (`status`), `view` (`preview`), `key` (`keys`), `menu`/`tui`.
-* **Command Help:** Run `backlog <command> --help` (e.g., `backlog draft --help`, `backlog keys --help`, `backlog preview --help`) for command-specific flags.
+* Headless subcommands emit deterministic process exit codes documented in `backlog --help`:
+  * **`0`:** Success (`process`, `draft`, `preview`, `status`, `keys`, `config`, `models`, `version`).
+  * **`1`:** Runtime, filesystem I/O, `--strict-egress` guard, or upstream AI provider failure (HTTP 4xx/5xx or request timeout).
+  * **`2`:** Invalid CLI arguments, unknown flags, invalid option ranges (`--timeout`, `--log-level`, `--fallback-provider`), or offline key-format validation failure.
+  * **`3`:** Missing required AI provider API key or token in `--non-interactive` mode.
+  * **`130`:** Interrupted by user (`Ctrl+C` / cooperative cancellation).
+
+```bash
+# Inspect semantic exit codes in CI scripts
+set +e
+backlog draft "Verify Auth Flow" --provider gemini --non-interactive
+case $? in
+  0) echo "Success" ;;
+  2) echo "Fix invalid CLI syntax or configuration" ;;
+  3) echo "Provide GEMINI_API_KEY or pass --offline" ;;
+  130) echo "Interrupted" ;;
+  *) echo "Runtime or upstream provider error" ;;
+esac
+```
+
+## Aliases, Version & Per-Command Help
+
+* **Aliases:** `run` (`process`), `add` (`draft`), `doctor` (`status`), `view` (`preview`), `key` (`keys`), `menu`/`tui`, and `version` (prints build version, `.NET` runtime, and OS architecture).
+* **Command Help:** Run `backlog <command> --help` (e.g., `backlog draft --help`, `backlog keys --help`, `backlog preview --help`, `backlog status --help`) for command-specific flags.
 
 See also: [interactive-repl.md](interactive-repl.md) · [providers.md](../configuration/providers.md) · [logging-and-secrets.md](../configuration/logging-and-secrets.md) · [workspace.md](../configuration/workspace.md) · [archive.md](../archive.md)
+
