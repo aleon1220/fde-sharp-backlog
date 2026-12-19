@@ -53,6 +53,7 @@ backlog process linux-note.txt --dry-run --offline
 * **Schema & Template Files:**
   * [`schemas/settings.schema.json`](../../schemas/settings.schema.json) defines every persisted setting (`jsonFileOut`, `theme`, `modelName`, `geminiLive`, `customInputDirectory`, `customOutputDirectory`, `preferredProvider`, `defaultVerbosity`, `logLevel`, `logFormat`, `openAiBaseUrl`, `openAiWireApi`, `xaiBaseUrl`, `canonicalLatestPointer`, `providerTimeoutSeconds`), allowed camelCase enum values, and defaults (`additionalProperties: false`).
   * [`schemas/settings.example.json`](../../schemas/settings.example.json) provides a secret-free template with `$schema` wiring ready for local setup and IDE validation.
+  * [`schemas/ticket.schema.json`](../../schemas/ticket.schema.json) defines the versioned JSON contract for exported `./out/*.json` ticket artifacts (including optional `Priority` `P0`–`P3` and `Metadata` provenance envelope while remaining backward compatible with legacy v1.1 exports).
 * **Setup Steps (Automatic or Manual):**
   * **Option A — Guided CLI / REPL Setup (Recommended):** Run `backlog config ...` (or `[4] Workspace & Settings` inside the interactive REPL) to generate `<workspace>/smart-backlog-assistant/settings.json` automatically with validated values.
   * **Option B — Copy Starter Template:** Copy `schemas/settings.example.json` to `<workspace>/smart-backlog-assistant/settings.json` and update `"$schema"` to point to your checkout path for IDE autocomplete; keep API keys strictly in OS environment variables, GCP Secret Manager, or `backlog keys` (never in `settings.json`).
@@ -68,4 +69,5 @@ mkdir -p "$SBA_WORKSPACE_ROOT/smart-backlog-assistant"
 cp schemas/settings.example.json "$SBA_WORKSPACE_ROOT/smart-backlog-assistant/settings.json"
 ```
 
-See also: [install-binary.md](../getting-started/install-binary.md) · [cli.md](../usage/cli.md) · [logging-and-secrets.md](logging-and-secrets.md) · [environment-variables.md](environment-variables.md) · [settings.schema.json](../../schemas/settings.schema.json)
+See also: [install-binary.md](../getting-started/install-binary.md) · [cli.md](../usage/cli.md) · [logging-and-secrets.md](logging-and-secrets.md) · [environment-variables.md](environment-variables.md) · [settings.schema.json](../../schemas/settings.schema.json) · [ticket.schema.json](../../schemas/ticket.schema.json)
+

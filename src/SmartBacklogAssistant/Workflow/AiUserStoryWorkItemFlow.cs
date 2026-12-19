@@ -1158,12 +1158,17 @@ public sealed class AiUserStoryWorkItemFlow
         LogEvents.ProviderGuidance(_logger, outcome.GuidanceMessage);
         LogEvents.OutcomeValidationTelemetry(_logger, DescriptionFormatter.FormatWordBudgetBadge(outcome.Description));
 
+        var ticketMetadata = BuildTicketMetadata(
+            provider,
+            modelName ?? runtimeInfo.EnabledAiModel,
+            existingSelectedPrompt ?? selectedPromptPath);
+
         IReadOnlyList<JiraBacklogTicket> tickets = isCombinedType
             ? [
-                _formatter.Format(outcome, BacklogType.Type01, options.Verbosity),
-                _formatter.Format(outcome, BacklogType.Type02, options.Verbosity)
+                _formatter.Format(outcome, BacklogType.Type01, options.Verbosity, ticketMetadata),
+                _formatter.Format(outcome, BacklogType.Type02, options.Verbosity, ticketMetadata)
             ]
-            : [_formatter.Format(outcome, backlogType, options.Verbosity)];
+            : [_formatter.Format(outcome, backlogType, options.Verbosity, ticketMetadata)];
 
         IReadOnlyList<string> markdownDocuments;
         if (options.DryRun || string.IsNullOrWhiteSpace(options.OutputDirectory))
@@ -1735,5 +1740,69 @@ public sealed class AiUserStoryWorkItemFlow
         }
 
         return mdPath;
+    }
+
+    private TicketMetadata BuildTicketMetadata(
+        AiProviderType provider,
+        string? resolvedModel,
+        string promptPath)
+    {
+        var promptHashSource = _promptService.TryLoadTemplate(promptPath, out var rawTemplate, out _)
+            ? rawTemplate
+            : promptPath;
+        var promptHash = TicketMetadata.ComputePromptHash(promptHashSource);
+        var sanitizedPromptSource = SanitizePromptSource(promptPath);
+        if (_secretRedactor is not null)
+        {
+            sanitizedPromptSource = _secretRedactor.Redact(sanitizedPromptSource);
+        }
+
+        sanitizedPromptSource = SecretRedactor.RedactPatterns(sanitizedPromptSource);
+
+        var safeModel = resolvedModel?.Trim();
+        if (!string.IsNullOrWhiteSpace(safeModel))
+        {
+            if (_secretRedactor is not null)
+            {
+                safeModel = _secretRedactor.Redact(safeModel);
+            }
+
+            safeModel = SecretRedactor.RedactPatterns(safeModel);
+        }
+        else
+        {
+            safeModel = null;
+        }
+
+        return new TicketMetadata(
+            SchemaVersion: TicketMetadata.CurrentSchemaVersion,
+            GeneratedAtUtc: _timeProvider.GetUtcNow(),
+            Provider: RuntimeEnvironmentService.FormatProviderCode(provider),
+            Model: safeModel,
+            PromptSource: sanitizedPromptSource,
+            PromptHash: promptHash);
+    }
+
+    internal static string SanitizePromptSource(string? promptPath)
+    {
+        if (string.IsNullOrWhiteSpace(promptPath))
+        {
+            return PromptTemplateService.DefaultPromptFilePath;
+        }
+
+        var slashNormalized = promptPath.Trim().Replace('\\', '/');
+        var promptsMarker = "/prompts/";
+        var markerIndex = slashNormalized.LastIndexOf(promptsMarker, StringComparison.OrdinalIgnoreCase);
+        if (markerIndex >= 0)
+        {
+            return $"prompts/{slashNormalized[(markerIndex + promptsMarker.Length)..]}";
+        }
+
+        if (slashNormalized.StartsWith("prompts/", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"prompts/{slashNormalized["prompts/".Length..]}";
+        }
+
+        return Path.GetFileName(slashNormalized);
     }
 }
