@@ -17,6 +17,7 @@ public static class Program
         "keys",
         "config",
         "models",
+        "prompts",
         "menu",
         "version"
     ];
@@ -46,7 +47,9 @@ public static class Program
         "--scope",
         "--timeout",
         "--fallback-provider",
-        "--audit-out"
+        "--audit-out",
+        "--prompt-repo",
+        "--prompt-branch"
     };
 
     private static readonly HashSet<string> OptionalBoolValueFlags = new(StringComparer.OrdinalIgnoreCase)
@@ -78,6 +81,7 @@ public static class Program
         "--quiet", "-q",
         "--metrics",
         "--multi",
+        "--refresh-prompts",
         "--alternatives", "--alts",
         "--minimal", "--minimalistic", "--detailed",
         "--strict-egress",
@@ -152,7 +156,8 @@ public static class Program
         DotNetUserSecretsReader? userSecretsReader = null,
         CancellationToken cancellationToken = default,
         TimeSpan? providerTimeoutOverride = null,
-        int? circuitBreakerThresholdOverride = null)
+        int? circuitBreakerThresholdOverride = null,
+        ExternalPromptRepositoryService? externalPromptRepositoryService = null)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(input);
@@ -364,6 +369,25 @@ public static class Program
                     environmentStore,
                     input,
                     output,
+                    cancellationToken);
+            }
+
+            if (options.Subcommand == "prompts")
+            {
+                currentStage = "prompts";
+                LogEvents.DispatchingCommand(programLogger, "prompts", initialWorkspace.ProjectRoot);
+                var promptRepoService = externalPromptRepositoryService ?? new ExternalPromptRepositoryService(
+                    secretRedactor: secretRedactor,
+                    logger: loggerFactory.CreateLogger<ExternalPromptRepositoryService>());
+                return RunPromptsCommand(
+                    args,
+                    options,
+                    workspaceService,
+                    settingsService,
+                    promptRepoService,
+                    environmentStore,
+                    output,
+                    error,
                     cancellationToken);
             }
 
@@ -678,6 +702,19 @@ public static class Program
         var auditOutputPath = TryGetRequiredFlagValue(args, out var parsedAuditOut, "--audit-out")
             ? parsedAuditOut.Trim()
             : null;
+        string? promptRepository = null;
+        if (TryGetRequiredFlagValue(args, out var rawPromptRepo, "--prompt-repo"))
+        {
+            promptRepository = ExternalPromptRepositoryService.ValidateRepositorySlug(rawPromptRepo);
+        }
+
+        string? promptBranch = null;
+        if (TryGetRequiredFlagValue(args, out var rawPromptBranch, "--prompt-branch"))
+        {
+            promptBranch = ExternalPromptRepositoryService.ValidateBranchName(rawPromptBranch);
+        }
+
+        var refreshPrompts = HasFlag(args, "--refresh-prompts");
 
         var showAlternatives = HasAnyFlag(args, "--alternatives", "--alts");
         var verbosityArg = GetArgValue(args, "--verbosity");
@@ -730,7 +767,10 @@ public static class Program
             FallbackProviderInput: fallbackProviderInput,
             ShowMetrics: showMetrics,
             AuditOutputPath: auditOutputPath,
-            MultiStory: multiStory);
+            MultiStory: multiStory,
+            PromptRepository: promptRepository,
+            PromptBranch: promptBranch,
+            RefreshPrompts: refreshPrompts);
     }
 
     public static bool ShouldLaunchMenu(string[] args, WorkflowOptions options)
@@ -744,7 +784,7 @@ public static class Program
             options.ShowDoctorStatus ||
             options.ShowVersion ||
             options.ListGeminiModels ||
-            options.Subcommand is "config" or "help" or "preview" or "keys")
+            options.Subcommand is "config" or "help" or "preview" or "keys" or "prompts")
         {
             return false;
         }
@@ -2304,6 +2344,115 @@ public static class Program
         return 0;
     }
 
+    private static int RunPromptsCommand(
+        string[] args,
+        WorkflowOptions options,
+        WorkspacePathService workspaceService,
+        CliSettingsService settingsService,
+        ExternalPromptRepositoryService promptRepositoryService,
+        SessionEnvironmentStore environmentStore,
+        TextWriter output,
+        TextWriter error,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var workspace = workspaceService.Resolve(options.WorkspaceRoot);
+        var settings = settingsService.Load(workspace);
+        var color = new ConsoleColorWriter(output, theme: ConsoleColorWriter.ResolveTheme(options.CliTheme, settings.Theme));
+
+        var (_, positionalAction) = ParseSubcommand(args);
+        var action = string.IsNullOrWhiteSpace(positionalAction)
+            ? "list"
+            : positionalAction.Trim().ToLowerInvariant();
+        if (action is not ("list" or "sync"))
+        {
+            throw new ArgumentException(
+                $"Unsupported prompts action '{positionalAction}'. Supported actions: 'list', 'sync'.");
+        }
+
+        var isSync = action == "sync";
+        var offline = options.GeminiLive == false;
+        var refresh = options.RefreshPrompts || isSync;
+        var githubToken = environmentStore.Read("GITHUB_TOKEN") ?? environmentStore.Read("GH_TOKEN");
+
+        var result = promptRepositoryService.LoadPrompts(
+            workspace,
+            repository: options.PromptRepository,
+            branch: options.PromptBranch,
+            refresh: refresh,
+            offline: offline,
+            githubToken: githubToken,
+            cancellationToken: cancellationToken);
+
+        var wantJson = HasAnyFlag(args, "--json", "--json-out", "--json-file-out") || options.JsonFileOut == true;
+        if (wantJson)
+        {
+            var payload = new
+            {
+                repository = result.Repository,
+                branch = result.Branch,
+                status = result.Status.ToString(),
+                isFromCache = result.IsFromCache,
+                fetchedAtUtc = result.FetchedAtUtc,
+                treeETag = result.TreeETag,
+                cacheIndexPath = result.CacheIndexPath,
+                skippedStubCount = result.SkippedStubCount,
+                diagnosticMessage = result.DiagnosticMessage,
+                prompts = result.Prompts
+            };
+            var json = System.Text.Json.JsonSerializer.Serialize(
+                payload,
+                new System.Text.Json.JsonSerializerOptions
+                {
+                    WriteIndented = true,
+                    PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
+                });
+            output.WriteLine(json);
+            return isSync && !offline && result.Status == ExternalPromptLoadStatus.UnavailableFallback
+                ? CliExitCodes.RuntimeFailure
+                : CliExitCodes.Success;
+        }
+
+        color.WriteHeader($"Upstream Prompts — {result.Repository}@{result.Branch}");
+        color.WriteMuted($"  Status: {result.Status} | Prompts: {result.Prompts.Count} | Skipped stubs: {result.SkippedStubCount}");
+        color.WriteMuted($"  Cache: {result.CacheIndexPath}");
+        if (!string.IsNullOrWhiteSpace(result.DiagnosticMessage))
+        {
+            color.WriteMuted($"  Note: {result.DiagnosticMessage}");
+        }
+
+        if (result.Prompts.Count == 0)
+        {
+            if (isSync && !offline && result.Status == ExternalPromptLoadStatus.UnavailableFallback)
+            {
+                var errColor = new ConsoleColorWriter(error, theme: color.Theme);
+                TerminalUx.WriteActionableError(
+                    errColor,
+                    new HttpRequestException(result.DiagnosticMessage ?? "Unable to fetch upstream prompts."));
+                return CliExitCodes.RuntimeFailure;
+            }
+
+            color.WriteMuted("  No cached or discovered prompts found. Run 'backlog prompts sync' when online or use built-in prompts under './prompts'.");
+            return CliExitCodes.Success;
+        }
+
+        output.WriteLine();
+        var catWidth = Math.Max(10, Math.Min(30, result.Prompts.Max(p => p.Category.Length) + 2));
+        var fmtWidth = 10;
+        var titleWidth = Math.Max(22, Math.Min(42, result.Prompts.Max(p => p.Title.Length) + 2));
+        color.WriteMuted($"{"CATEGORY".PadRight(catWidth)}{"FORMAT".PadRight(fmtWidth)}{"TITLE".PadRight(titleWidth)}SOURCE PATH");
+        foreach (var prompt in result.Prompts)
+        {
+            var titleDisplay = prompt.Title.Length > titleWidth - 2
+                ? prompt.Title[..(titleWidth - 5)] + "..."
+                : prompt.Title;
+            output.WriteLine(
+                $"{prompt.Category.PadRight(catWidth)}{prompt.WrapperFormat.PadRight(fmtWidth)}{titleDisplay.PadRight(titleWidth)}{prompt.SourcePath}");
+        }
+
+        return CliExitCodes.Success;
+    }
+
     public static void PrintHelp(TextWriter output, string? subcommand = null)
     {
         ArgumentNullException.ThrowIfNull(output);
@@ -2473,6 +2622,22 @@ public static class Program
                 output.WriteLine("Lists models available to your active provider (Google Gemini, GitHub Copilot SDK, OpenAI Gateway, xAI Grok, Azure OpenAI, or Anthropic Claude).");
                 return;
 
+            case "prompts":
+                color.WriteHeader("Upstream Prompt Discovery & Workspace Cache");
+                color.WriteMuted("USAGE: backlog prompts [list|sync] [OPTIONS]");
+                output.WriteLine();
+                output.WriteLine("Discovers and caches curated Markdown prompts from aleon1220/fde-AI-prompts (or custom --prompt-repo/--prompt-branch)");
+                output.WriteLine("using pooled HTTP + ETag (304 Not Modified) revalidation under <workspace>/smart-backlog-assistant/prompt-cache/.");
+                output.WriteLine();
+                output.WriteLine("OPTIONS:");
+                output.WriteLine("  --prompt-repo <owner/repo> Override upstream GitHub prompt repository (default: aleon1220/fde-AI-prompts)");
+                output.WriteLine("  --prompt-branch <ref>      Override upstream branch or tag (default: main)");
+                output.WriteLine("  --refresh-prompts          Bypass local TTL cache and revalidate upstream via ETag");
+                output.WriteLine("  --offline                  Read cached prompt index only without network requests");
+                output.WriteLine("  --json                     Emit discovered prompt metadata as JSON");
+                output.WriteLine("  -w, --workspace <path>     Workspace root override");
+                return;
+
             case "preview":
                 color.WriteHeader("Preview Saved Markdown Outcome (.md / .json)");
                 color.WriteMuted("USAGE: backlog preview [filename | latest] [OPTIONS]");
@@ -2507,6 +2672,7 @@ public static class Program
         output.WriteLine("  keys [status|set|verify|clear] Manage & validate AI provider API keys securely (masked, never in settings.json)");
         output.WriteLine("  config                   Configure persisted settings (--json, --in, --out, --provider, --timeout, --gateway-url, --log-level, --theme)");
         output.WriteLine("  models                   List available models for the active AI provider");
+        output.WriteLine("  prompts [list|sync]      Discover and cache upstream prompts from fde-AI-prompts (alias: prompt)");
         output.WriteLine("  menu | tui               Launch interactive Gemini Agy REPL/TUI (default when no args given)");
         output.WriteLine("  version                  Print build, .NET runtime, and architecture information");
         output.WriteLine();
@@ -2523,6 +2689,9 @@ public static class Program
         output.WriteLine("GLOBAL OPTIONS:");
         output.WriteLine("  -w, --workspace <path>       Workspace root override (c:\\workspace on Win, /mnt/c/workspace on WSL)");
         output.WriteLine("  -p, --prompt <path>          Markdown prompt template path override");
+        output.WriteLine("  --prompt-repo <owner/repo>   Upstream prompt repository override (default: aleon1220/fde-AI-prompts)");
+        output.WriteLine("  --prompt-branch <ref>        Upstream prompt repository branch/ref override (default: main)");
+        output.WriteLine("  --refresh-prompts            Bypass prompt TTL cache and revalidate upstream");
         output.WriteLine("  --api-key <key>              Provider API key or GitHub token");
         output.WriteLine("  -m, --model <name>           Model ID override");
         output.WriteLine("  --gateway-url <url>          OpenAI/xAI-compatible gateway base URL (env: OPENAI_BASE_URL / XAI_BASE_URL)");
@@ -2623,6 +2792,7 @@ public static class Program
         "config" => "config",
         "keys" or "key" => "keys",
         "models" => "models",
+        "prompts" or "prompt" => "prompts",
         "doctor" or "status" => "doctor",
         "menu" or "tui" => "menu",
         "version" => "version",

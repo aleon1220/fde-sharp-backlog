@@ -135,12 +135,27 @@ backlog draft "Audit OAuth2 Flows" --preview --offline --log-level debug --log-f
 SBA_LOG_LEVEL=debug SBA_LOG_FORMAT=json backlog status 2>> sba-debug.jsonl
 ```
 
-## 7. Semantic Exit Codes (CI/CD Automation)
+## 7. Upstream Prompt Discovery & Cache (`prompts`)
+
+* **Upstream Connector & ETag/TTL Cache:** `backlog prompts list` and `backlog prompts sync` inspect curated Markdown prompts from [`aleon1220/fde-AI-prompts`](https://github.com/aleon1220/fde-AI-prompts) (customizable via `--prompt-repo <owner/repo>` and `--prompt-branch <ref>`), parsing `<details><summary>`, `<fieldset><legend>`, `## Heading` fenced blocks, and blockquote templates while skipping `README`/`CATALOG`/empty stubs.
+* **Resilient Sync & Offline Fallback:** Cached prompt indexes live under `<workspace>/smart-backlog-assistant/prompt-cache/` with a 60m TTL and HTTP `If-None-Match` (`304 Not Modified`) revalidation; pass `--refresh-prompts` to revalidate immediately, `--offline` to read only local cache, and `--json` for machine-readable output.
+
+```bash
+# Sync and list cached prompts from aleon1220/fde-AI-prompts@main
+backlog prompts sync --refresh-prompts
+backlog prompts list --json
+
+# Inspect cached prompts completely offline or target a custom fork/branch
+backlog prompts list --offline
+backlog prompts sync --prompt-repo aleon1220/fde-AI-prompts --prompt-branch main
+```
+
+## 8. Semantic Exit Codes (CI/CD Automation)
 
 * Headless subcommands emit deterministic process exit codes documented in `backlog --help`:
-  * **`0`:** Success (`process`, `draft`, `preview`, `status`, `keys`, `config`, `models`, `version`).
-  * **`1`:** Runtime, filesystem I/O, `--strict-egress` guard, or upstream AI provider failure (HTTP 4xx/5xx or request timeout).
-  * **`2`:** Invalid CLI arguments, unknown flags, invalid option ranges (`--timeout`, `--log-level`, `--fallback-provider`), or offline key-format validation failure.
+  * **`0`:** Success (`process`, `draft`, `preview`, `status`, `keys`, `config`, `models`, `prompts`, `version`).
+  * **`1`:** Runtime, filesystem I/O, `--strict-egress` guard, or upstream AI provider / uncached sync failure (HTTP 4xx/5xx or request timeout).
+  * **`2`:** Invalid CLI arguments, unknown flags, invalid option ranges (`--timeout`, `--log-level`, `--fallback-provider`, `--prompt-repo`, `--prompt-branch`), or offline key-format validation failure.
   * **`3`:** Missing required AI provider API key or token in `--non-interactive` mode.
   * **`130`:** Interrupted by user (`Ctrl+C` / cooperative cancellation).
 
@@ -159,8 +174,8 @@ esac
 
 ## Aliases, Version & Per-Command Help
 
-* **Aliases:** `run` (`process`), `add` (`draft`), `doctor` (`status`), `view` (`preview`), `key` (`keys`), `menu`/`tui`, and `version` (prints build version, `.NET` runtime, and OS architecture).
-* **Command Help:** Run `backlog <command> --help` (e.g., `backlog draft --help`, `backlog keys --help`, `backlog preview --help`, `backlog status --help`) for command-specific flags.
+* **Aliases:** `run` (`process`), `add` (`draft`), `doctor` (`status`), `view` (`preview`), `key` (`keys`), `prompt` (`prompts`), `menu`/`tui`, and `version` (prints build version, `.NET` runtime, and OS architecture).
+* **Command Help:** Run `backlog <command> --help` (e.g., `backlog draft --help`, `backlog keys --help`, `backlog preview --help`, `backlog status --help`, `backlog prompts --help`) for command-specific flags.
 
 See also: [interactive-repl.md](interactive-repl.md) · [providers.md](../configuration/providers.md) · [logging-and-secrets.md](../configuration/logging-and-secrets.md) · [workspace.md](../configuration/workspace.md) · [archive.md](../archive.md)
 
