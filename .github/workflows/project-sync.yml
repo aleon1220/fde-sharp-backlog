@@ -82,7 +82,7 @@ jobs:
 
       - name: Auto-enroll issue or PR via actions/add-to-project
         if: steps.token_check.outputs.has_token == 'true' && vars.GITHUB_PROJECT_URL != '' && (github.event_name == 'issues' || github.event_name == 'pull_request_target')
-        uses: actions/add-to-project@v1.0.2
+        uses: actions/add-to-project@v2.0.1
         continue-on-error: true
         with:
           project-url: ${{ vars.GITHUB_PROJECT_URL }}
