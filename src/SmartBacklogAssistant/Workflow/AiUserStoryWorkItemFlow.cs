@@ -1274,6 +1274,12 @@ public sealed class AiUserStoryWorkItemFlow
         LogEvents.ProviderGuidance(_logger, outcome.GuidanceMessage);
         LogEvents.OutcomeValidationTelemetry(_logger, DescriptionFormatter.FormatWordBudgetBadge(outcome.Description));
 
+        activeStage = "FormatSave";
+        var formatStartedUtc = _timeProvider.GetUtcNow();
+        activeStageStartedUtc = formatStartedUtc;
+        activeStageStopwatch.Restart();
+        var formatSw = System.Diagnostics.Stopwatch.StartNew();
+
         var ticketMetadata = BuildTicketMetadata(
             provider,
             modelName ?? runtimeInfo.EnabledAiModel,
@@ -2157,6 +2163,193 @@ public sealed class AiUserStoryWorkItemFlow
         }
 
         return mdPath;
+    }
+
+    private RunAuditManifest RecordAndMaybeEmitTelemetry(
+        WorkflowOptions options,
+        string runId,
+        AiProviderType provider,
+        string? resolvedModel,
+        string promptSource,
+        string promptHash,
+        int promptCharLength,
+        int inputCharLength,
+        bool usedLiveProvider,
+        bool offlineFallback,
+        long totalDurationMs,
+        IReadOnlyList<StageLatencyMetric> stages,
+        TokenUsageMetrics? tokenUsage,
+        IReadOnlyList<string> generatedArtifacts,
+        int exitCode,
+        string outcome,
+        string? errorSummary,
+        ConsoleColorWriter colorWriter,
+        bool emitAuditAndMetrics,
+        bool simplifiedInteractivePreview)
+    {
+        var buildVersion = _runtimeEnvService.Inspect(provider, resolvedModel).BuildVersion;
+        var providerCode = RuntimeEnvironmentService.FormatProviderCode(provider);
+        var normalizedTokenUsage = tokenUsage is { HasAnyCount: true } ? tokenUsage : null;
+        var estimatedCostUsd = TelemetryCostEstimator.EstimateUsd(resolvedModel, normalizedTokenUsage, out var costBasis);
+
+        var manifest = new RunAuditManifest(
+            SchemaVersion: RunAuditManifest.CurrentSchemaVersion,
+            RunId: runId,
+            TimestampUtc: _timeProvider.GetUtcNow(),
+            BuildVersion: buildVersion,
+            Provider: providerCode,
+            Model: resolvedModel,
+            PromptSource: string.IsNullOrWhiteSpace(promptSource) ? PromptTemplateService.DefaultPromptFilePath : promptSource,
+            PromptHash: promptHash,
+            PromptCharLength: Math.Max(0, promptCharLength),
+            InputCharLength: Math.Max(0, inputCharLength),
+            UsedLiveProvider: usedLiveProvider,
+            OfflineFallback: offlineFallback,
+            LatencySamplingPolicy: RunAuditManifest.DefaultLatencySamplingPolicy,
+            Stages: stages,
+            TokenUsage: normalizedTokenUsage,
+            EstimatedCostUsd: estimatedCostUsd,
+            CostEstimateBasis: costBasis,
+            GeneratedArtifacts: generatedArtifacts,
+            ExitCode: exitCode,
+            Outcome: outcome,
+            ErrorSummary: errorSummary);
+
+        LastRunAuditManifest = manifest;
+
+        if (!emitAuditAndMetrics)
+        {
+            return manifest;
+        }
+
+        var telemetryModel = string.IsNullOrWhiteSpace(resolvedModel) ? "default" : resolvedModel;
+        LogEvents.RunTelemetrySummary(
+            _logger,
+            runId,
+            providerCode,
+            telemetryModel,
+            Math.Max(0, totalDurationMs),
+            normalizedTokenUsage?.InputTokens,
+            normalizedTokenUsage?.OutputTokens,
+            normalizedTokenUsage?.TotalTokens,
+            outcome);
+
+        string? writtenAuditPath = null;
+        if (!string.IsNullOrWhiteSpace(options.AuditOutputPath))
+        {
+            writtenAuditPath = RunAuditManifestWriter.WriteRedacted(options.AuditOutputPath, manifest, _secretRedactor);
+            LogEvents.RunAuditManifestWritten(_logger, runId, writtenAuditPath);
+        }
+
+        if (exitCode == 0 && !simplifiedInteractivePreview && (options.ShowMetrics || options.Verbose))
+        {
+            WriteTelemetrySummaryToConsole(colorWriter, manifest, totalDurationMs, writtenAuditPath);
+        }
+
+        return manifest;
+    }
+
+    private static void WriteTelemetrySummaryToConsole(
+        ConsoleColorWriter colorWriter,
+        RunAuditManifest manifest,
+        long totalDurationMs,
+        string? writtenAuditPath)
+    {
+        colorWriter.WriteLine();
+        colorWriter.WriteMuted(
+            $"  [metrics] runId={manifest.RunId} provider={manifest.Provider} model={manifest.Model ?? "default"} total={Math.Max(0, totalDurationMs)}ms outcome={manifest.Outcome}");
+
+        if (manifest.Stages.Count > 0)
+        {
+            var stageSummary = string.Join(
+                " | ",
+                manifest.Stages.Select(s => $"{s.Stage}={s.DurationMs}ms({s.Status})"));
+            colorWriter.WriteMuted($"  [metrics] stages: {stageSummary}");
+        }
+
+        if (manifest.TokenUsage is { HasAnyCount: true } usage)
+        {
+            static string FormatCount(int? value) => value?.ToString() ?? "n/a";
+            var tokenParts = new List<string>
+            {
+                $"input={FormatCount(usage.InputTokens)}",
+                $"output={FormatCount(usage.OutputTokens)}",
+                $"total={FormatCount(usage.TotalTokens)}"
+            };
+
+            if (usage.CacheReadTokens is int cacheRead)
+            {
+                tokenParts.Add($"cacheRead={cacheRead}");
+            }
+
+            if (usage.ReasoningTokens is int reasoning)
+            {
+                tokenParts.Add($"reasoning={reasoning}");
+            }
+
+            var costText = manifest.EstimatedCostUsd is decimal usd
+                ? $" | estCost=${usd:F6} ({manifest.CostEstimateBasis})"
+                : string.Empty;
+            colorWriter.WriteMuted($"  [metrics] tokens: {string.Join(" ", tokenParts)}{costText}");
+        }
+        else
+        {
+            colorWriter.WriteMuted("  [metrics] tokens: n/a (not reported by provider or offline mode)");
+        }
+
+        if (!string.IsNullOrWhiteSpace(writtenAuditPath))
+        {
+            colorWriter.WriteMuted($"  [metrics] audit: {writtenAuditPath}");
+        }
+    }
+
+    private static IReadOnlyList<StageLatencyMetric> AggregateStageMetrics(IReadOnlyList<RunAuditManifest> manifests)
+    {
+        if (manifests.Count == 0)
+        {
+            return [];
+        }
+
+        var orderedStageNames = new[] { "Collect", "Ground", "Expand", "Generate", "FormatSave" };
+        var grouped = manifests
+            .SelectMany(m => m.Stages)
+            .GroupBy(s => s.Stage, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+        var result = new List<StageLatencyMetric>(grouped.Count);
+        foreach (var stageName in orderedStageNames)
+        {
+            if (grouped.TryGetValue(stageName, out var entries))
+            {
+                result.Add(MergeStageGroup(stageName, entries));
+                grouped.Remove(stageName);
+            }
+        }
+
+        foreach (var extra in grouped)
+        {
+            result.Add(MergeStageGroup(extra.Key, extra.Value));
+        }
+
+        return result;
+    }
+
+    private static StageLatencyMetric MergeStageGroup(string stageName, IReadOnlyList<StageLatencyMetric> entries)
+    {
+        var minStart = entries.Min(e => e.StartedAtUtc);
+        var maxEnd = entries.Max(e => e.EndedAtUtc);
+        var totalMs = entries.Sum(e => e.DurationMs);
+        var status = entries.Any(e => string.Equals(e.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            ? "cancelled"
+            : entries.Any(e => string.Equals(e.Status, "failed", StringComparison.OrdinalIgnoreCase))
+                ? "failed"
+                : entries.Any(e => string.Equals(e.Status, "fallback", StringComparison.OrdinalIgnoreCase))
+                    ? "fallback"
+                    : entries.Any(e => string.Equals(e.Status, "ok", StringComparison.OrdinalIgnoreCase))
+                        ? "ok"
+                        : "skipped";
+
+        return new StageLatencyMetric(stageName, minStart, maxEnd, totalMs, status);
     }
 
     private TicketMetadata BuildTicketMetadata(
