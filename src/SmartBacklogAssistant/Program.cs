@@ -45,7 +45,8 @@ public static class Program
         "--wire-api", "--gateway-api",
         "--scope",
         "--timeout",
-        "--fallback-provider"
+        "--fallback-provider",
+        "--audit-out"
     };
 
     private static readonly HashSet<string> OptionalBoolValueFlags = new(StringComparer.OrdinalIgnoreCase)
@@ -75,6 +76,7 @@ public static class Program
         "--version", "-v",
         "--verbose", "-V",
         "--quiet", "-q",
+        "--metrics",
         "--alternatives", "--alts",
         "--minimal", "--minimalistic", "--detailed",
         "--strict-egress",
@@ -167,11 +169,18 @@ public static class Program
         secretRedactor.RegisterEnvironmentSecrets(effectiveEnvReader);
         StderrLoggerFactory? loggerFactory = null;
         ILogger? programLogger = null;
+        WorkflowOptions? parsedOptions = null;
+        AiUserStoryWorkItemFlow? workflow = null;
+        string? auditOutputPath = null;
         var currentStage = "startup";
+        var executionStartedUtc = DateTimeOffset.UtcNow;
+        var executionStopwatch = Stopwatch.StartNew();
 
         try
         {
             var options = ParseArgs(args);
+            parsedOptions = options;
+            auditOutputPath = options.AuditOutputPath;
             options = options with
             {
                 TimeoutOverride = providerTimeoutOverride,
@@ -363,7 +372,7 @@ public static class Program
             var promptService = new PromptTemplateService();
             var formatter = new JiraBacklogFormatter();
 
-            var workflow = new AiUserStoryWorkItemFlow(
+            workflow = new AiUserStoryWorkItemFlow(
                 collector,
                 promptService,
                 modelOrchestrator,
@@ -400,6 +409,7 @@ public static class Program
             currentStage = options.Subcommand ?? "direct";
             LogEvents.DispatchingCommand(programLogger, currentStage, initialWorkspace.ProjectRoot);
             var resolvedOptions = ResolveDirectExecutionOptions(args, options, workspaceService, settingsService, collector);
+            auditOutputPath = resolvedOptions.AuditOutputPath ?? auditOutputPath;
             workflow.Execute(resolvedOptions, input, output, cancellationToken);
 
             var copyMode = GetArgValue(args, "--copy");
@@ -439,6 +449,20 @@ public static class Program
                 LogEvents.OperationCancelled(programLogger, currentStage);
             }
 
+            TryWriteFallbackAuditManifest(
+                args,
+                auditOutputPath,
+                parsedOptions,
+                workflow,
+                currentStage,
+                executionStartedUtc,
+                executionStopwatch.ElapsedMilliseconds,
+                CliExitCodes.Interrupted,
+                outcome: "cancelled",
+                errorSummary: "Operation cancelled by user.",
+                secretRedactor,
+                programLogger);
+
             var theme = ConsoleColorWriter.ResolveTheme(GetArgValue(args, "--theme"));
             var errorWriter = new ConsoleColorWriter(error, theme: theme);
             errorWriter.WriteWarning("Operation cancelled by user (exit 130).");
@@ -451,14 +475,123 @@ public static class Program
                 LogEvents.CommandExecutionFailed(programLogger, ex, ex.Message);
             }
 
+            var resolvedExitCode = CliExitCodes.ResolveExitCode(ex);
+            TryWriteFallbackAuditManifest(
+                args,
+                auditOutputPath,
+                parsedOptions,
+                workflow,
+                currentStage,
+                executionStartedUtc,
+                executionStopwatch.ElapsedMilliseconds,
+                resolvedExitCode,
+                outcome: "failed",
+                errorSummary: ex.Message,
+                secretRedactor,
+                programLogger);
+
             var theme = ConsoleColorWriter.ResolveTheme(GetArgValue(args, "--theme"));
             var errorWriter = new ConsoleColorWriter(error, theme: theme);
             TerminalUx.WriteActionableError(errorWriter, ex, secretRedactor);
-            return CliExitCodes.ResolveExitCode(ex);
+            return resolvedExitCode;
         }
         finally
         {
             loggerFactory?.Dispose();
+        }
+    }
+
+    private static void TryWriteFallbackAuditManifest(
+        string[] args,
+        string? auditOutputPath,
+        WorkflowOptions? parsedOptions,
+        AiUserStoryWorkItemFlow? workflow,
+        string currentStage,
+        DateTimeOffset startedAtUtc,
+        long elapsedMs,
+        int exitCode,
+        string outcome,
+        string? errorSummary,
+        SecretRedactor secretRedactor,
+        ILogger? programLogger)
+    {
+        if (workflow?.LastRunAuditManifest is not null)
+        {
+            return;
+        }
+
+        var targetPath = !string.IsNullOrWhiteSpace(auditOutputPath)
+            ? auditOutputPath
+            : parsedOptions?.AuditOutputPath ?? GetArgValue(args, "--audit-out");
+        if (string.IsNullOrWhiteSpace(targetPath))
+        {
+            return;
+        }
+
+        try
+        {
+            var endedAtUtc = DateTimeOffset.UtcNow;
+            var runId = Guid.NewGuid().ToString("N");
+            var promptSource = AiUserStoryWorkItemFlow.SanitizePromptSource(parsedOptions?.PromptFilePath);
+            var promptHash = TicketMetadata.ComputePromptHash(promptSource);
+            var buildVersion = new RuntimeEnvironmentService().Inspect().BuildVersion;
+            var providerCode = string.IsNullOrWhiteSpace(parsedOptions?.ProviderInput)
+                ? "gemini"
+                : parsedOptions.ProviderInput.Trim().ToLowerInvariant();
+            var stageStatus = string.Equals(outcome, "cancelled", StringComparison.OrdinalIgnoreCase)
+                ? "cancelled"
+                : "failed";
+
+            var manifest = new RunAuditManifest(
+                SchemaVersion: RunAuditManifest.CurrentSchemaVersion,
+                RunId: runId,
+                TimestampUtc: endedAtUtc,
+                BuildVersion: buildVersion,
+                Provider: providerCode,
+                Model: parsedOptions?.ModelName,
+                PromptSource: promptSource,
+                PromptHash: promptHash,
+                PromptCharLength: 0,
+                InputCharLength: 0,
+                UsedLiveProvider: false,
+                OfflineFallback: true,
+                LatencySamplingPolicy: RunAuditManifest.DefaultLatencySamplingPolicy,
+                Stages:
+                [
+                    new StageLatencyMetric(
+                        Stage: string.IsNullOrWhiteSpace(currentStage) ? "startup" : currentStage,
+                        StartedAtUtc: startedAtUtc,
+                        EndedAtUtc: endedAtUtc,
+                        DurationMs: Math.Max(0, elapsedMs),
+                        Status: stageStatus)
+                ],
+                TokenUsage: null,
+                EstimatedCostUsd: null,
+                CostEstimateBasis: null,
+                GeneratedArtifacts: [],
+                ExitCode: exitCode,
+                Outcome: outcome,
+                ErrorSummary: errorSummary);
+
+            var writtenPath = RunAuditManifestWriter.WriteRedacted(targetPath, manifest, secretRedactor);
+            if (programLogger is not null)
+            {
+                LogEvents.RunTelemetrySummary(
+                    programLogger,
+                    runId,
+                    providerCode,
+                    parsedOptions?.ModelName ?? "default",
+                    Math.Max(0, elapsedMs),
+                    null,
+                    null,
+                    null,
+                    outcome);
+                LogEvents.RunAuditManifestWritten(programLogger, runId, writtenPath);
+            }
+        }
+        catch
+        {
+            // Never mask the original CLI error/cancellation exit code if fallback audit persistence fails.
         }
     }
 
@@ -539,6 +672,11 @@ public static class Program
             fallbackProviderInput = rawFallbackToken.Trim();
         }
 
+        var showMetrics = HasFlag(args, "--metrics");
+        var auditOutputPath = TryGetRequiredFlagValue(args, out var parsedAuditOut, "--audit-out")
+            ? parsedAuditOut.Trim()
+            : null;
+
         var showAlternatives = HasAnyFlag(args, "--alternatives", "--alts");
         var verbosityArg = GetArgValue(args, "--verbosity");
         var verbosity = HasAnyFlag(args, "--minimal", "--minimalistic")
@@ -587,7 +725,9 @@ public static class Program
             CanonicalLatestPointer: canonicalLatestPointer,
             VerifyStatus: verifyStatus,
             TimeoutSeconds: timeoutSeconds,
-            FallbackProviderInput: fallbackProviderInput);
+            FallbackProviderInput: fallbackProviderInput,
+            ShowMetrics: showMetrics,
+            AuditOutputPath: auditOutputPath);
     }
 
     public static bool ShouldLaunchMenu(string[] args, WorkflowOptions options)
@@ -2189,6 +2329,8 @@ public static class Program
                 output.WriteLine("  --wire-api <chat|responses> OpenAI/xAI wire API override (default: chat for openai, responses for grok)");
                 output.WriteLine("  --timeout <seconds>     Per-provider request timeout in seconds (1-3600; default: 120; env: SBA_PROVIDER_TIMEOUT_SECONDS)");
                 output.WriteLine("  --fallback-provider <target> Batch circuit-breaker failover target (offline|manual|gemini|copilot-sdk|openai|grok|azure|claude; env: SBA_CIRCUIT_BREAKER_THRESHOLD, default: 2)");
+                output.WriteLine("  --metrics               Display per-stage latency, token usage, and reference cost telemetry");
+                output.WriteLine("  --audit-out <path>      Write secret-redacted JSON run audit manifest to file");
                 output.WriteLine("  --offline               Use local deterministic draft without live API calls");
                 output.WriteLine("  --strict-egress         Halt before live AI call if secrets or SBA_MAX_INPUT_BYTES truncation occur");
                 output.WriteLine("  --allow-sensitive       Acknowledge and allow live AI egress despite secret/size findings");
@@ -2223,6 +2365,8 @@ public static class Program
                 output.WriteLine("  --gateway-url <url>        OpenAI/xAI-compatible gateway base URL override (env: OPENAI_BASE_URL / XAI_BASE_URL)");
                 output.WriteLine("  --wire-api <chat|responses> OpenAI/xAI wire API override (default: chat for openai, responses for grok)");
                 output.WriteLine("  --timeout <seconds>        Per-provider request timeout in seconds (1-3600; default: 120; env: SBA_PROVIDER_TIMEOUT_SECONDS)");
+                output.WriteLine("  --metrics                  Display per-stage latency, token usage, and reference cost telemetry");
+                output.WriteLine("  --audit-out <path>         Write secret-redacted JSON run audit manifest to file");
                 output.WriteLine("  --offline                  Draft deterministically without live API calls");
                 output.WriteLine("  --strict-egress            Halt before live AI call if secrets or SBA_MAX_INPUT_BYTES truncation occur");
                 output.WriteLine("  --allow-sensitive          Acknowledge and allow live AI egress despite secret/size findings");
@@ -2380,6 +2524,8 @@ public static class Program
         output.WriteLine("  --wire-api <chat|responses>  Wire API: chat (default for openai) or responses (default for grok; env: OPENAI_WIRE_API / XAI_WIRE_API)");
         output.WriteLine("  --timeout <seconds>          Per-provider request timeout in seconds (1-3600; default: 120; env: SBA_PROVIDER_TIMEOUT_SECONDS)");
         output.WriteLine("  --fallback-provider <target> Batch failover target when circuit breaker trips (offline|manual|gemini|copilot-sdk|openai|grok|azure|claude; env: SBA_CIRCUIT_BREAKER_THRESHOLD)");
+        output.WriteLine("  --metrics                    Display per-stage latency, token usage, and reference cost telemetry");
+        output.WriteLine("  --audit-out <path>           Write secret-redacted JSON run audit manifest to file");
         output.WriteLine("  -d, --details <text>         Additional context/requirements for goal drafts");
         output.WriteLine("  --search, --web              Run Google Search grounding on goal drafts (Gemini Live)");
         output.WriteLine("  --offline / --live           Toggle live AI generation vs local deterministic drafting");
@@ -2593,6 +2739,10 @@ public static class Program
         var switchedProviderWithoutModel = explicitProviderOverride is { } overrideProv &&
                                            overrideProv != persistedProvider;
 
+        var auditOutputPath = !string.IsNullOrWhiteSpace(options.AuditOutputPath)
+            ? workspaceService.ResolveCustomOrRelativePath(options.AuditOutputPath, workspace.IsWindows)
+            : null;
+
         return options with
         {
             InputFilePath = inputPath,
@@ -2617,7 +2767,8 @@ public static class Program
             PersistedOpenAiBaseUrl = persistedSettings.OpenAiBaseUrl,
             PersistedOpenAiWireApi = persistedSettings.OpenAiWireApi,
             PersistedXaiBaseUrl = persistedSettings.XaiBaseUrl,
-            PersistedTimeoutSeconds = persistedSettings.ProviderTimeoutSeconds
+            PersistedTimeoutSeconds = persistedSettings.ProviderTimeoutSeconds,
+            AuditOutputPath = auditOutputPath
         };
     }
 

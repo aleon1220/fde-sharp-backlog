@@ -578,4 +578,28 @@ internal static partial class LogEvents
         int fallbackCount,
         int totalFiles,
         bool circuitTripped);
+
+    [LoggerMessage(
+        EventId = 4025,
+        Level = LogLevel.Information,
+        Message = "Run telemetry [runId={RunId}]: provider={Provider}, model={Model}, durationMs={TotalDurationMs}, inputTokens={InputTokens}, outputTokens={OutputTokens}, totalTokens={TotalTokens}, outcome={Outcome}")]
+    public static partial void RunTelemetrySummary(
+        ILogger logger,
+        string runId,
+        string provider,
+        string model,
+        long totalDurationMs,
+        int? inputTokens,
+        int? outputTokens,
+        int? totalTokens,
+        string outcome);
+
+    [LoggerMessage(
+        EventId = 4026,
+        Level = LogLevel.Information,
+        Message = "Persisted secret-redacted run audit manifest [runId={RunId}] to '{AuditPath}'.")]
+    public static partial void RunAuditManifestWritten(
+        ILogger logger,
+        string runId,
+        string auditPath);
 }

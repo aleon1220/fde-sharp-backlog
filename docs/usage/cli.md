@@ -39,6 +39,7 @@ backlog draft "Add Redis Distributed Cache" --type both --json --offline
 * **Consistent Timestamped Artifacts:** Outputs written inside `./out` use standardized collision-safe `yyyy-MM-dd_HHmm-<concise-name>-goal.md` filenames; pass `--latest-pointer` (or `backlog config --latest-pointer on`) if you also want canonical `jira-backlog-item.md` (and `jira-backlog-item.json` when `--json` is active) updated to point to the latest generated outcome.
 * **Dual Export (`--json`):** Emit `.json` artifacts alongside `.md` files in `./out`.
 * **Per-Provider Timeouts, Cancellation (`Ctrl+C` -> Exit `130`) & Batch Failover (`--timeout`, `--fallback-provider`):** Every live HTTP and Copilot SDK call enforces a bounded timeout (default `120s`, configured via `--timeout <seconds>`, `SBA_PROVIDER_TIMEOUT_SECONDS`, or `backlog config --timeout <seconds>`). Pressing `Ctrl+C` cancels active requests cleanly and restores terminal cursor visibility with exit code `130`. In `process all`, passing `--fallback-provider <offline|manual|gemini|copilot-sdk|openai|grok|azure|claude>` activates a batch circuit breaker (`SBA_CIRCUIT_BREAKER_THRESHOLD`, default `2`) so consecutive eligible outages route items to the fallback target and bypass the stalled primary for remaining files.
+* **SRE Telemetry & Run Audit Manifests (`--metrics`, `--audit-out <path>`):** Pass `--metrics` (or `-V`/`--verbose`) to display per-stage timings (`Collect`, `Ground`, `Expand`, `Generate`, `FormatSave`), provider-reported token counts, and reference USD cost estimates; pass `--audit-out <path>` to persist a secret-redacted JSON manifest matching [`schemas/run-audit.schema.json`](../../schemas/run-audit.schema.json) without storing raw credentials or note text.
 
 ```bash
 # Preview all queued ./in discovery files without writing to disk
@@ -51,6 +52,9 @@ backlog process raw-notes.txt -t 01 --provider grok --offline
 
 # Enforce request timeout and automatic batch circuit-breaker failover to offline synthesis
 backlog process all --provider gemini --timeout 45 --fallback-provider offline
+
+# Emit SRE stage metrics and persist a secret-redacted run audit manifest
+backlog draft "Harden CI Telemetry" --metrics --audit-out ./out/run-audit.json --offline
 
 # Enforce fail-closed pre-egress credential/size checks or override intentionally
 backlog process all --provider openai --strict-egress

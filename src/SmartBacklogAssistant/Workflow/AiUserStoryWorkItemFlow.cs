@@ -52,7 +52,9 @@ public sealed record WorkflowOptions(
     int? PersistedTimeoutSeconds = null,
     string? FallbackProviderInput = null,
     int? CircuitBreakerThresholdOverride = null,
-    TimeSpan? TimeoutOverride = null);
+    TimeSpan? TimeoutOverride = null,
+    bool ShowMetrics = false,
+    string? AuditOutputPath = null);
 
 public sealed class AiUserStoryWorkItemFlow
 {
@@ -141,6 +143,8 @@ public sealed class AiUserStoryWorkItemFlow
     public ProcessedOutcome? LastOutcome { get; private set; }
 
     public BatchCircuitBreakerSummary? LastBatchCircuitBreakerSummary { get; private set; }
+
+    public RunAuditManifest? LastRunAuditManifest { get; private set; }
 
     public IReadOnlyList<JiraBacklogTicket> LastGeneratedTickets { get; private set; } = [];
 
@@ -317,7 +321,9 @@ public sealed class AiUserStoryWorkItemFlow
         out ProcessedOutcome outcome,
         bool simplifiedInteractivePreview = false,
         CancellationToken cancellationToken = default,
-        bool resetBatchSummary = true)
+        bool resetBatchSummary = true,
+        bool emitAuditAndMetrics = true,
+        string? runIdOverride = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(input);
@@ -327,6 +333,11 @@ public sealed class AiUserStoryWorkItemFlow
         if (resetBatchSummary)
         {
             LastBatchCircuitBreakerSummary = null;
+        }
+
+        if (emitAuditAndMetrics)
+        {
+            LastRunAuditManifest = null;
         }
 
         if (!string.IsNullOrWhiteSpace(options.FallbackProviderInput))
@@ -376,63 +387,98 @@ public sealed class AiUserStoryWorkItemFlow
 
         var sourceType = !string.IsNullOrWhiteSpace(options.GoalTitle) ? "goal" : "file";
         var modeLabel = options.GeminiLive == false ? "offline" : (options.GeminiLive == true ? "live" : "default");
+        var runId = string.IsNullOrWhiteSpace(runIdOverride)
+            ? Guid.NewGuid().ToString("N")
+            : runIdOverride;
+
+        var stageMetrics = new List<StageLatencyMetric>(5);
+        var activeStage = "Collect";
+        var activeStageStartedUtc = _timeProvider.GetUtcNow();
+        var activeStageStopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var auditPromptSource = SanitizePromptSource(options.PromptFilePath);
+        var auditPromptHashSource = _promptService.TryLoadTemplate(options.PromptFilePath, out var initialAuditPromptTemplate, out _)
+            ? initialAuditPromptTemplate
+            : auditPromptSource;
+        var auditInputCharLength = 0;
+        var auditPromptCharLength = 0;
+        string? auditResolvedModel = options.ModelName;
+        TokenUsageMetrics? aggregatedUsage = null;
+        var usedLiveExpansion = false;
+        var usedLiveGeneration = false;
+        var writtenArtifactPaths = new List<string>();
 
         using var workflowScope = _logger.BeginScope(new Dictionary<string, object?>
         {
+            ["runId"] = runId,
             ["provider"] = RuntimeEnvironmentService.FormatProviderCode(provider),
             ["source"] = sourceType,
             ["dryRun"] = options.DryRun
         });
 
-        LogEvents.WorkflowStarted(_logger, RuntimeEnvironmentService.FormatProviderCode(provider), modeLabel, sourceType, options.DryRun);
-
-        // Inspect OS, Build Info, Enabled AI Model, and initial secret status
-        var initialSecret = _secretProvider.Resolve(provider == AiProviderType.GoogleGemini ? options.ApiKey : null);
-        _secretRedactor?.RegisterSecret(initialSecret.ApiKey);
-        _secretRedactor?.RegisterSecret(options.ApiKey);
-        var runtimeInfo = _runtimeEnvService.Inspect(provider, options.ModelName);
-        if (_logger.IsEnabled(LogLevel.Debug))
+        try
         {
-            LogEvents.RuntimeBannerLogged(_logger, _runtimeEnvService.FormatRuntimeBanner(runtimeInfo, initialSecret).TrimEnd());
-        }
+            LogEvents.WorkflowStarted(_logger, RuntimeEnvironmentService.FormatProviderCode(provider), modeLabel, sourceType, options.DryRun);
 
-        // 1. Local: Collect raw data (either from Goal/Title or from InputFilePath)
-        var collectSw = System.Diagnostics.Stopwatch.StartNew();
-        string rawData;
-        if (!string.IsNullOrWhiteSpace(options.GoalTitle))
-        {
-            LogEvents.WorkflowCollectStage(_logger, "goal", options.GoalTitle);
+            // Inspect OS, Build Info, Enabled AI Model, and initial secret status
+            var initialSecret = _secretProvider.Resolve(provider == AiProviderType.GoogleGemini ? options.ApiKey : null);
+            _secretRedactor?.RegisterSecret(initialSecret.ApiKey);
+            _secretRedactor?.RegisterSecret(options.ApiKey);
+            var runtimeInfo = _runtimeEnvService.Inspect(provider, options.ModelName);
+            auditResolvedModel = runtimeInfo.EnabledAiModel;
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                LogEvents.RuntimeBannerLogged(_logger, _runtimeEnvService.FormatRuntimeBanner(runtimeInfo, initialSecret).TrimEnd());
+            }
 
-            var hasExtendedGoalContext = !string.IsNullOrWhiteSpace(options.GoalContext) ||
-                                         !string.IsNullOrWhiteSpace(options.PreviousDraftContext) ||
-                                         !string.IsNullOrWhiteSpace(options.RefinementFeedback);
-            rawData = hasExtendedGoalContext
-                ? _collector.CollectFromGoalWithContext(
-                    options.GoalTitle,
-                    details: options.GoalContext,
-                    previousDraftSummary: options.PreviousDraftContext,
-                    refinementInstructions: options.RefinementFeedback)
-                : _collector.CollectFromGoal(options.GoalTitle);
-        }
-        else
-        {
-            LogEvents.WorkflowCollectStage(_logger, "file", options.InputFilePath);
-            rawData = _collector.CollectFromFile(options.InputFilePath);
-        }
+            // 1. Local: Collect raw data (either from Goal/Title or from InputFilePath)
+            activeStage = "Collect";
+            activeStageStartedUtc = _timeProvider.GetUtcNow();
+            activeStageStopwatch.Restart();
+            var collectSw = System.Diagnostics.Stopwatch.StartNew();
+            string rawData;
+            if (!string.IsNullOrWhiteSpace(options.GoalTitle))
+            {
+                LogEvents.WorkflowCollectStage(_logger, "goal", options.GoalTitle);
 
-        collectSw.Stop();
-        LogEvents.WorkflowCollected(_logger, rawData.Length, collectSw.ElapsedMilliseconds);
-        if (_logger.IsEnabled(LogLevel.Trace))
-        {
-            LogEvents.WorkflowRawDataTrace(_logger, rawData.Length, BuildSingleLinePreview(rawData));
-        }
+                var hasExtendedGoalContext = !string.IsNullOrWhiteSpace(options.GoalContext) ||
+                                             !string.IsNullOrWhiteSpace(options.PreviousDraftContext) ||
+                                             !string.IsNullOrWhiteSpace(options.RefinementFeedback);
+                rawData = hasExtendedGoalContext
+                    ? _collector.CollectFromGoalWithContext(
+                        options.GoalTitle,
+                        details: options.GoalContext,
+                        previousDraftSummary: options.PreviousDraftContext,
+                        refinementInstructions: options.RefinementFeedback)
+                    : _collector.CollectFromGoal(options.GoalTitle);
+            }
+            else
+            {
+                LogEvents.WorkflowCollectStage(_logger, "file", options.InputFilePath);
+                rawData = _collector.CollectFromFile(options.InputFilePath);
+            }
 
-        var collectDetail = !string.IsNullOrWhiteSpace(options.GoalTitle)
-            ? $"goal '{options.GoalTitle}'"
-            : $"raw discovery context ({Path.GetFileName(options.InputFilePath)})";
-        TerminalUx.WriteStepDone(colorWriter, "Collected", collectDetail, collectSw.Elapsed);
-        var ingestionReport = _collector.LastIngestionReport;
-        WriteIngestionNotices(colorWriter, ingestionReport);
+            collectSw.Stop();
+            activeStageStopwatch.Stop();
+            stageMetrics.Add(new StageLatencyMetric(
+                Stage: "Collect",
+                StartedAtUtc: activeStageStartedUtc,
+                EndedAtUtc: _timeProvider.GetUtcNow(),
+                DurationMs: collectSw.ElapsedMilliseconds,
+                Status: "ok"));
+            auditInputCharLength = rawData.Length;
+
+            LogEvents.WorkflowCollected(_logger, rawData.Length, collectSw.ElapsedMilliseconds);
+            if (_logger.IsEnabled(LogLevel.Trace))
+            {
+                LogEvents.WorkflowRawDataTrace(_logger, rawData.Length, BuildSingleLinePreview(rawData));
+            }
+
+            var collectDetail = !string.IsNullOrWhiteSpace(options.GoalTitle)
+                ? $"goal '{options.GoalTitle}'"
+                : $"raw discovery context ({Path.GetFileName(options.InputFilePath)})";
+            TerminalUx.WriteStepDone(colorWriter, "Collected", collectDetail, collectSw.Elapsed);
+            var ingestionReport = _collector.LastIngestionReport;
+            WriteIngestionNotices(colorWriter, ingestionReport);
 
         // 2. Local: Process & Inject Secret API Key at Runtime
         var apiKey = provider == AiProviderType.GoogleGemini ? initialSecret.ApiKey : null;
@@ -692,7 +738,15 @@ public sealed class AiUserStoryWorkItemFlow
         }
 
         // Optional live Google Search grounding before structured prompt rendering
+        auditResolvedModel = modelName ?? runtimeInfo.EnabledAiModel;
+        auditPromptSource = SanitizePromptSource(existingSelectedPrompt ?? selectedPromptPath);
         LastWebResearchFindings = null;
+        activeStage = "Ground";
+        var groundStartedUtc = _timeProvider.GetUtcNow();
+        activeStageStartedUtc = groundStartedUtc;
+        activeStageStopwatch.Restart();
+        var groundDurationMs = 0L;
+        var groundStatus = "skipped";
         if (options.WebSearchGrounding)
         {
             var searchTopic = BuildWebSearchTopic(options.GoalTitle, options.GoalContext, rawData);
@@ -708,12 +762,14 @@ public sealed class AiUserStoryWorkItemFlow
                     allowSpinner: allowLiveSpinner,
                     cancellationToken: cancellationToken);
                 searchSw.Stop();
+                groundDurationMs = searchSw.ElapsedMilliseconds;
 
                 if (grounding.Succeeded && !string.IsNullOrWhiteSpace(grounding.Summary))
                 {
                     var formattedFindings = FormatWebGroundingFindings(grounding);
                     LastWebResearchFindings = formattedFindings;
                     rawData = $"{rawData.TrimEnd()}\n\nWeb Research Findings:\n{formattedFindings}";
+                    groundStatus = "ok";
                     LogEvents.WebGroundingCompleted(_logger, grounding.Sources.Count, searchSw.ElapsedMilliseconds);
                     TerminalUx.WriteStepDone(
                         colorWriter,
@@ -735,6 +791,13 @@ public sealed class AiUserStoryWorkItemFlow
             }
         }
 
+        stageMetrics.Add(new StageLatencyMetric(
+            Stage: "Ground",
+            StartedAtUtc: groundStartedUtc,
+            EndedAtUtc: _timeProvider.GetUtcNow(),
+            DurationMs: groundDurationMs,
+            Status: groundStatus));
+
         cancellationToken.ThrowIfCancellationRequested();
 
         GoalExpansionResult? capturedExpansion = null;
@@ -744,6 +807,13 @@ public sealed class AiUserStoryWorkItemFlow
                                hasNoPreviousDraft &&
                                isProviderLiveForGeneration &&
                                (options.ExpandGoalContext ?? _promptService.IsBuiltInPromptPath(options.PromptFilePath));
+
+        activeStage = "Expand";
+        var expandStartedUtc = _timeProvider.GetUtcNow();
+        activeStageStartedUtc = expandStartedUtc;
+        activeStageStopwatch.Restart();
+        var expandDurationMs = 0L;
+        var expandStatus = "skipped";
 
         if (shouldExpandLive)
         {
@@ -789,13 +859,17 @@ public sealed class AiUserStoryWorkItemFlow
                     cancellationToken: cancellationToken)
                 : _providerOrchestrator.GenerateGoalExpansion(expandRequest, cancellationToken);
             expandSw.Stop();
+            expandDurationMs = expandSw.ElapsedMilliseconds;
+            aggregatedUsage = TokenUsageMetrics.Combine(aggregatedUsage, expansionGen.TokenUsage);
 
             if (expansionGen.UsedLiveProvider && !string.IsNullOrWhiteSpace(expansionGen.GeneratedContent))
             {
+                usedLiveExpansion = true;
                 try
                 {
                     capturedExpansion = _orchestrator.ParseGoalExpansionResponse(expansionGen.GeneratedContent, options.GoalTitle!, options.Verbosity);
                     rawData = GoalExpansionSynthesizer.MergeExpansionIntoRawData(rawData, capturedExpansion, includeSyntheticGwt: false);
+                    expandStatus = "ok";
                     TerminalUx.WriteStepDone(
                         colorWriter,
                         "Expanded",
@@ -804,6 +878,7 @@ public sealed class AiUserStoryWorkItemFlow
                 }
                 catch (System.Text.Json.JsonException jsonEx)
                 {
+                    expandStatus = "fallback";
                     LogEvents.GoalExpansionJsonFallback(_logger, jsonEx);
                     colorWriter.WriteWarning("  [!] Goal expansion response was not valid JSON; using deterministic creative synthesis.");
                     capturedExpansion = GoalExpansionSynthesizer.ExpandOffline(options.GoalTitle!, options.GoalContext, LastWebResearchFindings, options.Verbosity);
@@ -812,6 +887,7 @@ public sealed class AiUserStoryWorkItemFlow
             }
             else if (!expansionGen.UsedLiveProvider)
             {
+                expandStatus = "fallback";
                 capturedExpansion = GoalExpansionSynthesizer.ExpandOffline(options.GoalTitle!, options.GoalContext, LastWebResearchFindings, options.Verbosity);
                 rawData = GoalExpansionSynthesizer.MergeExpansionIntoRawData(rawData, capturedExpansion, includeSyntheticGwt: true);
                 TerminalUx.WriteStepDone(
@@ -830,6 +906,8 @@ public sealed class AiUserStoryWorkItemFlow
             capturedExpansion = GoalExpansionSynthesizer.ExpandOffline(options.GoalTitle!, options.GoalContext, LastWebResearchFindings, options.Verbosity);
             rawData = GoalExpansionSynthesizer.MergeExpansionIntoRawData(rawData, capturedExpansion, includeSyntheticGwt: true);
             expandOfflineSw.Stop();
+            expandDurationMs = expandOfflineSw.ElapsedMilliseconds;
+            expandStatus = "fallback";
             TerminalUx.WriteStepDone(
                 colorWriter,
                 "Expanded",
@@ -837,24 +915,36 @@ public sealed class AiUserStoryWorkItemFlow
                 expandOfflineSw.Elapsed);
         }
 
+        stageMetrics.Add(new StageLatencyMetric(
+            Stage: "Expand",
+            StartedAtUtc: expandStartedUtc,
+            EndedAtUtc: _timeProvider.GetUtcNow(),
+            DurationMs: expandDurationMs,
+            Status: expandStatus));
+
         string promptSourceName;
         string renderedPrompt;
         if (_promptService.TryLoadTemplate(selectedPromptPath, out var selectedTemplate, out var selectedSource))
         {
             promptSourceName = selectedSource;
+            auditPromptHashSource = selectedTemplate;
             renderedPrompt = _promptService.RenderPromptFromTemplate(selectedTemplate, rawData);
         }
         else if (_promptService.TryLoadTemplate(options.PromptFilePath, out var fallbackTemplate, out var fallbackSource))
         {
             promptSourceName = fallbackSource;
+            auditPromptHashSource = fallbackTemplate;
             renderedPrompt = _promptService.RenderPromptFromTemplate(fallbackTemplate, rawData);
         }
         else
         {
             promptSourceName = "built-in-fallback";
-            renderedPrompt = _promptService.RenderPromptFromTemplate("# AI User Story Work Item Flow\nAnalyze the following raw notes:\n{{RAW_DATA}}", rawData);
+            auditPromptHashSource = "# AI User Story Work Item Flow\nAnalyze the following raw notes:\n{{RAW_DATA}}";
+            renderedPrompt = _promptService.RenderPromptFromTemplate(auditPromptHashSource, rawData);
         }
 
+        auditPromptSource = SanitizePromptSource(existingSelectedPrompt ?? selectedPromptPath);
+        auditPromptCharLength = renderedPrompt.Length;
         LogEvents.PromptRendered(_logger, promptSourceName, promptType.ToString(), renderedPrompt.Length);
 
         if (provider == AiProviderType.ManualPrompt)
@@ -869,6 +959,10 @@ public sealed class AiUserStoryWorkItemFlow
         // 3. Local: Generate & Validate outcome
         string? generatedContent = null;
         var loggedLiveGenerationStep = false;
+        activeStage = "Generate";
+        var generateStartedUtc = _timeProvider.GetUtcNow();
+        activeStageStartedUtc = generateStartedUtc;
+        activeStageStopwatch.Restart();
         var processSw = System.Diagnostics.Stopwatch.StartNew();
 
         if (provider == AiProviderType.GoogleGemini && options.GeminiLive == true)
@@ -895,6 +989,9 @@ public sealed class AiUserStoryWorkItemFlow
             aiSw.Stop();
             generatedContent = generationResult.GeneratedContent;
             modelName = generationResult.ResolvedModel ?? modelName;
+            auditResolvedModel = modelName;
+            aggregatedUsage = TokenUsageMetrics.Combine(aggregatedUsage, generationResult.TokenUsage);
+            usedLiveGeneration = generationResult.UsedLiveProvider;
             loggedLiveGenerationStep = true;
             TerminalUx.WriteStepDone(
                 colorWriter,
@@ -933,6 +1030,9 @@ public sealed class AiUserStoryWorkItemFlow
                 aiSw.Stop();
                 generatedContent = generationResult.GeneratedContent;
                 modelName = generationResult.ResolvedModel ?? effectiveModel;
+                auditResolvedModel = modelName;
+                aggregatedUsage = TokenUsageMetrics.Combine(aggregatedUsage, generationResult.TokenUsage);
+                usedLiveGeneration = generationResult.UsedLiveProvider;
                 LastSelectedModel = modelName;
                 loggedLiveGenerationStep = true;
                 TerminalUx.WriteStepDone(colorWriter, "Generated", $"structured {promptType} draft via Copilot SDK ({modelName})", aiSw.Elapsed);
@@ -983,8 +1083,11 @@ public sealed class AiUserStoryWorkItemFlow
                     aiSw.Stop();
                     generatedContent = generationResult.GeneratedContent;
                     modelName = generationResult.ResolvedModel ?? gatewayDisplayModel;
+                    auditResolvedModel = modelName;
+                    aggregatedUsage = TokenUsageMetrics.Combine(aggregatedUsage, generationResult.TokenUsage);
                     if (generationResult.UsedLiveProvider)
                     {
+                        usedLiveGeneration = true;
                         LastSelectedModel = modelName;
                         loggedLiveGenerationStep = true;
                         TerminalUx.WriteStepDone(colorWriter, "Generated", $"structured {promptType} draft via OpenAI Gateway ({modelName})", aiSw.Elapsed);
@@ -1041,8 +1144,11 @@ public sealed class AiUserStoryWorkItemFlow
                     aiSw.Stop();
                     generatedContent = generationResult.GeneratedContent;
                     modelName = generationResult.ResolvedModel ?? xaiDisplayModel;
+                    auditResolvedModel = modelName;
+                    aggregatedUsage = TokenUsageMetrics.Combine(aggregatedUsage, generationResult.TokenUsage);
                     if (generationResult.UsedLiveProvider)
                     {
+                        usedLiveGeneration = true;
                         LastSelectedModel = modelName;
                         loggedLiveGenerationStep = true;
                         TerminalUx.WriteStepDone(colorWriter, "Generated", $"structured {promptType} draft via xAI Grok ({modelName})", aiSw.Elapsed);
@@ -1079,8 +1185,11 @@ public sealed class AiUserStoryWorkItemFlow
             byokSw.Stop();
             generatedContent = generationResult.GeneratedContent;
             modelName = generationResult.ResolvedModel ?? modelName;
+            auditResolvedModel = modelName;
+            aggregatedUsage = TokenUsageMetrics.Combine(aggregatedUsage, generationResult.TokenUsage);
             if (generationResult.UsedLiveProvider)
             {
+                usedLiveGeneration = true;
                 loggedLiveGenerationStep = true;
                 TerminalUx.WriteStepDone(colorWriter, "Generated", $"structured {promptType} draft via {provider} ({modelName})", byokSw.Elapsed);
             }
@@ -1112,6 +1221,13 @@ public sealed class AiUserStoryWorkItemFlow
             promptType,
             options.Verbosity);
         processSw.Stop();
+        activeStageStopwatch.Stop();
+        stageMetrics.Add(new StageLatencyMetric(
+            Stage: "Generate",
+            StartedAtUtc: generateStartedUtc,
+            EndedAtUtc: _timeProvider.GetUtcNow(),
+            DurationMs: processSw.ElapsedMilliseconds,
+            Status: usedLiveGeneration ? "ok" : "fallback"));
         if (capturedExpansion is not null)
         {
             var resolvedAlternatives = outcome.Alternatives is { Count: > 0 }
@@ -1184,7 +1300,14 @@ public sealed class AiUserStoryWorkItemFlow
             var savedPaths = new List<string>(tickets.Count);
             foreach (var ticketToSave in tickets)
             {
-                var savedSlugPath = SaveTicketArtifacts(ticketToSave, options.OutputDirectory, jsonFileOut, colorWriter, saveTimestamp, canonicalLatestPointer);
+                var savedSlugPath = SaveTicketArtifacts(
+                    ticketToSave,
+                    options.OutputDirectory,
+                    jsonFileOut,
+                    colorWriter,
+                    saveTimestamp,
+                    canonicalLatestPointer,
+                    writtenArtifactPaths);
                 LogEvents.TicketArtifactsSaved(_logger, savedSlugPath, jsonFileOut);
                 savedPaths.Add(savedSlugPath);
             }
@@ -1219,6 +1342,15 @@ public sealed class AiUserStoryWorkItemFlow
             colorWriter.WriteSuccess($"[Preview / Dry Run] Validated '{tickets[0].Title}' ({tickets[0].BacklogType} -> {tickets[0].JiraStage}). No files written.");
         }
 
+        formatSw.Stop();
+        activeStageStopwatch.Stop();
+        stageMetrics.Add(new StageLatencyMetric(
+            Stage: "FormatSave",
+            StartedAtUtc: formatStartedUtc,
+            EndedAtUtc: _timeProvider.GetUtcNow(),
+            DurationMs: formatSw.ElapsedMilliseconds,
+            Status: "ok"));
+
         LastOutcome = outcome;
         LastGeneratedTickets = tickets;
         LastMarkdownDocuments = markdownDocuments;
@@ -1240,7 +1372,122 @@ public sealed class AiUserStoryWorkItemFlow
                 includeAlternatives: effectiveShowAlternatives);
         }
 
+        var usedLiveProvider = usedLiveExpansion || usedLiveGeneration;
+        var offlineFallback = !usedLiveProvider;
+        var outcomeStatus = !usedLiveProvider &&
+                            options.GeminiLive == true &&
+                            provider != AiProviderType.ManualPrompt
+            ? "fallback"
+            : "succeeded";
+
+        RecordAndMaybeEmitTelemetry(
+            options,
+            runId,
+            provider,
+            auditResolvedModel,
+            auditPromptSource,
+            TicketMetadata.ComputePromptHash(auditPromptHashSource),
+            auditPromptCharLength,
+            auditInputCharLength,
+            usedLiveProvider,
+            offlineFallback,
+            executionStopwatch.ElapsedMilliseconds,
+            stageMetrics,
+            aggregatedUsage,
+            writtenArtifactPaths,
+            CliExitCodes.Success,
+            outcomeStatus,
+            errorSummary: null,
+            colorWriter,
+            emitAuditAndMetrics,
+            simplifiedInteractivePreview);
+
         return tickets;
+        }
+        catch (OperationCanceledException oce) when (cancellationToken.IsCancellationRequested || oce.InnerException is not TimeoutException)
+        {
+            executionStopwatch.Stop();
+            activeStageStopwatch.Stop();
+            if (!stageMetrics.Any(s => string.Equals(s.Stage, activeStage, StringComparison.OrdinalIgnoreCase)))
+            {
+                stageMetrics.Add(new StageLatencyMetric(
+                    Stage: activeStage,
+                    StartedAtUtc: activeStageStartedUtc,
+                    EndedAtUtc: _timeProvider.GetUtcNow(),
+                    DurationMs: activeStageStopwatch.ElapsedMilliseconds,
+                    Status: "cancelled"));
+            }
+
+            if (emitAuditAndMetrics && !string.IsNullOrWhiteSpace(options.AuditOutputPath))
+            {
+                var usedLiveProvider = usedLiveExpansion || usedLiveGeneration;
+                RecordAndMaybeEmitTelemetry(
+                    options,
+                    runId,
+                    provider,
+                    auditResolvedModel,
+                    auditPromptSource,
+                    TicketMetadata.ComputePromptHash(auditPromptHashSource),
+                    auditPromptCharLength,
+                    auditInputCharLength,
+                    usedLiveProvider,
+                    offlineFallback: !usedLiveProvider,
+                    executionStopwatch.ElapsedMilliseconds,
+                    stageMetrics,
+                    aggregatedUsage,
+                    writtenArtifactPaths,
+                    CliExitCodes.Interrupted,
+                    outcome: "cancelled",
+                    errorSummary: "Operation cancelled by user.",
+                    colorWriter,
+                    emitAuditAndMetrics: true,
+                    simplifiedInteractivePreview);
+            }
+
+            throw;
+        }
+        catch (Exception ex)
+        {
+            executionStopwatch.Stop();
+            activeStageStopwatch.Stop();
+            if (!stageMetrics.Any(s => string.Equals(s.Stage, activeStage, StringComparison.OrdinalIgnoreCase)))
+            {
+                stageMetrics.Add(new StageLatencyMetric(
+                    Stage: activeStage,
+                    StartedAtUtc: activeStageStartedUtc,
+                    EndedAtUtc: _timeProvider.GetUtcNow(),
+                    DurationMs: activeStageStopwatch.ElapsedMilliseconds,
+                    Status: "failed"));
+            }
+
+            if (emitAuditAndMetrics && !string.IsNullOrWhiteSpace(options.AuditOutputPath))
+            {
+                var usedLiveProvider = usedLiveExpansion || usedLiveGeneration;
+                RecordAndMaybeEmitTelemetry(
+                    options,
+                    runId,
+                    provider,
+                    auditResolvedModel,
+                    auditPromptSource,
+                    TicketMetadata.ComputePromptHash(auditPromptHashSource),
+                    auditPromptCharLength,
+                    auditInputCharLength,
+                    usedLiveProvider,
+                    offlineFallback: !usedLiveProvider,
+                    executionStopwatch.ElapsedMilliseconds,
+                    stageMetrics,
+                    aggregatedUsage,
+                    writtenArtifactPaths,
+                    CliExitCodes.ResolveExitCode(ex),
+                    outcome: "failed",
+                    errorSummary: ex.Message,
+                    colorWriter,
+                    emitAuditAndMetrics: true,
+                    simplifiedInteractivePreview);
+            }
+
+            throw;
+        }
     }
 
     private static void WriteIngestionNotices(ConsoleColorWriter colorWriter, IngestionReport? report)
@@ -1409,6 +1656,8 @@ public sealed class AiUserStoryWorkItemFlow
         TextWriter output,
         CancellationToken cancellationToken = default)
     {
+        LastRunAuditManifest = null;
+        var batchRunId = Guid.NewGuid().ToString("N");
         var fallbackTarget = string.IsNullOrWhiteSpace(baseOptions.FallbackProviderInput)
             ? null
             : BatchCircuitBreaker.ParseFallbackTarget(baseOptions.FallbackProviderInput);
@@ -1425,129 +1674,292 @@ public sealed class AiUserStoryWorkItemFlow
         JiraBacklogTicket? lastTicket = null;
         var fallbackRoutedCount = 0;
         var colorWriter = new ConsoleColorWriter(output, theme: ConsoleColorWriter.ResolveTheme(baseOptions.CliTheme));
+        var batchManifests = new List<RunAuditManifest>(files.Count);
         var batchStopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+        using var batchScope = _logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["runId"] = batchRunId,
+            ["provider"] = primaryProviderCode,
+            ["source"] = "batch",
+            ["dryRun"] = baseOptions.DryRun
+        });
 
         try
         {
-            foreach (var filePath in files)
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                foreach (var filePath in files)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
 
-                var fileOptions = currentOptions with { InputFilePath = filePath };
-                if (fallbackTarget is not null && circuitBreaker.IsOpen)
-                {
-                    fallbackRoutedCount++;
-                    var fallbackOptions = BuildBatchFallbackOptions(fileOptions, fallbackTarget, baseOptions);
-                    colorWriter.WriteWarning(
-                        $"  [circuit-breaker] Skipped '{primaryProviderCode}' after {circuitBreaker.ConsecutiveFailures} consecutive failure(s); routing '{Path.GetFileName(filePath)}' -> {fallbackTarget.DisplayName}.");
-                    lastTicket = ExecuteCore(
-                        fallbackOptions,
-                        input,
-                        output,
-                        out _,
-                        cancellationToken: cancellationToken,
-                        resetBatchSummary: false)[0];
-                    currentOptions = currentOptions with
+                    var fileOptions = currentOptions with { InputFilePath = filePath };
+                    if (fallbackTarget is not null && circuitBreaker.IsOpen)
                     {
-                        BacklogTypeInput = currentOptions.BacklogTypeInput ?? (lastTicket.BacklogType == BacklogType.Type02 ? "Type02" : "Type01")
-                    };
-                    continue;
-                }
-
-                try
-                {
-                    lastTicket = ExecuteCore(
-                        fileOptions,
-                        input,
-                        output,
-                        out _,
-                        cancellationToken: cancellationToken,
-                        resetBatchSummary: false)[0];
-                    circuitBreaker.RecordSuccess();
-                    currentOptions = currentOptions with
-                    {
-                        ApiKey = LastResolvedApiKey ?? currentOptions.ApiKey,
-                        ModelName = LastSelectedModel ?? currentOptions.ModelName,
-                        BacklogTypeInput = currentOptions.BacklogTypeInput ?? (lastTicket.BacklogType == BacklogType.Type02 ? "Type02" : "Type01")
-                    };
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex) when (fallbackTarget is not null && BatchCircuitBreaker.IsEligibleFailure(ex))
-                {
-                    var redactedMessage = _secretRedactor is not null
-                        ? _secretRedactor.Redact(SecretRedactor.RedactPatterns(ex.Message))
-                        : SecretRedactor.RedactPatterns(ex.Message);
-                    var trippedNow = circuitBreaker.RecordFailure(ex, redactedMessage);
-
-                    if (trippedNow)
-                    {
-                        LogEvents.BatchCircuitBreakerTripped(
-                            _logger,
-                            primaryProviderCode,
-                            circuitBreaker.ConsecutiveFailures,
-                            fallbackTarget.DisplayName,
-                            redactedMessage);
+                        fallbackRoutedCount++;
+                        var fallbackOptions = BuildBatchFallbackOptions(fileOptions, fallbackTarget, baseOptions);
                         colorWriter.WriteWarning(
-                            $"  [circuit-breaker] Tripped for '{primaryProviderCode}' after {circuitBreaker.ConsecutiveFailures} consecutive failure(s) ({redactedMessage}); failing over remaining files to {fallbackTarget.DisplayName}.");
-                    }
-                    else
-                    {
-                        colorWriter.WriteWarning(
-                            $"  [!] '{Path.GetFileName(filePath)}' failed via '{primaryProviderCode}' ({redactedMessage}); falling back to {fallbackTarget.DisplayName} ({circuitBreaker.ConsecutiveFailures}/{circuitBreaker.Threshold}).");
+                            $"  [circuit-breaker] Skipped '{primaryProviderCode}' after {circuitBreaker.ConsecutiveFailures} consecutive failure(s); routing '{Path.GetFileName(filePath)}' -> {fallbackTarget.DisplayName}.");
+                        lastTicket = ExecuteCore(
+                            fallbackOptions,
+                            input,
+                            output,
+                            out _,
+                            cancellationToken: cancellationToken,
+                            resetBatchSummary: false,
+                            emitAuditAndMetrics: false,
+                            runIdOverride: batchRunId)[0];
+                        if (LastRunAuditManifest is not null)
+                        {
+                            batchManifests.Add(LastRunAuditManifest);
+                        }
+
+                        currentOptions = currentOptions with
+                        {
+                            BacklogTypeInput = currentOptions.BacklogTypeInput ?? (lastTicket.BacklogType == BacklogType.Type02 ? "Type02" : "Type01")
+                        };
+                        continue;
                     }
 
-                    fallbackRoutedCount++;
-                    var fallbackOptions = BuildBatchFallbackOptions(fileOptions, fallbackTarget, baseOptions);
-                    lastTicket = ExecuteCore(
-                        fallbackOptions,
-                        input,
-                        output,
-                        out _,
-                        cancellationToken: cancellationToken,
-                        resetBatchSummary: false)[0];
-                    currentOptions = currentOptions with
+                    try
                     {
-                        BacklogTypeInput = currentOptions.BacklogTypeInput ?? (lastTicket.BacklogType == BacklogType.Type02 ? "Type02" : "Type01")
-                    };
+                        lastTicket = ExecuteCore(
+                            fileOptions,
+                            input,
+                            output,
+                            out _,
+                            cancellationToken: cancellationToken,
+                            resetBatchSummary: false,
+                            emitAuditAndMetrics: false,
+                            runIdOverride: batchRunId)[0];
+                        if (LastRunAuditManifest is not null)
+                        {
+                            batchManifests.Add(LastRunAuditManifest);
+                        }
+
+                        circuitBreaker.RecordSuccess();
+                        currentOptions = currentOptions with
+                        {
+                            ApiKey = LastResolvedApiKey ?? currentOptions.ApiKey,
+                            ModelName = LastSelectedModel ?? currentOptions.ModelName,
+                            BacklogTypeInput = currentOptions.BacklogTypeInput ?? (lastTicket.BacklogType == BacklogType.Type02 ? "Type02" : "Type01")
+                        };
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex) when (fallbackTarget is not null && BatchCircuitBreaker.IsEligibleFailure(ex))
+                    {
+                        var redactedMessage = _secretRedactor is not null
+                            ? _secretRedactor.Redact(SecretRedactor.RedactPatterns(ex.Message))
+                            : SecretRedactor.RedactPatterns(ex.Message);
+                        var trippedNow = circuitBreaker.RecordFailure(ex, redactedMessage);
+
+                        if (trippedNow)
+                        {
+                            LogEvents.BatchCircuitBreakerTripped(
+                                _logger,
+                                primaryProviderCode,
+                                circuitBreaker.ConsecutiveFailures,
+                                fallbackTarget.DisplayName,
+                                redactedMessage);
+                            colorWriter.WriteWarning(
+                                $"  [circuit-breaker] Tripped for '{primaryProviderCode}' after {circuitBreaker.ConsecutiveFailures} consecutive failure(s) ({redactedMessage}); failing over remaining files to {fallbackTarget.DisplayName}.");
+                        }
+                        else
+                        {
+                            colorWriter.WriteWarning(
+                                $"  [!] '{Path.GetFileName(filePath)}' failed via '{primaryProviderCode}' ({redactedMessage}); falling back to {fallbackTarget.DisplayName} ({circuitBreaker.ConsecutiveFailures}/{circuitBreaker.Threshold}).");
+                        }
+
+                        fallbackRoutedCount++;
+                        var fallbackOptions = BuildBatchFallbackOptions(fileOptions, fallbackTarget, baseOptions);
+                        lastTicket = ExecuteCore(
+                            fallbackOptions,
+                            input,
+                            output,
+                            out _,
+                            cancellationToken: cancellationToken,
+                            resetBatchSummary: false,
+                            emitAuditAndMetrics: false,
+                            runIdOverride: batchRunId)[0];
+                        if (LastRunAuditManifest is not null)
+                        {
+                            batchManifests.Add(LastRunAuditManifest);
+                        }
+
+                        currentOptions = currentOptions with
+                        {
+                            BacklogTypeInput = currentOptions.BacklogTypeInput ?? (lastTicket.BacklogType == BacklogType.Type02 ? "Type02" : "Type01")
+                        };
+                    }
                 }
             }
-        }
-        finally
-        {
-            if (fallbackTarget is not null)
+            finally
             {
-                LastBatchCircuitBreakerSummary = new BatchCircuitBreakerSummary(
-                    PrimaryProvider: primaryProviderCode,
-                    FallbackTarget: fallbackTarget.DisplayName,
-                    ConsecutiveFailureThreshold: circuitBreaker.Threshold,
-                    FailureCount: circuitBreaker.TotalFailures,
-                    FallbackRoutedCount: fallbackRoutedCount,
-                    TotalFiles: files.Count,
-                    CircuitTripped: circuitBreaker.IsOpen,
-                    LastFailureReason: circuitBreaker.LastFailureReason);
+                if (fallbackTarget is not null)
+                {
+                    LastBatchCircuitBreakerSummary = new BatchCircuitBreakerSummary(
+                        PrimaryProvider: primaryProviderCode,
+                        FallbackTarget: fallbackTarget.DisplayName,
+                        ConsecutiveFailureThreshold: circuitBreaker.Threshold,
+                        FailureCount: circuitBreaker.TotalFailures,
+                        FallbackRoutedCount: fallbackRoutedCount,
+                        TotalFiles: files.Count,
+                        CircuitTripped: circuitBreaker.IsOpen,
+                        LastFailureReason: circuitBreaker.LastFailureReason);
+                }
             }
-        }
 
-        batchStopwatch.Stop();
-        if (fallbackTarget is not null && (fallbackRoutedCount > 0 || circuitBreaker.IsOpen))
+            batchStopwatch.Stop();
+            if (fallbackTarget is not null && (fallbackRoutedCount > 0 || circuitBreaker.IsOpen))
+            {
+                LogEvents.BatchCircuitBreakerSummary(
+                    _logger,
+                    primaryProviderCode,
+                    fallbackTarget.DisplayName,
+                    fallbackRoutedCount,
+                    files.Count,
+                    circuitBreaker.IsOpen);
+                colorWriter.WriteMuted(
+                    $"  [circuit-breaker] Summary: {fallbackRoutedCount}/{files.Count} file(s) routed to '{fallbackTarget.DisplayName}' (primary='{primaryProviderCode}', tripped={circuitBreaker.IsOpen}).");
+            }
+
+            TerminalUx.WriteStepDone(colorWriter, "Processed", $"{files.Count} file(s)", batchStopwatch.Elapsed);
+
+            var aggregatedBatchUsage = batchManifests.Aggregate<RunAuditManifest, TokenUsageMetrics?>(
+                null,
+                static (acc, m) => TokenUsageMetrics.Combine(acc, m.TokenUsage));
+            var aggregatedStages = AggregateStageMetrics(batchManifests);
+            var aggregatedArtifacts = batchManifests
+                .SelectMany(m => m.GeneratedArtifacts)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            var anyLive = batchManifests.Any(m => m.UsedLiveProvider);
+            var resolvedBatchModel = batchManifests.LastOrDefault(m => !string.IsNullOrWhiteSpace(m.Model))?.Model
+                ?? LastSelectedModel
+                ?? baseOptions.ModelName
+                ?? _runtimeEnvService.Inspect(primaryProvider, baseOptions.ModelName).EnabledAiModel;
+            var fallbackPromptSource = SanitizePromptSource(baseOptions.PromptFilePath);
+            var resolvedPromptSource = batchManifests.LastOrDefault()?.PromptSource ?? fallbackPromptSource;
+            var resolvedPromptHash = batchManifests.LastOrDefault()?.PromptHash
+                ?? TicketMetadata.ComputePromptHash(fallbackPromptSource);
+            var batchOutcome = fallbackRoutedCount > 0 ? "fallback" : "succeeded";
+
+            RecordAndMaybeEmitTelemetry(
+                baseOptions,
+                batchRunId,
+                primaryProvider,
+                resolvedBatchModel,
+                resolvedPromptSource,
+                resolvedPromptHash,
+                batchManifests.Sum(m => m.PromptCharLength),
+                batchManifests.Sum(m => m.InputCharLength),
+                usedLiveProvider: anyLive,
+                offlineFallback: !anyLive || fallbackRoutedCount > 0,
+                batchStopwatch.ElapsedMilliseconds,
+                aggregatedStages,
+                aggregatedBatchUsage,
+                aggregatedArtifacts,
+                CliExitCodes.Success,
+                batchOutcome,
+                errorSummary: null,
+                colorWriter,
+                emitAuditAndMetrics: true,
+                simplifiedInteractivePreview: false);
+
+            return lastTicket!;
+        }
+        catch (OperationCanceledException oce) when (cancellationToken.IsCancellationRequested || oce.InnerException is not TimeoutException)
         {
-            LogEvents.BatchCircuitBreakerSummary(
-                _logger,
-                primaryProviderCode,
-                fallbackTarget.DisplayName,
-                fallbackRoutedCount,
-                files.Count,
-                circuitBreaker.IsOpen);
-            colorWriter.WriteMuted(
-                $"  [circuit-breaker] Summary: {fallbackRoutedCount}/{files.Count} file(s) routed to '{fallbackTarget.DisplayName}' (primary='{primaryProviderCode}', tripped={circuitBreaker.IsOpen}).");
+            batchStopwatch.Stop();
+            if (!string.IsNullOrWhiteSpace(baseOptions.AuditOutputPath))
+            {
+                EmitBatchTerminationTelemetry(
+                    baseOptions,
+                    batchRunId,
+                    primaryProvider,
+                    batchManifests,
+                    batchStopwatch.ElapsedMilliseconds,
+                    CliExitCodes.Interrupted,
+                    outcome: "cancelled",
+                    errorSummary: "Operation cancelled by user.",
+                    colorWriter);
+            }
+
+            throw;
         }
+        catch (Exception ex)
+        {
+            batchStopwatch.Stop();
+            if (!string.IsNullOrWhiteSpace(baseOptions.AuditOutputPath))
+            {
+                EmitBatchTerminationTelemetry(
+                    baseOptions,
+                    batchRunId,
+                    primaryProvider,
+                    batchManifests,
+                    batchStopwatch.ElapsedMilliseconds,
+                    CliExitCodes.ResolveExitCode(ex),
+                    outcome: "failed",
+                    errorSummary: ex.Message,
+                    colorWriter);
+            }
 
-        TerminalUx.WriteStepDone(colorWriter, "Processed", $"{files.Count} file(s)", batchStopwatch.Elapsed);
+            throw;
+        }
+    }
 
-        return lastTicket!;
+    private void EmitBatchTerminationTelemetry(
+        WorkflowOptions baseOptions,
+        string batchRunId,
+        AiProviderType primaryProvider,
+        IReadOnlyList<RunAuditManifest> partialManifests,
+        long elapsedMs,
+        int exitCode,
+        string outcome,
+        string? errorSummary,
+        ConsoleColorWriter colorWriter)
+    {
+        var fallbackPromptSource = SanitizePromptSource(baseOptions.PromptFilePath);
+        var resolvedPromptSource = partialManifests.LastOrDefault()?.PromptSource ?? fallbackPromptSource;
+        var resolvedPromptHash = partialManifests.LastOrDefault()?.PromptHash
+            ?? TicketMetadata.ComputePromptHash(fallbackPromptSource);
+        var aggregatedUsage = partialManifests.Aggregate<RunAuditManifest, TokenUsageMetrics?>(
+            null,
+            static (acc, m) => TokenUsageMetrics.Combine(acc, m.TokenUsage));
+        var aggregatedArtifacts = partialManifests
+            .SelectMany(m => m.GeneratedArtifacts)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var anyLive = partialManifests.Any(m => m.UsedLiveProvider);
+        var resolvedModel = partialManifests.LastOrDefault(m => !string.IsNullOrWhiteSpace(m.Model))?.Model
+            ?? LastSelectedModel
+            ?? baseOptions.ModelName
+            ?? _runtimeEnvService.Inspect(primaryProvider, baseOptions.ModelName).EnabledAiModel;
+
+        RecordAndMaybeEmitTelemetry(
+            baseOptions,
+            batchRunId,
+            primaryProvider,
+            resolvedModel,
+            resolvedPromptSource,
+            resolvedPromptHash,
+            partialManifests.Sum(m => m.PromptCharLength),
+            partialManifests.Sum(m => m.InputCharLength),
+            usedLiveProvider: anyLive,
+            offlineFallback: !anyLive,
+            elapsedMs,
+            AggregateStageMetrics(partialManifests),
+            aggregatedUsage,
+            aggregatedArtifacts,
+            exitCode,
+            outcome,
+            errorSummary,
+            colorWriter,
+            emitAuditAndMetrics: true,
+            simplifiedInteractivePreview: false);
     }
 
     private static WorkflowOptions BuildBatchFallbackOptions(
@@ -1702,7 +2114,8 @@ public sealed class AiUserStoryWorkItemFlow
         bool jsonFileOut,
         ConsoleColorWriter colorWriter,
         DateTimeOffset? timestamp = null,
-        bool canonicalLatestPointer = false)
+        bool canonicalLatestPointer = false,
+        List<string>? recordedArtifacts = null)
     {
         Directory.CreateDirectory(outputDirectory);
 
@@ -1713,6 +2126,7 @@ public sealed class AiUserStoryWorkItemFlow
             ticket.BacklogType,
             checkJsonCollision: jsonFileOut);
         File.WriteAllText(mdPath, ticket.FormattedMarkdown);
+        recordedArtifacts?.Add(mdPath);
 
         colorWriter.WriteLine();
         colorWriter.WriteSuccess($"Saved Jira Markdown to: {mdPath}");
@@ -1722,6 +2136,7 @@ public sealed class AiUserStoryWorkItemFlow
         {
             serializedJson = JsonSerializer.Serialize(ticket, TicketJsonOptions);
             File.WriteAllText(jsonPath, serializedJson);
+            recordedArtifacts?.Add(jsonPath);
             colorWriter.WriteSuccess($"Saved Jira JSON to    : {jsonPath}");
         }
 
@@ -1729,12 +2144,14 @@ public sealed class AiUserStoryWorkItemFlow
         {
             var canonicalMdPath = Path.Combine(outputDirectory, WorkspacePathService.CanonicalMarkdownFileName);
             File.WriteAllText(canonicalMdPath, ticket.FormattedMarkdown);
+            recordedArtifacts?.Add(canonicalMdPath);
             colorWriter.WriteMuted($"  Updated canonical pointer: {canonicalMdPath}");
 
             if (serializedJson is not null)
             {
                 var canonicalJsonPath = Path.Combine(outputDirectory, WorkspacePathService.CanonicalJsonFileName);
                 File.WriteAllText(canonicalJsonPath, serializedJson);
+                recordedArtifacts?.Add(canonicalJsonPath);
                 colorWriter.WriteMuted($"  Updated canonical pointer: {canonicalJsonPath}");
             }
         }
