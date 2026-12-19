@@ -90,7 +90,7 @@ jobs:
 
       - name: Checkout trusted Project V2 schema and sync script from default branch
         if: steps.token_check.outputs.has_token == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: |
