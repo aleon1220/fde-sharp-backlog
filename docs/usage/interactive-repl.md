@@ -25,7 +25,7 @@ backlog menu --offline --log-level debug --log-format json 2> sba-repl.jsonl
   * Includes direct access to workspace settings and live runtime diagnostics.
 * **`[2]` / `g` — Create / Generate Backlog (`/generate`):**
   * **`[1]` / `d` Draft from Goal / Title:** Draft `Type01` (`complete`), `Type02` (`schedule`), or `Both` with selectable verbosity (`Minimalistic <=25w`, `Balanced <=57w`, `Detailed <=95w`).
-  * **`[2]` / `p` Process Input Files:** Run `./in` batch processing, single-file review, or dry-run preview.
+  * **`[2]` / `p` Process Input Files:** Run `./in` batch processing, single-file review, dry-run preview, or **`[4]` Multi-Story Extract (`P0`–`P3` Review)** to accept, re-type (`Type01`/`Type02`), or skip individual stories before collision-safe saving.
   * **`[3]` Dry Run / Scan Workspace:** Validate queued `./in` files without writing artifacts.
 * **`[3]` / `v` — Preview (`/preview`):**
   * Browse active in-memory session drafts (`[session]`), saved Markdown outcomes (`./out/*.md`), JSON exports (`./out/*.json`) with paired `[.md + .json]` / `[.md only]` / `[.json only]` status badges, and raw input notes (`./in/*.txt`, `./in/*.md`).

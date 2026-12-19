@@ -38,12 +38,16 @@ backlog draft "Add Redis Distributed Cache" --type both --json --offline
 * **Bounded Ingestion & Terminal Sanitization (`SBA_MAX_INPUT_BYTES`):** [`RawDataCollector`](../../src/SmartBacklogAssistant/Services/RawDataCollector.cs) caps reads at `256 KB` by default (configurable via `SBA_MAX_INPUT_BYTES`) and strips ANSI/VT escape sequences, C0/C1 controls, and Unicode bidirectional overrides before rendering or prompt assembly.
 * **Consistent Timestamped Artifacts:** Outputs written inside `./out` use standardized collision-safe `yyyy-MM-dd_HHmm-<concise-name>-goal.md` filenames; pass `--latest-pointer` (or `backlog config --latest-pointer on`) if you also want canonical `jira-backlog-item.md` (and `jira-backlog-item.json` when `--json` is active) updated to point to the latest generated outcome.
 * **Dual Export (`--json`):** Emit `.json` artifacts alongside `.md` files in `./out`.
+* **Multi-Story Decomposition & Priority (`--multi`):** Pass `--multi` on `process` or `draft` to decompose noisy transcripts or specs into N distinct prioritized (`P0`–`P3`) stories persisted with collision-safe filenames and `**Priority:**` badges while keeping default runs single-ticket backward compatible.
 * **Per-Provider Timeouts, Cancellation (`Ctrl+C` -> Exit `130`) & Batch Failover (`--timeout`, `--fallback-provider`):** Every live HTTP and Copilot SDK call enforces a bounded timeout (default `120s`, configured via `--timeout <seconds>`, `SBA_PROVIDER_TIMEOUT_SECONDS`, or `backlog config --timeout <seconds>`). Pressing `Ctrl+C` cancels active requests cleanly and restores terminal cursor visibility with exit code `130`. In `process all`, passing `--fallback-provider <offline|manual|gemini|copilot-sdk|openai|grok|azure|claude>` activates a batch circuit breaker (`SBA_CIRCUIT_BREAKER_THRESHOLD`, default `2`) so consecutive eligible outages route items to the fallback target and bypass the stalled primary for remaining files.
 * **SRE Telemetry & Run Audit Manifests (`--metrics`, `--audit-out <path>`):** Pass `--metrics` (or `-V`/`--verbose`) to display per-stage timings (`Collect`, `Ground`, `Expand`, `Generate`, `FormatSave`), provider-reported token counts, and reference USD cost estimates; pass `--audit-out <path>` to persist a secret-redacted JSON manifest matching [`schemas/run-audit.schema.json`](../../schemas/run-audit.schema.json) without storing raw credentials or note text.
 
 ```bash
 # Preview all queued ./in discovery files without writing to disk
 backlog process all --dry-run --offline
+
+# Extract multiple prioritized (P0-P3) stories from a discovery transcript
+backlog process sprint-discovery.txt --multi --json --offline
 
 # Process a specific file with Copilot SDK, OpenAI Gateway, or xAI Grok and dual .md + .json output
 backlog process raw-notes.txt -t 01 --provider copilot-sdk --json

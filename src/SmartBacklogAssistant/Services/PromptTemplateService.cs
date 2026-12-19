@@ -247,6 +247,36 @@ public sealed class PromptTemplateService
         return $"{UntrustedDataBeginMarker}\n{UntrustedDataNotice}\n{neutralized}\n{UntrustedDataEndMarker}";
     }
 
+    public static string AppendMultiStoryInstructions(string renderedPrompt, BacklogType backlogType)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(renderedPrompt);
+
+        var targetTypeLabel = backlogType == BacklogType.Type02 ? "Type02" : "Type01";
+        return $"{renderedPrompt.TrimEnd()}\n\n" +
+               "## Multi-Story Extraction Contract (--multi)\n" +
+               "Decompose distinct features, decisions, constraints, or action streams in the input above into multiple discrete backlog stories.\n" +
+               $"Format each story for `{targetTypeLabel}` and return strictly JSON matching this envelope:\n" +
+               "```json\n" +
+               "{\n" +
+               "  \"stories\": [\n" +
+               "    {\n" +
+               "      \"title\": \"Concise action-oriented Jira title\",\n" +
+               "      \"priority\": \"P0 | P1 | P2 | P3\",\n" +
+               "      \"userStory\": \"As a <persona>, I want <capability>, so that <benefit>.\",\n" +
+               "      \"description\": \"Concise objective and suggested actions supported strictly by the input.\",\n" +
+               "      \"scenarios\": [\n" +
+               "        { \"given\": \"...\", \"when\": \"...\", \"then\": \"...\" }\n" +
+               "      ],\n" +
+               "      \"alternatives\": [\n" +
+               "        { \"angle\": \"Action & Delivery\", \"title\": \"...\", \"description\": \"...\" }\n" +
+               "      ]\n" +
+               "    }\n" +
+               "  ]\n" +
+               "}\n" +
+               "```\n" +
+               "Rules: use P0 (security/outage/critical blocker), P1 (core deliverable/high priority), P2 (standard improvement), P3 (polish/cleanup); never invent facts unsupported by the input.";
+    }
+
     private static string? GetBuiltInFileName(string? promptFilePath)
     {
         if (string.IsNullOrWhiteSpace(promptFilePath))
